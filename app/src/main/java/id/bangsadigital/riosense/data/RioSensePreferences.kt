@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.SharedPreferences
 import id.bangsadigital.riosense.launcher.InstalledAppsRepository
 import id.bangsadigital.riosense.model.AppDrawerBackground
+import id.bangsadigital.riosense.model.AppDrawerSlot
 import id.bangsadigital.riosense.model.AppIconSize
 import id.bangsadigital.riosense.model.BuiltInWidgetType
 import id.bangsadigital.riosense.model.DockDisplayMode
@@ -76,6 +77,7 @@ class RioSensePreferences(context: Context) {
         private const val KEY_LAUNCHER_WIDGETS_BG = "launcher_widgets_bg"
         private const val KEY_LAUNCHER_APP_DRAWER_BG = "launcher_app_drawer_bg"
         private const val KEY_WIDGET_WORKSPACE_JSON = "widget_workspace_json"
+        private const val KEY_APP_DRAWER_LAYOUT_JSON = "app_drawer_layout_json"
     }
 
     private val appContext = context.applicationContext
@@ -584,5 +586,68 @@ class RioSensePreferences(context: Context) {
             put("items", arr)
         }
         prefs.edit().putString(KEY_WIDGET_WORKSPACE_JSON, root.toString()).apply()
+    }
+
+    fun loadAppDrawerSlots(): List<AppDrawerSlot> {
+        val raw = prefs.getString(KEY_APP_DRAWER_LAYOUT_JSON, null) ?: return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    when (obj.optString("type", "")) {
+                        "app" -> {
+                            val pkg = obj.optString("pkg", "").trim()
+                            if (pkg.isNotEmpty()) {
+                                add(AppDrawerSlot.SingleApp(pkg))
+                            }
+                        }
+                        "folder" -> {
+                            val id = obj.optString("id", "").trim()
+                            val name = obj.optString("name", "").trim()
+                            val pkgsArr = obj.optJSONArray("pkgs") ?: JSONArray()
+                            val pkgs = buildList {
+                                for (j in 0 until pkgsArr.length()) {
+                                    val p = pkgsArr.optString(j, "").trim()
+                                    if (p.isNotEmpty() && !contains(p)) add(p)
+                                }
+                            }
+                            if (id.isNotEmpty() && pkgs.isNotEmpty()) {
+                                add(AppDrawerSlot.Folder(id = id, name = name, packages = pkgs))
+                            }
+                        }
+                    }
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    fun saveAppDrawerSlots(slots: List<AppDrawerSlot>) {
+        val arr = JSONArray()
+        slots.forEach { slot ->
+            when (slot) {
+                is AppDrawerSlot.SingleApp -> {
+                    arr.put(
+                        JSONObject().apply {
+                            put("type", "app")
+                            put("pkg", slot.packageName)
+                        }
+                    )
+                }
+                is AppDrawerSlot.Folder -> {
+                    arr.put(
+                        JSONObject().apply {
+                            put("type", "folder")
+                            put("id", slot.id)
+                            put("name", slot.name)
+                            val pkgsArr = JSONArray()
+                            slot.packages.forEach { pkgsArr.put(it) }
+                            put("pkgs", pkgsArr)
+                        }
+                    )
+                }
+            }
+        }
+        prefs.edit().putString(KEY_APP_DRAWER_LAYOUT_JSON, arr.toString()).apply()
     }
 }

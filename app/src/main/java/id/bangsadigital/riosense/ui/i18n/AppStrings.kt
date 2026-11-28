@@ -245,7 +245,19 @@ data class AppStrings(
     val bgTargetApps: String,
     val bgTargetBoth: String,
     val backgroundTitle: String,
-    val tapOutsideToFinish: String
+    val tapOutsideToFinish: String,
+
+    // App Grouping / Folders
+    val defaultFolderName: String,
+    val renameFolderHint: String,
+    val folderEditRemoveBtn: String,
+    val folderDoneBtn: String,
+    val dragOutToRemoveHint: String,
+    val dropToPinHint: String,
+    val dropToUnpinHint: String,
+    val dropToGroupBadge: String,
+    val folderItemCount: (Int) -> String,
+    val removedFromFolderFeedback: (String) -> String
 )
 
 fun stringsFor(lang: AppLanguage): AppStrings = when (lang) {
@@ -428,7 +440,7 @@ private val EnglishStrings = AppStrings(
     upcomingWidgetsDesc = "Space reserved for upcoming Mini Media Player (Spotify / YT Music) and Turn-by-Turn Navigation card.",
     allAppsTitle = "All Apps",
     searchAppsPlaceholder = "Search apps...",
-    longPressToPinHint = "Long-press app to Pin / Unpin to Dock",
+    longPressToPinHint = "Hold & drag to reorder, drop on an app to group, or drag up to Pin",
     loadingAppsLabel = "Loading installed apps...",
     noAppsFoundLabel = "No matching apps found.",
     dockPinnedTitle = "Pinned to Dock",
@@ -473,7 +485,18 @@ private val EnglishStrings = AppStrings(
     bgTargetApps = "Apps",
     bgTargetBoth = "Both",
     backgroundTitle = "Background",
-    tapOutsideToFinish = "Tap outside to finish"
+    tapOutsideToFinish = "Tap outside to finish",
+
+    defaultFolderName = "Folder",
+    renameFolderHint = "Group name",
+    folderEditRemoveBtn = "Remove",
+    folderDoneBtn = "Done",
+    dragOutToRemoveHint = "Release to remove from group",
+    dropToPinHint = "Drop to Pin to Dock",
+    dropToUnpinHint = "Drop to Unpin from Dock",
+    dropToGroupBadge = "Group",
+    folderItemCount = { n -> "$n apps" },
+    removedFromFolderFeedback = { name -> "$name removed from group" }
 )
 
 private val IndonesianStrings = AppStrings(
@@ -651,7 +674,7 @@ private val IndonesianStrings = AppStrings(
     upcomingWidgetsDesc = "Ruang siap pakai untuk Mini Media Player (Spotify / YT Music) dan kartu arah Turn-by-Turn.",
     allAppsTitle = "Semua Aplikasi",
     searchAppsPlaceholder = "Cari aplikasi...",
-    longPressToPinHint = "Tekan tahan ikon untuk Pin / Hapus dari Dock",
+    longPressToPinHint = "Tahan & geser untuk urutkan, tahan di atas app untuk grup, atau tarik ke atas untuk Pin",
     loadingAppsLabel = "Memuat daftar aplikasi...",
     noAppsFoundLabel = "Aplikasi tidak ditemukan.",
     dockPinnedTitle = "Disematkan ke Dock",
@@ -696,5 +719,16 @@ private val IndonesianStrings = AppStrings(
     bgTargetApps = "Apps",
     bgTargetBoth = "Keduanya",
     backgroundTitle = "Background",
-    tapOutsideToFinish = "Ketuk di luar untuk selesai"
+    tapOutsideToFinish = "Ketuk di luar untuk selesai",
+
+    defaultFolderName = "Grup",
+    renameFolderHint = "Nama grup",
+    folderEditRemoveBtn = "Keluarkan",
+    folderDoneBtn = "Selesai",
+    dragOutToRemoveHint = "Lepas untuk keluarkan dari grup",
+    dropToPinHint = "Lepas untuk Pin ke Dock",
+    dropToUnpinHint = "Lepas untuk Lepas Pin",
+    dropToGroupBadge = "Gabung",
+    folderItemCount = { n -> "$n aplikasi" },
+    removedFromFolderFeedback = { name -> "$name dikeluarkan dari grup" }
 )

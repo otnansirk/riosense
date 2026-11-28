@@ -8,8 +8,11 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.animateOffsetAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -24,6 +27,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
@@ -62,10 +67,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -76,6 +85,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -89,11 +99,15 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
@@ -101,6 +115,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import id.bangsadigital.riosense.launcher.InstalledAppsRepository
@@ -116,6 +131,7 @@ import id.bangsadigital.riosense.model.DockPosition
 import id.bangsadigital.riosense.model.InstalledAppInfo
 import id.bangsadigital.riosense.model.LauncherSettings
 import id.bangsadigital.riosense.model.MaintenanceState
+import id.bangsadigital.riosense.model.ResolvedAppDrawerItem
 import id.bangsadigital.riosense.model.VehicleTelemetry
 import id.bangsadigital.riosense.ui.i18n.AppLanguage
 import id.bangsadigital.riosense.ui.i18n.AppStrings
@@ -126,11 +142,14 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.text.NumberFormat
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.math.abs
 import kotlin.math.pow
+import kotlin.math.roundToInt
 
 /**
  * Page 0 (Swipe Right from Home): Borderless Apple + Nothing OS Dot-Matrix Obsidian Bento Hub
@@ -1081,166 +1100,753 @@ fun LauncherAppDrawerHeader(
 
 /**
  * Page 2+ (Swipe Left from Home): Horizontally paged Android Head Unit App Drawer
- * with no vertical scrolling, dynamic page overflow to the right, configurable icon sizing,
- * and a tilted pushpin on pinned apps.
+ * supporting drag-to-reorder, drag-onto-app/folder grouping, folder modal launch,
+ * drag-to-top Pin/Unpin drop target, cross-page dragging, and empty-space long-press background picker.
  */
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun LauncherAppDrawerPage(
-    pageApps: List<InstalledAppInfo>,
+    pageItems: List<ResolvedAppDrawerItem>,
+    pageOffset: Int,
+    currentAppPageIndex: Int,
+    totalAppPages: Int,
     columns: Int,
     rows: Int,
     iconSize: AppIconSize,
     pinnedPackages: List<String>,
+    onOpenFolder: (String) -> Unit,
+    onMoveSlot: (slotId: String, targetGlobalIndex: Int) -> Unit,
+    onMergeIntoSlot: (sourcePackage: String, targetSlotId: String) -> Unit,
     onTogglePinApp: (InstalledAppInfo) -> Unit,
+    onDragStateChanged: (Boolean) -> Unit,
+    onRequestSwitchAppPage: (Int) -> Unit,
     onOpenBackgroundPicker: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
+    val density = LocalDensity.current
     val s = appStrings()
+
+    var pageCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    var gridRectInPage by remember { mutableStateOf<Rect?>(null) }
+    var pinZoneRectInPage by remember { mutableStateOf<Rect?>(null) }
+    val iconRectsInPage = remember { mutableStateMapOf<String, Rect>() }
+
+    var draggingItem by remember { mutableStateOf<ResolvedAppDrawerItem?>(null) }
+    var dragOriginIdx by remember { mutableIntStateOf(-1) }
+    var reorderTargetIdx by remember { mutableIntStateOf(-1) }
+    var dragFingerInPage by remember { mutableStateOf(Offset.Zero) }
+    var mergeTargetSlotId by remember { mutableStateOf<String?>(null) }
+    var isHoveringPinZone by remember { mutableStateOf(false) }
+    var edgeHoverDirection by remember { mutableIntStateOf(0) }
+
+    val currentPageItems by rememberUpdatedState(pageItems)
+    val currentPageOffset by rememberUpdatedState(pageOffset)
+    val currentAppPage by rememberUpdatedState(currentAppPageIndex)
+    val currentTotalPages by rememberUpdatedState(totalAppPages)
+    val currentOnOpenFolder by rememberUpdatedState(onOpenFolder)
+    val currentOnMoveSlot by rememberUpdatedState(onMoveSlot)
+    val currentOnMergeIntoSlot by rememberUpdatedState(onMergeIntoSlot)
+    val currentOnTogglePinApp by rememberUpdatedState(onTogglePinApp)
+    val currentOnDragStateChanged by rememberUpdatedState(onDragStateChanged)
+    val currentOnSwitchPage by rememberUpdatedState(onRequestSwitchAppPage)
+    val currentOnOpenBgPicker by rememberUpdatedState(onOpenBackgroundPicker)
+
+    LaunchedEffect(pageItems, draggingItem) {
+        if (draggingItem == null) {
+            val validIds = pageItems.mapTo(HashSet(pageItems.size)) { it.id }
+            iconRectsInPage.keys.retainAll(validIds)
+        }
+    }
+
+    // Compute live preview order during drag (keep current reorderTargetIdx stable during merge hover)
+    val displayItems = remember(pageItems, draggingItem, dragOriginIdx, reorderTargetIdx) {
+        val active = draggingItem
+        if (active == null || dragOriginIdx < 0 || reorderTargetIdx < 0) {
+            pageItems
+        } else {
+            val from = pageItems.indexOfFirst { it.id == active.id }
+            if (from < 0) {
+                pageItems
+            } else {
+                val mutable = pageItems.toMutableList()
+                val removed = mutable.removeAt(from)
+                val target = reorderTargetIdx.coerceIn(0, mutable.size)
+                mutable.add(target, removed)
+                mutable
+            }
+        }
+    }
+    val currentDisplayItems by rememberUpdatedState(displayItems)
 
     Box(
         modifier = modifier
             .fillMaxSize()
-            .combinedClickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = {},
-                onLongClick = {
+            .onGloballyPositioned { pageCoords = it }
+            .pointerInput(columns, rows, iconSize) {
+                val touchSlop = viewConfiguration.touchSlop
+                val longPressMs = minOf(viewConfiguration.longPressTimeoutMillis, 360L)
+                val edgeThresholdPx = with(density) { 28.dp.toPx() }
+                val iconPx = with(density) { iconSize.iconDp.dp.toPx() }
+
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    val pointerId = down.id
+                    val downPos = down.position
+                    val initialItems = currentPageItems
+
+                    val hitItemIndex = initialItems.indexOfFirst { item ->
+                        iconRectsInPage[item.id]?.contains(downPos) == true
+                    }
+
+                    val deadline = SystemClock.uptimeMillis() + longPressMs
+                    var liftedEarly = false
+                    var movedPastSlop = false
+
+                    while (true) {
+                        val remaining = deadline - SystemClock.uptimeMillis()
+                        if (remaining <= 0L) break
+                        val event = withTimeoutOrNull(remaining) { awaitPointerEvent() } ?: break
+                        val change = event.changes.firstOrNull { it.id == pointerId } ?: break
+                        if (!change.pressed) {
+                            liftedEarly = true
+                            change.consume()
+                            break
+                        }
+                        if ((change.position - downPos).getDistance() > touchSlop) {
+                            movedPastSlop = true
+                            break
+                        }
+                    }
+
+                    if (liftedEarly) {
+                        if (hitItemIndex in initialItems.indices) {
+                            when (val tapped = initialItems[hitItemIndex]) {
+                                is ResolvedAppDrawerItem.SingleApp -> {
+                                    InstalledAppsRepository.launchApp(context, tapped.app.packageName)
+                                }
+                                is ResolvedAppDrawerItem.Folder -> {
+                                    currentOnOpenFolder(tapped.id)
+                                }
+                            }
+                        }
+                        return@awaitEachGesture
+                    }
+
+                    if (movedPastSlop) {
+                        // Horizontal swipe or scroll: leave unconsumed for HorizontalPager
+                        return@awaitEachGesture
+                    }
+
+                    // Long-press on empty space -> open Background Picker
+                    if (hitItemIndex !in initialItems.indices) {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        currentOnOpenBgPicker()
+                        return@awaitEachGesture
+                    }
+
+                    // Long-press on an app or folder -> start drag-to-reorder / drag-to-group
+                    val picked = initialItems[hitItemIndex]
                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                    onOpenBackgroundPicker()
-                }
-            )
-            .padding(start = 24.dp, end = 24.dp, top = 66.dp, bottom = 14.dp)
-    ) {
-        if (pageApps.isEmpty()) {
-            Box(
-                modifier = Modifier.fillMaxSize(),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = s.loadingAppsLabel,
-                    color = ObsidianColors.DimSilver,
-                    fontSize = 12.sp
-                )
-            }
-        } else {
-            // Non-scrolling fixed grid matching screen dimensions & chosen icon size
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(top = 4.dp, bottom = 36.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                for (r in 0 until rows) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .weight(1f),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        for (c in 0 until columns) {
-                            val idx = r * columns + c
-                            if (idx < pageApps.size) {
-                                val app = pageApps[idx]
-                                val isPinned = pinnedPackages.contains(app.packageName)
-                                val iconBitmap by produceState<ImageBitmap?>(
-                                    initialValue = null,
-                                    key1 = app.packageName
-                                ) {
-                                    value = withContext(Dispatchers.IO) {
-                                        InstalledAppsRepository
-                                            .getAppIconBitmap(context, app.packageName, 128)
-                                            ?.asImageBitmap()
+                    draggingItem = picked
+                    dragOriginIdx = hitItemIndex
+                    reorderTargetIdx = hitItemIndex
+                    dragFingerInPage = downPos
+                    mergeTargetSlotId = null
+                    isHoveringPinZone = false
+                    edgeHoverDirection = 0
+                    currentOnDragStateChanged(true)
+
+                    var mergeCandidateId: String? = null
+                    var mergeHoverStartMs = 0L
+                    var activeEdgeDir = 0
+                    var edgeHoverStartMs = 0L
+                    var pendingReorderIdx = -1
+                    var pendingReorderStartMs = 0L
+                    var switchedPage = false
+
+                    try {
+                        while (true) {
+                            val event = withTimeoutOrNull(45L) { awaitPointerEvent() }
+                            val nowMs = SystemClock.uptimeMillis()
+
+                            if (event != null) {
+                                val change = event.changes.firstOrNull { it.id == pointerId }
+                                if (change == null) break
+                                change.consume()
+                                dragFingerInPage = change.position
+                                if (!change.pressed) {
+                                    break
+                                }
+                            }
+
+                            val finger = dragFingerInPage
+                            val gridRect = gridRectInPage
+
+                            // 1. Check Top Pin/Unpin drop pill & top band (SingleApp only)
+                            val inTopBand = gridRect != null && finger.y < gridRect.top
+                            val overPinZone = if (picked is ResolvedAppDrawerItem.SingleApp) {
+                                val pinRect = pinZoneRectInPage?.inflate(24f)
+                                (pinRect?.contains(finger) == true) ||
+                                    (inTopBand && finger.x in (size.width * 0.16f)..(size.width * 0.84f))
+                            } else {
+                                false
+                            }
+                            isHoveringPinZone = overPinZone
+                            if (overPinZone || inTopBand) {
+                                mergeCandidateId = null
+                                mergeTargetSlotId = null
+                                pendingReorderIdx = -1
+                                edgeHoverDirection = 0
+                                activeEdgeDir = 0
+                                // Keep original slot empty without shifting other apps when targeting Pin
+                                reorderTargetIdx = dragOriginIdx
+                                continue
+                            }
+
+                            // 2. Check Cross-Page Edge Auto-Flip
+                            val newEdgeDir = when {
+                                currentTotalPages > 1 && finger.x < edgeThresholdPx && currentAppPage > 0 -> -1
+                                currentTotalPages > 1 && finger.x > size.width - edgeThresholdPx &&
+                                    currentAppPage < currentTotalPages - 1 -> 1
+                                else -> 0
+                            }
+                            edgeHoverDirection = newEdgeDir
+                            if (newEdgeDir != 0) {
+                                if (newEdgeDir != activeEdgeDir) {
+                                    activeEdgeDir = newEdgeDir
+                                    edgeHoverStartMs = nowMs
+                                } else if (nowMs - edgeHoverStartMs >= 520L) {
+                                    val targetPage = currentAppPage + newEdgeDir
+                                    val targetGlobalIdx = if (newEdgeDir < 0) {
+                                        (currentPageOffset - 1).coerceAtLeast(0)
+                                    } else {
+                                        currentPageOffset + currentPageItems.size
+                                    }
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    currentOnMoveSlot(picked.id, targetGlobalIdx)
+                                    currentOnSwitchPage(targetPage)
+                                    switchedPage = true
+                                    break
+                                }
+                            } else {
+                                activeEdgeDir = 0
+                            }
+
+                            // 3. Check Generous Merge Hitbox (SingleApp over another SingleApp or Folder)
+                            var hoveringCandidate: ResolvedAppDrawerItem? = null
+                            if (picked is ResolvedAppDrawerItem.SingleApp && gridRect != null &&
+                                gridRect.width > 1f && gridRect.height > 1f
+                            ) {
+                                val gapPx = with(density) { 6.dp.toPx() }
+                                val cellW = ((gridRect.width - gapPx * (columns - 1).coerceAtLeast(0)) / columns)
+                                    .coerceAtLeast(1f)
+                                val cellH = ((gridRect.height - gapPx * (rows - 1).coerceAtLeast(0)) / rows)
+                                    .coerceAtLeast(1f)
+                                val iconCenterOffsetY = with(density) { 9.dp.toPx() }
+                                val halfW = maxOf(iconPx * 0.60f, cellW * 0.34f)
+                                val halfH = maxOf(iconPx * 0.60f, cellH * 0.34f)
+
+                                val activeDisplay = currentDisplayItems
+                                for (idx in activeDisplay.indices) {
+                                    val candidate = activeDisplay[idx]
+                                    if (candidate.id == picked.id) continue
+                                    val col = idx % columns
+                                    val row = idx / columns
+                                    val centerX = gridRect.left + col * (cellW + gapPx) + cellW / 2f
+                                    val centerY = gridRect.top + row * (cellH + gapPx) + cellH / 2f - iconCenterOffsetY
+                                    if (abs(finger.x - centerX) <= halfW && abs(finger.y - centerY) <= halfH) {
+                                        hoveringCandidate = candidate
+                                        break
                                     }
                                 }
+                            }
 
-                                Box(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .fillMaxHeight(),
-                                    contentAlignment = Alignment.Center
+                            if (hoveringCandidate != null) {
+                                // Freeze reorder while hovering directly over candidate icon
+                                pendingReorderIdx = -1
+                                if (mergeCandidateId != hoveringCandidate.id) {
+                                    mergeCandidateId = hoveringCandidate.id
+                                    mergeHoverStartMs = nowMs
+                                    mergeTargetSlotId = null
+                                } else if (nowMs - mergeHoverStartMs >= 90L) {
+                                    if (mergeTargetSlotId != hoveringCandidate.id) {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        mergeTargetSlotId = hoveringCandidate.id
+                                    }
+                                }
+                            } else {
+                                mergeCandidateId = null
+                                mergeTargetSlotId = null
+
+                                // 4. Far-Side-of-Center Reorder Check with brief dwell so fast drags toward Pin don't shift rows
+                                if (gridRect != null && gridRect.width > 1f && gridRect.height > 1f &&
+                                    currentPageItems.isNotEmpty()
                                 ) {
-                                    Column(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalAlignment = Alignment.CenterHorizontally,
-                                        verticalArrangement = Arrangement.Center
+                                    val relX = (finger.x - gridRect.left).coerceIn(0f, gridRect.width - 1f)
+                                    val relY = (finger.y - gridRect.top).coerceIn(0f, gridRect.height - 1f)
+                                    val hoverCol = ((relX / gridRect.width) * columns).toInt().coerceIn(0, columns - 1)
+                                    val hoverRow = ((relY / gridRect.height) * rows).toInt().coerceIn(0, rows - 1)
+                                    val rawIdx = (hoverRow * columns + hoverCol).coerceIn(0, currentPageItems.lastIndex)
+
+                                    if (rawIdx != reorderTargetIdx) {
+                                        val shouldReorder = if (picked is ResolvedAppDrawerItem.Folder) {
+                                            true
+                                        } else {
+                                            val cellW = gridRect.width / columns
+                                            val cellH = gridRect.height / rows
+                                            val cellCenterX = gridRect.left + (hoverCol + 0.5f) * cellW
+                                            val cellCenterY = gridRect.top + (hoverRow + 0.5f) * cellH
+                                            val curRow = reorderTargetIdx / columns
+
+                                            if (rawIdx > reorderTargetIdx) {
+                                                if (hoverRow == curRow) {
+                                                    rawIdx > reorderTargetIdx + 1 || finger.x > cellCenterX + iconPx * 0.36f
+                                                } else {
+                                                    hoverRow > curRow + 1 ||
+                                                        finger.y > cellCenterY + iconPx * 0.36f ||
+                                                        abs(finger.x - cellCenterX) > iconPx * 0.58f
+                                                }
+                                            } else {
+                                                if (hoverRow == curRow) {
+                                                    rawIdx < reorderTargetIdx - 1 || finger.x < cellCenterX - iconPx * 0.36f
+                                                } else {
+                                                    hoverRow < curRow - 1 ||
+                                                        finger.y < cellCenterY - iconPx * 0.36f ||
+                                                        abs(finger.x - cellCenterX) > iconPx * 0.58f
+                                                }
+                                            }
+                                        }
+
+                                        if (shouldReorder) {
+                                            if (pendingReorderIdx != rawIdx) {
+                                                pendingReorderIdx = rawIdx
+                                                pendingReorderStartMs = nowMs
+                                            } else if (nowMs - pendingReorderStartMs >= 120L) {
+                                                reorderTargetIdx = rawIdx
+                                                pendingReorderIdx = -1
+                                            }
+                                        } else {
+                                            pendingReorderIdx = -1
+                                        }
+                                    } else {
+                                        pendingReorderIdx = -1
+                                    }
+                                }
+                            }
+                        }
+
+                        if (!switchedPage) {
+                            when {
+                                isHoveringPinZone && picked is ResolvedAppDrawerItem.SingleApp -> {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    currentOnTogglePinApp(picked.app)
+                                }
+                                mergeTargetSlotId != null && picked is ResolvedAppDrawerItem.SingleApp -> {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    currentOnMergeIntoSlot(picked.app.packageName, mergeTargetSlotId!!)
+                                }
+                                reorderTargetIdx != dragOriginIdx && reorderTargetIdx >= 0 -> {
+                                    currentOnMoveSlot(picked.id, currentPageOffset + reorderTargetIdx)
+                                }
+                            }
+                        }
+                    } finally {
+                        draggingItem = null
+                        dragOriginIdx = -1
+                        reorderTargetIdx = -1
+                        mergeTargetSlotId = null
+                        isHoveringPinZone = false
+                        edgeHoverDirection = 0
+                        currentOnDragStateChanged(false)
+                    }
+                }
+            }
+    ) {
+        // Child 1: Padded App Grid Container
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(start = 24.dp, end = 24.dp, top = 66.dp, bottom = 14.dp)
+        ) {
+            if (pageItems.isEmpty()) {
+                Box(
+                    modifier = Modifier.fillMaxSize(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = s.loadingAppsLabel,
+                        color = ObsidianColors.DimSilver,
+                        fontSize = 12.sp
+                    )
+                }
+            } else {
+                // GPU-accelerated 2D spring-animated fixed grid matching screen dimensions & chosen icon size
+                BoxWithConstraints(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(top = 4.dp, bottom = 36.dp)
+                        .onGloballyPositioned { coords ->
+                            val root = pageCoords
+                            if (root != null && root.isAttached && coords.isAttached) {
+                                gridRectInPage = root.localBoundingBoxOf(coords, clipBounds = false)
+                            }
+                        }
+                ) {
+                    val gapPx = with(density) { 6.dp.toPx() }
+                    val cellW = ((constraints.maxWidth.toFloat() - gapPx * (columns - 1).coerceAtLeast(0)) / columns)
+                        .coerceAtLeast(1f)
+                    val cellH = ((constraints.maxHeight.toFloat() - gapPx * (rows - 1).coerceAtLeast(0)) / rows)
+                        .coerceAtLeast(1f)
+                    val cellWDp = with(density) { cellW.toDp() }
+                    val cellHDp = with(density) { cellH.toDp() }
+
+                    pageItems.forEachIndexed { fallbackIdx, item ->
+                        key(item.id) {
+                            val slotIdx = displayItems.indexOfFirst { it.id == item.id }
+                                .takeIf { it >= 0 } ?: fallbackIdx
+                            val targetCol = slotIdx % columns
+                            val targetRow = slotIdx / columns
+                            val targetOffset = Offset(
+                                x = targetCol * (cellW + gapPx),
+                                y = targetRow * (cellH + gapPx)
+                            )
+                            val animOffset by animateOffsetAsState(
+                                targetValue = targetOffset,
+                                animationSpec = spring(dampingRatio = 0.82f, stiffness = 360f),
+                                label = "gridSlotGlide"
+                            )
+
+                            val isDraggedSlot = draggingItem?.id == item.id
+                            val isMergeTarget = mergeTargetSlotId == item.id
+                            val slotAlpha by animateFloatAsState(
+                                targetValue = if (isDraggedSlot) 0.22f else 1f,
+                                animationSpec = tween(140),
+                                label = "slotAlpha"
+                            )
+                            val targetScale by animateFloatAsState(
+                                targetValue = if (isMergeTarget) 1.13f else 1f,
+                                animationSpec = spring(stiffness = 440f, dampingRatio = 0.78f),
+                                label = "mergeScale"
+                            )
+                            val haloScale by animateFloatAsState(
+                                targetValue = if (isMergeTarget) 1f else 0.82f,
+                                animationSpec = spring(stiffness = 420f, dampingRatio = 0.78f),
+                                label = "haloScale"
+                            )
+                            val haloAlpha by animateFloatAsState(
+                                targetValue = if (isMergeTarget) 1f else 0f,
+                                animationSpec = tween(140),
+                                label = "haloAlpha"
+                            )
+
+                            Box(
+                                modifier = Modifier
+                                    .size(cellWDp, cellHDp)
+                                    .graphicsLayer {
+                                        translationX = animOffset.x
+                                        translationY = animOffset.y
+                                    },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .graphicsLayer { alpha = slotAlpha },
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.Center
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(iconSize.iconDp.dp)
+                                            .graphicsLayer {
+                                                scaleX = targetScale
+                                                scaleY = targetScale
+                                            }
+                                            .onGloballyPositioned { coords ->
+                                                val root = pageCoords
+                                                if (root != null && root.isAttached && coords.isAttached) {
+                                                    iconRectsInPage[item.id] =
+                                                        root.localBoundingBoxOf(coords, clipBounds = false)
+                                                }
+                                            },
+                                        contentAlignment = Alignment.Center
                                     ) {
-                                        Box(
-                                            modifier = Modifier.size(iconSize.iconDp.dp),
-                                            contentAlignment = Alignment.Center
-                                        ) {
+                                        if (haloAlpha > 0.01f) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size((iconSize.iconDp + 10).dp)
+                                                    .graphicsLayer {
+                                                        scaleX = haloScale
+                                                        scaleY = haloScale
+                                                        alpha = haloAlpha
+                                                    }
+                                                    .clip(RoundedCornerShape(14.dp))
+                                                    .background(Color(0x662A364B))
+                                                    .border(
+                                                        width = 1.8.dp,
+                                                        color = ObsidianColors.PureSilver,
+                                                        shape = RoundedCornerShape(14.dp)
+                                                    )
+                                            )
+                                        }
+
+                                        if (isDraggedSlot) {
                                             Box(
                                                 modifier = Modifier
                                                     .fillMaxSize()
                                                     .clip(RoundedCornerShape(11.dp))
-                                                    .combinedClickable(
-                                                        onClick = {
-                                                            InstalledAppsRepository.launchApp(context, app.packageName)
-                                                        },
-                                                        onLongClick = { onTogglePinApp(app) }
-                                                    ),
-                                                contentAlignment = Alignment.Center
-                                            ) {
-                                                if (iconBitmap != null) {
-                                                    Image(
-                                                        bitmap = iconBitmap!!,
-                                                        contentDescription = app.label,
-                                                        contentScale = ContentScale.Fit,
-                                                        modifier = Modifier.fillMaxSize()
+                                                    .background(Color(0x24FFFFFF))
+                                                    .border(
+                                                        width = 1.1.dp,
+                                                        color = ObsidianColors.PureSilver.copy(alpha = 0.55f),
+                                                        shape = RoundedCornerShape(11.dp)
                                                     )
-                                                } else {
+                                            )
+                                        } else {
+                                            when (item) {
+                                                is ResolvedAppDrawerItem.SingleApp -> {
+                                                    val app = item.app
+                                                    val isPinned = pinnedPackages.contains(app.packageName)
                                                     Box(
                                                         modifier = Modifier
                                                             .fillMaxSize()
-                                                            .background(ObsidianColors.ObsidianPanel)
+                                                            .clip(RoundedCornerShape(11.dp)),
+                                                        contentAlignment = Alignment.Center
+                                                    ) {
+                                                        AppIconBitmapImage(
+                                                            packageName = app.packageName,
+                                                            contentDescription = app.label,
+                                                            iconSizePx = 128,
+                                                            modifier = Modifier.fillMaxSize()
+                                                        )
+                                                    }
+
+                                                    if (isPinned) {
+                                                        val pinSizeDp = when (iconSize) {
+                                                            AppIconSize.SMALL -> 18.dp
+                                                            AppIconSize.MEDIUM -> 22.dp
+                                                            AppIconSize.LARGE -> 26.dp
+                                                        }
+                                                        val pinOffsetDp = when (iconSize) {
+                                                            AppIconSize.SMALL -> 4.dp
+                                                            AppIconSize.MEDIUM -> 5.dp
+                                                            AppIconSize.LARGE -> 6.dp
+                                                        }
+                                                        TiltedPinVectorIcon(
+                                                            modifier = Modifier
+                                                                .align(Alignment.TopEnd)
+                                                                .offset(x = pinOffsetDp, y = -pinOffsetDp)
+                                                                .size(pinSizeDp)
+                                                        )
+                                                    }
+                                                }
+
+                                                is ResolvedAppDrawerItem.Folder -> {
+                                                    AppFolderPreviewIcon(
+                                                        folder = item,
+                                                        iconSize = iconSize,
+                                                        isMergeTarget = isMergeTarget
                                                     )
                                                 }
                                             }
-
-                                            if (isPinned) {
-                                                val pinSizeDp = when (iconSize) {
-                                                    AppIconSize.SMALL -> 18.dp
-                                                    AppIconSize.MEDIUM -> 22.dp
-                                                    AppIconSize.LARGE -> 26.dp
-                                                }
-                                                val pinOffsetDp = when (iconSize) {
-                                                    AppIconSize.SMALL -> 4.dp
-                                                    AppIconSize.MEDIUM -> 5.dp
-                                                    AppIconSize.LARGE -> 6.dp
-                                                }
-                                                TiltedPinVectorIcon(
-                                                    modifier = Modifier
-                                                        .align(Alignment.TopEnd)
-                                                        .offset(x = pinOffsetDp, y = -pinOffsetDp)
-                                                        .size(pinSizeDp)
-                                                )
-                                            }
                                         }
-                                        Spacer(modifier = Modifier.height(5.dp))
-                                        Text(
-                                            text = app.label,
-                                            color = ObsidianColors.PureSilver,
-                                            fontSize = iconSize.labelSp.sp,
-                                            fontWeight = FontWeight.Medium,
-                                            textAlign = TextAlign.Center,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
                                     }
+
+                                    Spacer(modifier = Modifier.height(5.dp))
+                                    val labelText = when (item) {
+                                        is ResolvedAppDrawerItem.SingleApp -> item.app.label
+                                        is ResolvedAppDrawerItem.Folder -> item.name
+                                    }
+                                    Text(
+                                        text = labelText,
+                                        color = ObsidianColors.PureSilver,
+                                        fontSize = iconSize.labelSp.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        textAlign = TextAlign.Center,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
                                 }
-                            } else {
-                                Spacer(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .fillMaxHeight()
-                                )
                             }
                         }
                     }
                 }
+            }
+        }
+
+        // Child 2: Floating drag overlays inside the SAME root Box so they always render on top
+        val activeDrag = draggingItem
+        // Top Pin / Unpin Drop Zone (smooth slide + fade + color transition)
+        AnimatedVisibility(
+            visible = activeDrag is ResolvedAppDrawerItem.SingleApp,
+            enter = fadeIn(tween(160)) + slideInVertically(tween(180)) { -it / 2 },
+            exit = fadeOut(tween(130)) + slideOutVertically(tween(140)) { -it / 2 },
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .padding(top = 12.dp)
+        ) {
+            val draggedSingle = activeDrag as? ResolvedAppDrawerItem.SingleApp
+            val isCurrentlyPinned = draggedSingle != null &&
+                pinnedPackages.contains(draggedSingle.app.packageName)
+            val pillBg by animateColorAsState(
+                targetValue = if (isHoveringPinZone) Color(0xFF243047) else Color(0xF5161B26),
+                animationSpec = tween(140),
+                label = "pinPillBg"
+            )
+            val pillBorder by animateColorAsState(
+                targetValue = if (isHoveringPinZone) ObsidianColors.PureSilver
+                else ObsidianColors.ObsidianSubBorder,
+                animationSpec = tween(140),
+                label = "pinPillBorder"
+            )
+            val pillScale by animateFloatAsState(
+                targetValue = if (isHoveringPinZone) 1.05f else 1f,
+                animationSpec = spring(dampingRatio = 0.8f, stiffness = 460f),
+                label = "pinPillScale"
+            )
+
+            Row(
+                modifier = Modifier
+                    .graphicsLayer {
+                        scaleX = pillScale
+                        scaleY = pillScale
+                    }
+                    .onGloballyPositioned { coords ->
+                        val root = pageCoords
+                        if (root != null && root.isAttached && coords.isAttached) {
+                            pinZoneRectInPage = root.localBoundingBoxOf(coords, clipBounds = false)
+                        }
+                    }
+                    .shadow(12.dp, RoundedCornerShape(18.dp))
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(pillBg)
+                    .border(
+                        width = if (isHoveringPinZone) 1.5.dp else 0.9.dp,
+                        color = pillBorder,
+                        shape = RoundedCornerShape(18.dp)
+                    )
+                    .padding(horizontal = 18.dp, vertical = 9.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                TiltedPinVectorIcon(modifier = Modifier.size(16.dp))
+                Text(
+                    text = if (isCurrentlyPinned) s.dropToUnpinHint else s.dropToPinHint,
+                    color = if (isHoveringPinZone) ObsidianColors.PureSilver else ObsidianColors.MutedSilver,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+        }
+
+        if (activeDrag != null) {
+            // Subtle Left / Right edge indicators for cross-page drag
+            if (totalAppPages > 1 && currentAppPageIndex > 0) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.CenterStart)
+                        .padding(start = 6.dp)
+                        .width(6.dp)
+                        .height(110.dp)
+                        .clip(CircleShape)
+                        .background(
+                            if (edgeHoverDirection < 0) ObsidianColors.PureSilver.copy(alpha = 0.85f)
+                            else ObsidianColors.PureSilver.copy(alpha = 0.25f)
+                        )
+                )
+            }
+            if (totalAppPages > 1 && currentAppPageIndex < totalAppPages - 1) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.CenterEnd)
+                        .padding(end = 6.dp)
+                        .width(6.dp)
+                        .height(110.dp)
+                        .clip(CircleShape)
+                        .background(
+                            if (edgeHoverDirection > 0) ObsidianColors.PureSilver.copy(alpha = 0.85f)
+                            else ObsidianColors.PureSilver.copy(alpha = 0.25f)
+                        )
+                )
+            }
+
+            // Floating lifted drag ghost following finger with smooth lift-in & dive-to-group spring
+            val iconPx = with(density) { iconSize.iconDp.dp.toPx() }
+            val cellWidthPx = with(density) { iconSize.cellWidthDp.dp.toPx() }
+            var ghostLifted by remember(activeDrag.id) { mutableStateOf(false) }
+            LaunchedEffect(activeDrag.id) { ghostLifted = true }
+            val liftPx by animateFloatAsState(
+                targetValue = if (ghostLifted) with(density) { 12.dp.toPx() } else 0f,
+                animationSpec = spring(stiffness = 460f, dampingRatio = 0.78f),
+                label = "dragGhostLift"
+            )
+            val ghostScale by animateFloatAsState(
+                targetValue = when {
+                    mergeTargetSlotId != null -> 0.86f
+                    ghostLifted -> 1.14f
+                    else -> 1f
+                },
+                animationSpec = spring(stiffness = 460f, dampingRatio = 0.78f),
+                label = "dragGhostScale"
+            )
+            Column(
+                modifier = Modifier
+                    .offset {
+                        IntOffset(
+                            x = (dragFingerInPage.x - cellWidthPx / 2f).roundToInt(),
+                            y = (dragFingerInPage.y - iconPx / 2f - liftPx).roundToInt()
+                        )
+                    }
+                    .width(iconSize.cellWidthDp.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(iconSize.iconDp.dp)
+                        .graphicsLayer {
+                            scaleX = ghostScale
+                            scaleY = ghostScale
+                        }
+                        .shadow(18.dp, RoundedCornerShape(11.dp))
+                        .clip(RoundedCornerShape(11.dp))
+                        .border(
+                            width = 1.dp,
+                            color = ObsidianColors.PureSilver.copy(alpha = 0.55f),
+                            shape = RoundedCornerShape(11.dp)
+                        )
+                ) {
+                    when (activeDrag) {
+                        is ResolvedAppDrawerItem.SingleApp -> {
+                            AppIconBitmapImage(
+                                packageName = activeDrag.app.packageName,
+                                contentDescription = activeDrag.app.label,
+                                iconSizePx = 128,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        }
+                        is ResolvedAppDrawerItem.Folder -> {
+                            AppFolderPreviewIcon(
+                                folder = activeDrag,
+                                iconSize = iconSize,
+                                isMergeTarget = false
+                            )
+                        }
+                    }
+                }
+                Spacer(modifier = Modifier.height(5.dp))
+                Text(
+                    text = when (activeDrag) {
+                        is ResolvedAppDrawerItem.SingleApp -> activeDrag.app.label
+                        is ResolvedAppDrawerItem.Folder -> activeDrag.name
+                    },
+                    color = ObsidianColors.PureSilver,
+                    fontSize = iconSize.labelSp.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
         }
     }
@@ -1608,7 +2214,7 @@ private fun LauncherSettingsGearButton(
  * cool Steel needle + bold Black outer contrast border, tilted 36°).
  */
 @Composable
-private fun TiltedPinVectorIcon(modifier: Modifier = Modifier) {
+internal fun TiltedPinVectorIcon(modifier: Modifier = Modifier) {
     Canvas(modifier = modifier) {
         val w = size.width
         val h = size.height

@@ -86,3 +86,116 @@ data class InstalledAppInfo(
     val label: String,
     val isSystemApp: Boolean = false
 )
+
+/**
+ * Persistent App Drawer grid entry: either a single installed app or a named folder group.
+ */
+sealed class AppDrawerSlot {
+    abstract val id: String
+
+    data class SingleApp(val packageName: String) : AppDrawerSlot() {
+        override val id: String get() = "app:$packageName"
+    }
+
+    data class Folder(
+        override val id: String,
+        val name: String,
+        val packages: List<String>
+    ) : AppDrawerSlot()
+}
+
+/**
+ * UI-resolved App Drawer grid item paired with live [InstalledAppInfo] metadata.
+ */
+sealed class ResolvedAppDrawerItem {
+    abstract val id: String
+
+    data class SingleApp(val app: InstalledAppInfo) : ResolvedAppDrawerItem() {
+        override val id: String get() = "app:${app.packageName}"
+    }
+
+    data class Folder(
+        override val id: String,
+        val name: String,
+        val apps: List<InstalledAppInfo>
+    ) : ResolvedAppDrawerItem()
+}
+
+/**
+ * Reconciles persisted App Drawer slots with currently installed applications:
+ * preserves saved ordering & folders, prunes uninstalled apps, auto-dissolves
+ * 1-item folders into single apps, and appends newly installed apps at the end.
+ */
+fun reconcileAppDrawerSlots(
+    saved: List<AppDrawerSlot>,
+    installedApps: List<InstalledAppInfo>,
+    defaultFolderName: String = "Folder"
+): List<AppDrawerSlot> {
+    if (installedApps.isEmpty()) return emptyList()
+    val installedSet = installedApps.mapTo(HashSet(installedApps.size)) { it.packageName }
+    val seen = HashSet<String>(installedApps.size)
+    val result = ArrayList<AppDrawerSlot>(installedApps.size)
+
+    for (slot in saved) {
+        when (slot) {
+            is AppDrawerSlot.SingleApp -> {
+                if (slot.packageName in installedSet && seen.add(slot.packageName)) {
+                    result.add(slot)
+                }
+            }
+            is AppDrawerSlot.Folder -> {
+                val validPkgs = slot.packages.filter { pkg ->
+                    pkg in installedSet && seen.add(pkg)
+                }
+                when {
+                    validPkgs.size >= 2 -> {
+                        result.add(
+                            slot.copy(
+                                name = slot.name.ifBlank { defaultFolderName },
+                                packages = validPkgs
+                            )
+                        )
+                    }
+                    validPkgs.size == 1 -> {
+                        result.add(AppDrawerSlot.SingleApp(validPkgs.first()))
+                    }
+                }
+            }
+        }
+    }
+
+    for (app in installedApps) {
+        if (seen.add(app.packageName)) {
+            result.add(AppDrawerSlot.SingleApp(app.packageName))
+        }
+    }
+    return result
+}
+
+/**
+ * Resolves persisted [AppDrawerSlot] entries against live [InstalledAppInfo] metadata.
+ */
+fun resolveAppDrawerItems(
+    slots: List<AppDrawerSlot>,
+    installedApps: List<InstalledAppInfo>,
+    defaultFolderName: String = "Folder"
+): List<ResolvedAppDrawerItem> {
+    if (installedApps.isEmpty()) return emptyList()
+    val installedMap = installedApps.associateBy { it.packageName }
+    val reconciled = reconcileAppDrawerSlots(slots, installedApps, defaultFolderName)
+    return reconciled.mapNotNull { slot ->
+        when (slot) {
+            is AppDrawerSlot.SingleApp -> {
+                installedMap[slot.packageName]?.let { ResolvedAppDrawerItem.SingleApp(it) }
+            }
+            is AppDrawerSlot.Folder -> {
+                val apps = slot.packages.mapNotNull { installedMap[it] }
+                when {
+                    apps.size >= 2 -> ResolvedAppDrawerItem.Folder(slot.id, slot.name, apps)
+                    apps.size == 1 -> ResolvedAppDrawerItem.SingleApp(apps.first())
+                    else -> null
+                }
+            }
+        }
+    }
+}

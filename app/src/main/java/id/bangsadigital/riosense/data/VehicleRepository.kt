@@ -3,10 +3,12 @@ package id.bangsadigital.riosense.data
 import android.content.Context
 import id.bangsadigital.riosense.model.ActiveTripState
 import id.bangsadigital.riosense.model.AppDrawerBackground
+import id.bangsadigital.riosense.model.AppDrawerSlot
 import id.bangsadigital.riosense.model.AppIconSize
 import id.bangsadigital.riosense.model.DockDisplayMode
 import id.bangsadigital.riosense.model.DockPosition
 import id.bangsadigital.riosense.model.DoorState
+import id.bangsadigital.riosense.model.InstalledAppInfo
 import id.bangsadigital.riosense.model.KiaRioPaintColor
 import id.bangsadigital.riosense.model.LauncherSettings
 import id.bangsadigital.riosense.model.LightState
@@ -30,6 +32,7 @@ import id.bangsadigital.riosense.model.VoiceSttMode
 import id.bangsadigital.riosense.model.WelcomeSoundMode
 import id.bangsadigital.riosense.model.WidgetWorkspaceState
 import id.bangsadigital.riosense.model.defaultWidgetWorkspace
+import id.bangsadigital.riosense.model.reconcileAppDrawerSlots
 import id.bangsadigital.riosense.ui.i18n.AppLanguage
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -127,6 +130,11 @@ class VehicleRepository(context: Context? = null) {
         initialPersistedWorkspace ?: defaultWidgetWorkspace(6)
     )
     val widgetWorkspace: StateFlow<WidgetWorkspaceState> = _widgetWorkspace.asStateFlow()
+
+    private val _appDrawerSlots = MutableStateFlow<List<AppDrawerSlot>>(
+        prefs?.loadAppDrawerSlots() ?: emptyList()
+    )
+    val appDrawerSlots: StateFlow<List<AppDrawerSlot>> = _appDrawerSlots.asStateFlow()
 
     private var simGpsStep = 0
 
@@ -1658,5 +1666,124 @@ class VehicleRepository(context: Context? = null) {
         widgetWorkspaceInitialized = true
         updateWidgetWorkspace { defaultWidgetWorkspace(gridCols) }
         return oldAppWidgetIds
+    }
+
+    private fun updateAppDrawerSlots(transform: (List<AppDrawerSlot>) -> List<AppDrawerSlot>) {
+        _appDrawerSlots.update { current ->
+            val next = transform(current)
+            if (next != current) {
+                prefs?.saveAppDrawerSlots(next)
+            }
+            next
+        }
+    }
+
+    fun syncAppDrawerWithInstalled(installedApps: List<InstalledAppInfo>) {
+        if (installedApps.isEmpty()) return
+        updateAppDrawerSlots { current ->
+            reconcileAppDrawerSlots(current, installedApps)
+        }
+    }
+
+    fun moveAppDrawerSlot(slotId: String, targetGlobalIndex: Int) {
+        updateAppDrawerSlots { current ->
+            val fromIdx = current.indexOfFirst { it.id == slotId }
+            if (fromIdx < 0) return@updateAppDrawerSlots current
+            val mutable = current.toMutableList()
+            val moved = mutable.removeAt(fromIdx)
+            val clampedTarget = targetGlobalIndex.coerceIn(0, mutable.size)
+            mutable.add(clampedTarget, moved)
+            mutable
+        }
+    }
+
+    fun mergeAppIntoSlot(
+        sourcePackage: String,
+        targetSlotId: String,
+        defaultFolderName: String
+    ): String? {
+        if (targetSlotId == "app:$sourcePackage") return null
+        var resultingFolderId: String? = null
+        updateAppDrawerSlots { current ->
+            val mutable = current.mapNotNull { slot ->
+                when (slot) {
+                    is AppDrawerSlot.SingleApp -> {
+                        if (slot.packageName == sourcePackage) null else slot
+                    }
+                    is AppDrawerSlot.Folder -> {
+                        val filtered = slot.packages.filterNot { it == sourcePackage }
+                        when {
+                            filtered.size == slot.packages.size -> slot
+                            filtered.size >= 2 -> slot.copy(packages = filtered)
+                            filtered.size == 1 -> AppDrawerSlot.SingleApp(filtered.first())
+                            else -> null
+                        }
+                    }
+                }
+            }.toMutableList()
+
+            val targetIdx = mutable.indexOfFirst { it.id == targetSlotId }
+            if (targetIdx < 0) return@updateAppDrawerSlots current
+
+            when (val target = mutable[targetIdx]) {
+                is AppDrawerSlot.SingleApp -> {
+                    val newFolderId = "folder_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(4)}"
+                    resultingFolderId = newFolderId
+                    mutable[targetIdx] = AppDrawerSlot.Folder(
+                        id = newFolderId,
+                        name = defaultFolderName.ifBlank { "Folder" },
+                        packages = listOf(target.packageName, sourcePackage).distinct()
+                    )
+                }
+                is AppDrawerSlot.Folder -> {
+                    resultingFolderId = target.id
+                    mutable[targetIdx] = target.copy(
+                        packages = (target.packages + sourcePackage).distinct()
+                    )
+                }
+            }
+            mutable
+        }
+        return resultingFolderId
+    }
+
+    fun renameAppFolder(folderId: String, newName: String) {
+        val trimmed = newName.trim()
+        if (trimmed.isEmpty()) return
+        updateAppDrawerSlots { current ->
+            current.map { slot ->
+                if (slot is AppDrawerSlot.Folder && slot.id == folderId) {
+                    slot.copy(name = trimmed)
+                } else {
+                    slot
+                }
+            }
+        }
+    }
+
+    fun removeAppFromFolder(folderId: String, packageName: String) {
+        updateAppDrawerSlots { current ->
+            val folderIdx = current.indexOfFirst { it is AppDrawerSlot.Folder && it.id == folderId }
+            if (folderIdx < 0) return@updateAppDrawerSlots current
+            val folder = current[folderIdx] as AppDrawerSlot.Folder
+            val remaining = folder.packages.filterNot { it == packageName }
+            if (remaining.size == folder.packages.size) return@updateAppDrawerSlots current
+
+            val mutable = current.toMutableList()
+            when {
+                remaining.size >= 2 -> {
+                    mutable[folderIdx] = folder.copy(packages = remaining)
+                    mutable.add(folderIdx + 1, AppDrawerSlot.SingleApp(packageName))
+                }
+                remaining.size == 1 -> {
+                    mutable[folderIdx] = AppDrawerSlot.SingleApp(remaining.first())
+                    mutable.add(folderIdx + 1, AppDrawerSlot.SingleApp(packageName))
+                }
+                else -> {
+                    mutable[folderIdx] = AppDrawerSlot.SingleApp(packageName)
+                }
+            }
+            mutable
+        }
     }
 }
