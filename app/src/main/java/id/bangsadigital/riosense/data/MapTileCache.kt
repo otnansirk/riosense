@@ -15,6 +15,7 @@ import java.io.File
 import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.concurrent.atomic.AtomicInteger
 
 enum class MapTileStyle {
     /** Pure dark Obsidian grid background (100% offline, zero tiles). */
@@ -39,6 +40,8 @@ data class MapTileKey(
  */
 object MapTileCache {
 
+    private val writesSinceSweep = AtomicInteger(0)
+
     suspend fun loadTile(context: Context, key: MapTileKey): ImageBitmap? = withContext(Dispatchers.IO) {
         if (key.style == MapTileStyle.GRID) return@withContext null
 
@@ -51,7 +54,13 @@ object MapTileCache {
         val tileFile = File(cacheDir, "${key.z}_${key.x}_${key.y}.png")
 
         if (tileFile.exists() && tileFile.length() > 100L) {
-            decodeFile(tileFile)?.let { return@withContext it }
+            decodeFile(tileFile)?.let { bmp ->
+                val now = System.currentTimeMillis()
+                if (now - tileFile.lastModified() > 3_600_000L) {
+                    runCatching { tileFile.setLastModified(now) }
+                }
+                return@withContext bmp
+            }
         }
 
         val urlStr = when (key.style) {
@@ -86,6 +95,10 @@ object MapTileCache {
                         }
                         if (tileFile.exists()) tileFile.delete()
                         tmp.renameTo(tileFile)
+                        if (writesSinceSweep.incrementAndGet() >= 40) {
+                            writesSinceSweep.set(0)
+                            RioSenseCacheManager.runScheduledAutoCleanup(context, force = true)
+                        }
                         styledBitmap.asImageBitmap()
                     } else null
                 } else null

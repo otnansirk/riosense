@@ -26,6 +26,7 @@ import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
 import id.bangsadigital.riosense.audio.VoiceReminderEngine
+import id.bangsadigital.riosense.data.RioSenseCacheManager
 import id.bangsadigital.riosense.data.TripGpsTracker
 import id.bangsadigital.riosense.data.VehicleRepository
 import id.bangsadigital.riosense.launcher.GlobalDockOverlayService
@@ -143,6 +144,11 @@ class MainActivity : ComponentActivity() {
         hasOverlayPermission = Settings.canDrawOverlays(this)
         hasLocationPermission = checkLocationPermission()
         handleLauncherPageIntent(intent)
+
+        lifecycleScope.launch(Dispatchers.IO) {
+            delay(5_000L)
+            RioSenseCacheManager.runScheduledAutoCleanup(applicationContext)
+        }
 
         setContent {
             val telemetry by vehicleRepository.telemetry.collectAsState()
@@ -306,10 +312,14 @@ class MainActivity : ComponentActivity() {
         if (!voiceCommandController.uiState.value.isListening) {
             semanticNluEngine.unloadAsync(lifecycleScope, reason = "activity stopped")
         }
+        lifecycleScope.launch(Dispatchers.IO) {
+            RioSenseCacheManager.runScheduledAutoCleanup(applicationContext)
+        }
     }
 
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
+        RioSenseCacheManager.trimInMemoryCaches(level)
         val shouldUnloadNlu = level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN ||
             level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW ||
             level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL
