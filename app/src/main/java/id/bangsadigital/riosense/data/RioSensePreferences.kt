@@ -522,6 +522,40 @@ class RioSensePreferences(context: Context) {
             .apply()
     }
 
+    fun loadPinnedPackages(): List<String> {
+        val raw = prefs.getString(KEY_LAUNCHER_DOCK_PINNED_JSON, "[]") ?: "[]"
+        return runCatching {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val pkg = arr.optString(i, "").trim()
+                    if (pkg.isNotEmpty() && !contains(pkg)) add(pkg)
+                }
+            }.take(LauncherSettings.MAX_PINNED_APPS)
+        }.getOrDefault(emptyList())
+    }
+
+    fun savePinnedPackagesOnly(pinnedPackages: List<String>) {
+        val arr = JSONArray()
+        pinnedPackages.take(LauncherSettings.MAX_PINNED_APPS).forEach { arr.put(it) }
+        prefs.edit()
+            .putString(KEY_LAUNCHER_DOCK_PINNED_JSON, arr.toString())
+            .putBoolean(KEY_LAUNCHER_DOCK_PINNED_INIT, true)
+            .apply()
+    }
+
+    fun registerPinnedPackagesListener(
+        onChanged: (List<String>) -> Unit
+    ): SharedPreferences.OnSharedPreferenceChangeListener {
+        val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+            if (key == KEY_LAUNCHER_DOCK_PINNED_JSON) {
+                onChanged(loadPinnedPackages())
+            }
+        }
+        prefs.registerOnSharedPreferenceChangeListener(listener)
+        return listener
+    }
+
     fun loadWidgetWorkspace(): WidgetWorkspaceState? {
         val raw = prefs.getString(KEY_WIDGET_WORKSPACE_JSON, null) ?: return null
         return runCatching {

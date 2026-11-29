@@ -13,6 +13,7 @@ import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PixelFormat
+import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
@@ -23,8 +24,10 @@ import android.os.IBinder
 import android.os.Looper
 import android.provider.Settings
 import android.view.Gravity
+import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.view.WindowManager
 import android.view.animation.DecelerateInterpolator
@@ -36,6 +39,7 @@ import android.widget.ScrollView
 import androidx.core.content.ContextCompat
 import id.bangsadigital.riosense.MainActivity
 import id.bangsadigital.riosense.R
+import id.bangsadigital.riosense.data.RioSensePreferences
 import id.bangsadigital.riosense.model.DockDisplayMode
 import id.bangsadigital.riosense.model.DockPosition
 import id.bangsadigital.riosense.model.LAUNCHER_PAGE_APPS
@@ -89,6 +93,7 @@ class GlobalDockOverlayService : Service() {
     private var currentSettings = LauncherSettings()
     private var permanentDockView: View? = null
     private var transientDockView: View? = null
+    private var activeDragGhostView: ImageView? = null
     private val edgeStripViews = mutableMapOf<DockPosition, View>()
 
     private val autoHideRunnable = Runnable {
@@ -181,13 +186,22 @@ class GlobalDockOverlayService : Service() {
             .build()
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            startForeground(NOTIF_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+            runCatching {
+                startForeground(NOTIF_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+            }.onFailure {
+                runCatching { startForeground(NOTIF_ID, notification) }
+            }
         } else {
-            startForeground(NOTIF_ID, notification)
+            runCatching { startForeground(NOTIF_ID, notification) }
         }
     }
 
     private fun clearAllOverlays() {
+        activeDragGhostView?.let { g ->
+            runCatching { windowManager.removeViewImmediate(g) }
+        }
+        activeDragGhostView = null
+
         permanentDockView?.let { v ->
             runCatching { windowManager.removeViewImmediate(v) }
         }
@@ -400,10 +414,9 @@ class GlobalDockOverlayService : Service() {
         position: DockPosition,
         watchOutsideTouch: Boolean
     ): WindowManager.LayoutParams {
-        val marginPx = dp(10)
+        val marginPx = dp(6)
         var flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-            WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
-            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+            WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
         if (watchOutsideTouch) {
             flags = flags or WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH
         }
@@ -445,10 +458,10 @@ class GlobalDockOverlayService : Service() {
             background = containerBg
             elevation = 10f * density
             setPadding(
-                dp(if (isHorizontal) 10 else 6),
-                dp(if (isHorizontal) 6 else 10),
-                dp(if (isHorizontal) 10 else 6),
-                dp(if (isHorizontal) 6 else 10)
+                dp(if (isHorizontal) 8 else 5),
+                dp(if (isHorizontal) 5 else 8),
+                dp(if (isHorizontal) 8 else 5),
+                dp(if (isHorizontal) 5 else 8)
             )
         }
 
@@ -465,14 +478,16 @@ class GlobalDockOverlayService : Service() {
             }
         )
 
-        // 2. Fixed App Drawer Button (always visible)
-        val pinned = currentSettings.pinnedPackages.take(LauncherSettings.MAX_PINNED_APPS)
+        // 2. Fixed App Drawer Button (always visible; filter out uninstalled packages)
+        val pinned = currentSettings.pinnedPackages
+            .filter { pkg -> packageManager.getLaunchIntentForPackage(pkg) != null }
+            .take(LauncherSettings.MAX_PINNED_APPS)
         outerRow.addView(
             createDockIconButton(
                 bitmap = createDrawerGridBitmap(dp(22)),
                 contentPaddingPx = dp(8),
                 isHorizontal = isHorizontal,
-                isLast = pinned.isEmpty()
+                isLast = true
             ) {
                 openRioSensePage(LAUNCHER_PAGE_APPS)
                 if (autoHideOnAction) hideTransientDock()
@@ -486,18 +501,18 @@ class GlobalDockOverlayService : Service() {
             }
             val divParams = if (isHorizontal) {
                 LinearLayout.LayoutParams(dp(1), dp(22)).apply {
-                    marginStart = dp(4)
-                    marginEnd = dp(6)
+                    marginStart = dp(5)
+                    marginEnd = dp(5)
                 }
             } else {
                 LinearLayout.LayoutParams(dp(22), dp(1)).apply {
-                    topMargin = dp(4)
-                    bottomMargin = dp(6)
+                    topMargin = dp(5)
+                    bottomMargin = dp(5)
                 }
             }
             outerRow.addView(divider, divParams)
 
-            // 3. Independently Scrollable Pinned Apps Container ONLY
+            // 3. Independently Scrollable Pinned Apps Container ONLY (drag outside dock to unpin)
             val pinnedStrip = LinearLayout(this).apply {
                 orientation = if (isHorizontal) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
                 gravity = Gravity.CENTER_VERTICAL
@@ -505,17 +520,23 @@ class GlobalDockOverlayService : Service() {
             pinned.forEachIndexed { idx, pkg ->
                 val bmp = InstalledAppsRepository.getAppIconBitmap(this, pkg, 128)
                     ?: createFallbackAppBitmap(dp(24))
-                pinnedStrip.addView(
-                    createDockIconButton(
-                        bitmap = bmp,
-                        contentPaddingPx = dp(3),
-                        isHorizontal = isHorizontal,
-                        isLast = idx == pinned.lastIndex
-                    ) {
-                        InstalledAppsRepository.launchApp(this, pkg)
-                        if (autoHideOnAction) hideTransientDock()
-                    }
+                val iconView = createDockIconButton(
+                    bitmap = bmp,
+                    contentPaddingPx = dp(3),
+                    isHorizontal = isHorizontal,
+                    isLast = idx == pinned.lastIndex
+                ) {
+                    InstalledAppsRepository.launchApp(this, pkg)
+                    if (autoHideOnAction) hideTransientDock()
+                }
+                attachDragOutToUnpin(
+                    iconView = iconView,
+                    dockContainer = outerRow,
+                    bitmap = bmp,
+                    packageName = pkg,
+                    autoHideOnAction = autoHideOnAction
                 )
+                pinnedStrip.addView(iconView)
             }
 
             if (isHorizontal) {
@@ -562,6 +583,176 @@ class GlobalDockOverlayService : Service() {
         }
 
         return outerRow
+    }
+
+    private fun attachDragOutToUnpin(
+        iconView: ImageView,
+        dockContainer: LinearLayout,
+        bitmap: Bitmap,
+        packageName: String,
+        autoHideOnAction: Boolean
+    ) {
+        val touchSlop = ViewConfiguration.get(this).scaledTouchSlop
+        val detachPadPx = dp(14)
+        val ghostSizePx = dp(44)
+        val liftPx = dp(12)
+
+        var downRawX = 0f
+        var downRawY = 0f
+        var lastRawX = 0f
+        var lastRawY = 0f
+        var isDragging = false
+        var handedToScroll = false
+        var ghostParams: WindowManager.LayoutParams? = null
+        val dockScreenRect = Rect()
+
+        fun removeGhost() {
+            activeDragGhostView?.let { g ->
+                runCatching { windowManager.removeViewImmediate(g) }
+            }
+            activeDragGhostView = null
+            ghostParams = null
+            iconView.alpha = 1f
+            dockContainer.animate().scaleX(1f).scaleY(1f).setDuration(120L).start()
+        }
+
+        fun isOutsideDock(rawX: Float, rawY: Float): Boolean {
+            val loc = IntArray(2)
+            dockContainer.getLocationOnScreen(loc)
+            dockScreenRect.set(
+                loc[0] - detachPadPx,
+                loc[1] - detachPadPx,
+                loc[0] + dockContainer.width + detachPadPx,
+                loc[1] + dockContainer.height + detachPadPx
+            )
+            return !dockScreenRect.contains(rawX.roundToInt(), rawY.roundToInt())
+        }
+
+        val longPressRunnable = Runnable {
+            isDragging = true
+            iconView.isPressed = false
+            iconView.parent?.requestDisallowInterceptTouchEvent(true)
+            iconView.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+            iconView.alpha = 0.16f
+
+            val ghostBg = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = 11f * resources.displayMetrics.density
+                setColor(0xD9161B26.toInt())
+            }
+            val ghost = ImageView(this).apply {
+                setImageBitmap(bitmap)
+                scaleType = ImageView.ScaleType.FIT_CENTER
+                background = ghostBg
+                setPadding(dp(4), dp(4), dp(4), dp(4))
+                elevation = 14f * resources.displayMetrics.density
+                scaleX = 1.16f
+                scaleY = 1.16f
+            }
+            val lp = WindowManager.LayoutParams(
+                ghostSizePx,
+                ghostSizePx,
+                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                    WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                    WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+                PixelFormat.TRANSLUCENT
+            ).apply {
+                gravity = Gravity.TOP or Gravity.START
+                x = (lastRawX - ghostSizePx / 2f).roundToInt()
+                y = (lastRawY - ghostSizePx / 2f - liftPx).roundToInt()
+            }
+            runCatching {
+                windowManager.addView(ghost, lp)
+                activeDragGhostView = ghost
+                ghostParams = lp
+            }
+        }
+
+        iconView.setOnTouchListener { _, event ->
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    downRawX = event.rawX
+                    downRawY = event.rawY
+                    lastRawX = downRawX
+                    lastRawY = downRawY
+                    isDragging = false
+                    handedToScroll = false
+                    iconView.isPressed = true
+                    mainHandler.removeCallbacks(longPressRunnable)
+                    mainHandler.postDelayed(longPressRunnable, 320L)
+                    if (autoHideOnAction) armAutoHideTimer()
+                    true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    lastRawX = event.rawX
+                    lastRawY = event.rawY
+                    if (!isDragging) {
+                        if (abs(lastRawX - downRawX) > touchSlop || abs(lastRawY - downRawY) > touchSlop) {
+                            handedToScroll = true
+                            iconView.isPressed = false
+                            mainHandler.removeCallbacks(longPressRunnable)
+                        }
+                        false
+                    } else {
+                        if (autoHideOnAction) armAutoHideTimer()
+                        val lp = ghostParams
+                        val ghost = activeDragGhostView
+                        if (lp != null && ghost != null) {
+                            lp.x = (lastRawX - ghostSizePx / 2f).roundToInt()
+                            lp.y = (lastRawY - ghostSizePx / 2f - liftPx).roundToInt()
+                            runCatching { windowManager.updateViewLayout(ghost, lp) }
+                            val outside = isOutsideDock(lastRawX, lastRawY)
+                            ghost.scaleX = if (outside) 0.88f else 1.16f
+                            ghost.scaleY = if (outside) 0.88f else 1.16f
+                            ghost.alpha = if (outside) 0.78f else 1f
+                            val dockScale = if (outside) 0.96f else 1f
+                            dockContainer.scaleX = dockScale
+                            dockContainer.scaleY = dockScale
+                        }
+                        true
+                    }
+                }
+                MotionEvent.ACTION_UP -> {
+                    mainHandler.removeCallbacks(longPressRunnable)
+                    iconView.isPressed = false
+                    if (isDragging) {
+                        val droppedOutside = isOutsideDock(event.rawX, event.rawY)
+                        removeGhost()
+                        isDragging = false
+                        if (droppedOutside) {
+                            iconView.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                            val updatedPinned = currentSettings.pinnedPackages.filterNot { it == packageName }
+                            currentSettings = currentSettings.copy(pinnedPackages = updatedPinned)
+                            RioSensePreferences(this).savePinnedPackagesOnly(updatedPinned)
+                            if (autoHideOnAction) {
+                                hideTransientDock()
+                            } else {
+                                rebuildOverlays()
+                            }
+                        }
+                        true
+                    } else {
+                        if (!handedToScroll) {
+                            iconView.performClick()
+                        }
+                        true
+                    }
+                }
+                MotionEvent.ACTION_CANCEL -> {
+                    mainHandler.removeCallbacks(longPressRunnable)
+                    iconView.isPressed = false
+                    handedToScroll = true
+                    if (isDragging) {
+                        removeGhost()
+                        isDragging = false
+                    }
+                    false
+                }
+                else -> false
+            }
+        }
     }
 
     private class MaxSizeHorizontalScrollView(

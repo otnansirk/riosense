@@ -4,6 +4,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
@@ -205,6 +206,7 @@ fun RioSenseDashboardScreen(
     LaunchedEffect(installedApps) {
         if (installedApps.isNotEmpty()) {
             repository.syncAppDrawerWithInstalled(installedApps)
+            repository.syncPinnedAppsWithInstalled(installedApps)
         }
     }
 
@@ -227,8 +229,30 @@ fun RioSenseDashboardScreen(
             .fillMaxSize()
             .background(ObsidianColors.DeepObsidian)
     ) {
-        val availGridW = (maxWidth - 48.dp).coerceAtLeast(280.dp)
-        val availGridH = (maxHeight - 134.dp).coerceAtLeast(160.dp)
+        // Reserve non-overlapping macOS-style workspace margin when Always-Visible Dock is active
+        val reserveDockSpace = launcherSettings.dockEnabled &&
+            launcherSettings.dockDisplayMode == DockDisplayMode.ALWAYS_VISIBLE
+        val dockReservedDp = 60.dp
+        val targetDockTop = if (reserveDockSpace && launcherSettings.dockPosition == DockPosition.TOP) dockReservedDp else 0.dp
+        val targetDockBottom = if (reserveDockSpace && launcherSettings.dockPosition == DockPosition.BOTTOM) dockReservedDp else 0.dp
+        val targetDockStart = if (reserveDockSpace && launcherSettings.dockPosition == DockPosition.LEFT) dockReservedDp else 0.dp
+        val targetDockEnd = if (reserveDockSpace && launcherSettings.dockPosition == DockPosition.RIGHT) dockReservedDp else 0.dp
+
+        val dockAnimSpec = spring<androidx.compose.ui.unit.Dp>(
+            dampingRatio = Spring.DampingRatioNoBouncy,
+            stiffness = 380f
+        )
+        val rawDockInsetTop by animateDpAsState(targetDockTop, dockAnimSpec, label = "dockInsetTop")
+        val rawDockInsetBottom by animateDpAsState(targetDockBottom, dockAnimSpec, label = "dockInsetBottom")
+        val rawDockInsetStart by animateDpAsState(targetDockStart, dockAnimSpec, label = "dockInsetStart")
+        val rawDockInsetEnd by animateDpAsState(targetDockEnd, dockAnimSpec, label = "dockInsetEnd")
+        val dockInsetTop = rawDockInsetTop.coerceAtLeast(0.dp)
+        val dockInsetBottom = rawDockInsetBottom.coerceAtLeast(0.dp)
+        val dockInsetStart = rawDockInsetStart.coerceAtLeast(0.dp)
+        val dockInsetEnd = rawDockInsetEnd.coerceAtLeast(0.dp)
+
+        val availGridW = (maxWidth - targetDockStart - targetDockEnd - 48.dp).coerceAtLeast(280.dp)
+        val availGridH = (maxHeight - targetDockTop - targetDockBottom - 106.dp).coerceAtLeast(160.dp)
         val appGridCols = (availGridW / launcherSettings.appIconSize.cellWidthDp.dp).toInt().coerceAtLeast(3)
         val appGridRows = (availGridH / launcherSettings.appIconSize.cellHeightDp.dp).toInt().coerceAtLeast(2)
         val appsPerPage = (appGridCols * appGridRows).coerceAtLeast(6)
@@ -248,7 +272,7 @@ fun RioSenseDashboardScreen(
         val appChunks = remember(resolvedAppItems, appsPerPage) {
             resolvedAppItems.chunked(appsPerPage).ifEmpty { listOf(emptyList()) }
         }
-        val widgetGridCols = if (maxWidth >= 840.dp) 8 else 6
+        val widgetGridCols = if (maxWidth - targetDockStart - targetDockEnd >= 840.dp) 8 else 6
         val widgetGridRows = WIDGET_GRID_ROWS
 
         LaunchedEffect(widgetGridCols) {
@@ -350,18 +374,22 @@ fun RioSenseDashboardScreen(
         val homeReveal = (1f - maxOf(drawerReveal, widgetsReveal)).coerceIn(0f, 1f)
         val screenWidthPx = with(LocalDensity.current) { maxWidth.toPx() }
 
-        // Home hero stage backdrop: Deep Obsidian with Auto-Sync studio spotlight & floor horizon
+        // Home hero stage backdrop: Deep Obsidian with Auto-Sync studio spotlight & floor horizon (full-screen behind dock)
         if (homeReveal > 0.001f) {
             HomeShowroomStageBackdrop(
                 widgetsPreset = launcherSettings.widgetsBackground,
                 appsPreset = launcherSettings.appDrawerBackground,
+                contentStartInset = dockInsetStart,
+                contentEndInset = dockInsetEnd,
+                contentTopInset = dockInsetTop,
+                contentBottomInset = dockInsetBottom,
                 modifier = Modifier
                     .fillMaxSize()
                     .graphicsLayer { alpha = homeReveal }
             )
         }
 
-        // Left Widgets workspace customizable Canvas background (Widgets 1..M)
+        // Left Widgets workspace customizable Canvas background (Widgets 1..M, full-screen behind dock)
         if (widgetsReveal > 0.001f) {
             AppDrawerBackgroundCanvas(
                 preset = launcherSettings.widgetsBackground,
@@ -374,7 +402,7 @@ fun RioSenseDashboardScreen(
             )
         }
 
-        // Right App Drawer customizable Canvas background (Apps 1..N)
+        // Right App Drawer customizable Canvas background (Apps 1..N, full-screen behind dock)
         if (drawerReveal > 0.001f) {
             AppDrawerBackgroundCanvas(
                 preset = launcherSettings.appDrawerBackground,
@@ -387,11 +415,22 @@ fun RioSenseDashboardScreen(
             )
         }
 
-        HorizontalPager(
-            state = pagerState,
-            userScrollEnabled = !isCarDragging && !isAppDragging && openFolderId == null && !isWidgetEditMode && !showWidgetPicker && !showControlsDrawer && !showSimulatorDrawer && !showBackgroundPicker && !showSpotlightSearch,
-            modifier = Modifier.fillMaxSize()
-        ) { page ->
+        // Shifted Workspace Container: keeps all page content clear of Always-Visible Dock while preserving per-page background behind it
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(
+                    start = dockInsetStart,
+                    top = dockInsetTop,
+                    end = dockInsetEnd,
+                    bottom = dockInsetBottom
+                )
+        ) {
+            HorizontalPager(
+                state = pagerState,
+                userScrollEnabled = !isCarDragging && !isAppDragging && openFolderId == null && !isWidgetEditMode && !showWidgetPicker && !showControlsDrawer && !showSimulatorDrawer && !showBackgroundPicker && !showSpotlightSearch,
+                modifier = Modifier.fillMaxSize()
+            ) { page ->
             when {
                 page < homePageIndex -> {
                     val widgetPageIdx = (homePageIndex - 1 - page).coerceIn(0, widgetPageCount - 1)
@@ -623,24 +662,20 @@ fun RioSenseDashboardScreen(
             )
         }
 
-        // Dynamic bottom page indicator (Widgets · Home · Apps 1..N)
-        val alwaysVisibleBottomDock = !hasOverlayPermission &&
-            launcherSettings.dockEnabled &&
-            launcherSettings.dockDisplayMode == DockDisplayMode.ALWAYS_VISIBLE &&
-            launcherSettings.dockPosition == DockPosition.BOTTOM
-        val indicatorBottomPadding = if (alwaysVisibleBottomDock) 64.dp else 6.dp
-        LiquidMagneticPageIndicator(
-            totalPages = totalPages,
-            currentPagePosition = absolutePage,
-            onSelectPage = { pageIndex ->
-                scope.launch { pagerState.animateScrollToPage(pageIndex) }
-            },
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .padding(bottom = indicatorBottomPadding)
-        )
+        // Dynamic bottom page indicator inside shifted workspace (Widgets · Home · Apps 1..N)
+            LiquidMagneticPageIndicator(
+                totalPages = totalPages,
+                currentPagePosition = absolutePage,
+                onSelectPage = { pageIndex ->
+                    scope.launch { pagerState.animateScrollToPage(pageIndex) }
+                },
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 6.dp)
+            )
+        }
 
-        // In-app Obsidian Dock fallback when global overlay permission is not granted yet
+        // In-app Obsidian Dock fallback positioned in reserved edge space when global overlay permission is not granted yet
         if (launcherSettings.dockEnabled && !hasOverlayPermission && !showBackgroundPicker) {
             InAppObsidianDock(
                 settings = launcherSettings,
@@ -650,7 +685,14 @@ fun RioSenseDashboardScreen(
                 onOpenApps = {
                     scope.launch { pagerState.animateScrollToPage(appsStartPageIndex) }
                 },
-                onLaunchApp = { pkg -> InstalledAppsRepository.launchApp(context, pkg) }
+                onLaunchApp = { pkg -> InstalledAppsRepository.launchApp(context, pkg) },
+                onUnpinApp = { pkg ->
+                    val removed = repository.unpinDockApp(pkg)
+                    if (removed) {
+                        val label = installedApps.firstOrNull { it.packageName == pkg }?.label ?: pkg
+                        pinFeedback = s.unpinnedFromDockFeedback(label)
+                    }
+                }
             )
         }
 
@@ -849,7 +891,7 @@ fun RioSenseDashboardScreen(
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
-                    .padding(bottom = if (alwaysVisibleBottomDock) 74.dp else 46.dp)
+                    .padding(bottom = 46.dp + dockInsetBottom)
                     .clip(RoundedCornerShape(14.dp))
                     .background(Color(0xEB11141B))
                     .border(0.8.dp, ObsidianColors.ObsidianSubBorder, RoundedCornerShape(14.dp))
@@ -874,7 +916,13 @@ fun RioSenseDashboardScreen(
                 modifier = Modifier
                     .fillMaxSize()
                     .background(Color.Black.copy(alpha = 0.72f))
-                    .clickable { showSimulatorDrawer = false },
+                    .clickable { showSimulatorDrawer = false }
+                    .padding(
+                        start = dockInsetStart,
+                        top = dockInsetTop,
+                        end = dockInsetEnd,
+                        bottom = dockInsetBottom
+                    ),
                 contentAlignment = Alignment.CenterStart
             ) {
                 SimulatorAndSettingsSheet(
@@ -906,7 +954,13 @@ fun RioSenseDashboardScreen(
                 modifier = Modifier
                     .fillMaxSize()
                     .background(Color.Black.copy(alpha = 0.72f))
-                    .clickable { showControlsDrawer = false },
+                    .clickable { showControlsDrawer = false }
+                    .padding(
+                        start = dockInsetStart,
+                        top = dockInsetTop,
+                        end = dockInsetEnd,
+                        bottom = dockInsetBottom
+                    ),
                 contentAlignment = Alignment.CenterEnd
             ) {
                 ControlsMenuSheet(

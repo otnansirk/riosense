@@ -105,6 +105,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -115,6 +116,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -1467,7 +1469,7 @@ fun LauncherAppDrawerPage(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(start = 24.dp, end = 24.dp, top = 66.dp, bottom = 14.dp)
+                .padding(start = 24.dp, end = 24.dp, top = 66.dp, bottom = 6.dp)
         ) {
             if (pageItems.isEmpty()) {
                 Box(
@@ -1485,7 +1487,7 @@ fun LauncherAppDrawerPage(
                 BoxWithConstraints(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(top = 4.dp, bottom = 36.dp)
+                        .padding(top = 4.dp, bottom = 16.dp)
                         .onGloballyPositioned { coords ->
                             val root = pageCoords
                             if (root != null && root.isAttached && coords.isAttached) {
@@ -2766,7 +2768,11 @@ internal const val HOME_SHOWROOM_HORIZON_Y_FRAC = 0.67f
 fun HomeShowroomStageBackdrop(
     widgetsPreset: AppDrawerBackground,
     appsPreset: AppDrawerBackground,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    contentStartInset: Dp = 0.dp,
+    contentEndInset: Dp = 0.dp,
+    contentTopInset: Dp = 0.dp,
+    contentBottomInset: Dp = 0.dp
 ) {
     val leftAccent by animateColorAsState(
         targetValue = showroomAmbientColor(widgetsPreset),
@@ -2783,12 +2789,19 @@ fun HomeShowroomStageBackdrop(
     Canvas(modifier = modifier.clipToBounds()) {
         val w = size.width
         val h = size.height
-        val horizonY = h * HOME_SHOWROOM_HORIZON_Y_FRAC
+        val leftPx = contentStartInset.toPx()
+        val rightPx = (w - contentEndInset.toPx()).coerceAtLeast(leftPx + 1f)
+        val topPx = contentTopInset.toPx()
+        val bottomPx = (h - contentBottomInset.toPx()).coerceAtLeast(topPx + 1f)
+        val contentW = rightPx - leftPx
+        val contentH = bottomPx - topPx
+        val centerX = leftPx + contentW * 0.5f
+        val horizonY = topPx + contentH * HOME_SHOWROOM_HORIZON_Y_FRAC
 
-        // 1. Deep Obsidian base
+        // 1. Deep Obsidian base (covers entire edge-to-edge canvas behind the dock)
         drawRect(color = ObsidianColors.DeepObsidian)
 
-        // 2. Soft overhead studio spotlight illuminating the center 360° car stage
+        // 2. Soft overhead studio spotlight illuminating the shifted 360° car stage
         drawRect(
             brush = Brush.radialGradient(
                 colors = listOf(
@@ -2796,8 +2809,8 @@ fun HomeShowroomStageBackdrop(
                     centerAccent.copy(alpha = 0.06f),
                     Color.Transparent
                 ),
-                center = Offset(w * 0.5f, h * 0.06f),
-                radius = w * 0.58f
+                center = Offset(centerX, topPx + contentH * 0.06f),
+                radius = contentW * 0.58f
             )
         )
 
@@ -2808,8 +2821,8 @@ fun HomeShowroomStageBackdrop(
                     leftAccent.copy(alpha = 0.08f),
                     Color.Transparent
                 ),
-                center = Offset(w * 0.14f, h * 0.54f),
-                radius = w * 0.36f
+                center = Offset(leftPx + contentW * 0.14f, topPx + contentH * 0.54f),
+                radius = contentW * 0.36f
             )
         )
         drawRect(
@@ -2818,8 +2831,8 @@ fun HomeShowroomStageBackdrop(
                     rightAccent.copy(alpha = 0.08f),
                     Color.Transparent
                 ),
-                center = Offset(w * 0.86f, h * 0.54f),
-                radius = w * 0.36f
+                center = Offset(leftPx + contentW * 0.86f, topPx + contentH * 0.54f),
+                radius = contentW * 0.36f
             )
         )
 
@@ -2831,8 +2844,8 @@ fun HomeShowroomStageBackdrop(
                     centerAccent.copy(alpha = 0.055f),
                     Color.Transparent
                 ),
-                startY = horizonY - h * 0.12f,
-                endY = horizonY + h * 0.03f
+                startY = horizonY - contentH * 0.12f,
+                endY = horizonY + contentH * 0.03f
             )
         )
 
@@ -2845,8 +2858,8 @@ fun HomeShowroomStageBackdrop(
                         centerAccent.copy(alpha = 0.04f),
                         Color.Transparent
                     ),
-                    center = Offset(w * 0.5f, horizonY + h * 0.06f),
-                    radius = w * 0.42f
+                    center = Offset(centerX, horizonY + contentH * 0.06f),
+                    radius = contentW * 0.42f
                 )
             )
         }
@@ -2861,11 +2874,11 @@ fun HomeShowroomStageBackdrop(
                     rightAccent.copy(alpha = 0.18f),
                     Color.Transparent
                 ),
-                startX = w * 0.08f,
-                endX = w * 0.92f
+                startX = leftPx + contentW * 0.08f,
+                endX = leftPx + contentW * 0.92f
             ),
-            start = Offset(w * 0.08f, horizonY),
-            end = Offset(w * 0.92f, horizonY),
+            start = Offset(leftPx + contentW * 0.08f, horizonY),
+            end = Offset(leftPx + contentW * 0.92f, horizonY),
             strokeWidth = 0.9.dp.toPx(),
             cap = StrokeCap.Round
         )
@@ -3056,163 +3069,313 @@ fun BoxScope.AppDrawerBackgroundPickerOverlay(
 
 /**
  * In-app Compose mirror of the Obsidian macOS Dock shown when Android's "Display over other apps"
- * permission has not been granted yet, keeping Home + Apps fixed while pinned shortcuts scroll independently.
+ * permission has not been granted yet, keeping Home + Apps fixed while pinned shortcuts scroll independently
+ * and supporting long-press drag outside the dock to unpin.
  */
 @Composable
 fun BoxScope.InAppObsidianDock(
     settings: LauncherSettings,
     onGoHome: () -> Unit,
     onOpenApps: () -> Unit,
-    onLaunchApp: (String) -> Unit
+    onLaunchApp: (String) -> Unit,
+    onUnpinApp: (String) -> Unit = {}
 ) {
     if (!settings.dockEnabled) return
 
-    var transientEdge by remember(settings.dockDisplayMode) { mutableStateOf<DockPosition?>(null) }
+    val context = LocalContext.current
+    val haptic = LocalHapticFeedback.current
+    val density = LocalDensity.current
 
-    LaunchedEffect(transientEdge) {
-        if (transientEdge != null) {
+    var transientEdge by remember(settings.dockDisplayMode) { mutableStateOf<DockPosition?>(null) }
+    var rootCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    var dockBoundsInRoot by remember { mutableStateOf<Rect?>(null) }
+    var draggedPkg by remember { mutableStateOf<String?>(null) }
+    var dragFingerInRoot by remember { mutableStateOf(Offset.Zero) }
+
+    val detachThresholdPx = with(density) { 14.dp.toPx() }
+    val isDraggedOutsideDock = remember(draggedPkg, dragFingerInRoot, dockBoundsInRoot, detachThresholdPx) {
+        val bounds = dockBoundsInRoot
+        draggedPkg != null && bounds != null && !bounds.inflate(detachThresholdPx).contains(dragFingerInRoot)
+    }
+
+    LaunchedEffect(transientEdge, draggedPkg) {
+        if (transientEdge != null && draggedPkg == null) {
             delay(4500L)
             transientEdge = null
         }
     }
 
-    if (settings.dockDisplayMode == DockDisplayMode.ALWAYS_VISIBLE) {
-        val alignment = when (settings.dockPosition) {
-            DockPosition.BOTTOM -> Alignment.BottomCenter
-            DockPosition.TOP -> Alignment.TopCenter
-            DockPosition.LEFT -> Alignment.CenterStart
-            DockPosition.RIGHT -> Alignment.CenterEnd
-        }
-        Box(
-            modifier = Modifier
-                .align(alignment)
-                .padding(10.dp)
-        ) {
-            ObsidianDockPill(
-                position = settings.dockPosition,
-                pinnedPackages = settings.pinnedPackages,
-                onGoHome = onGoHome,
-                onOpenApps = onOpenApps,
-                onLaunchApp = onLaunchApp
-            )
-        }
-    } else {
-        // 4 subtle edge-swipe handles so user can swipe in from any edge
-        DockPosition.entries.forEach { edge ->
-            val align = when (edge) {
+    val pillScale by animateFloatAsState(
+        targetValue = if (isDraggedOutsideDock) 0.96f else 1f,
+        animationSpec = spring(dampingRatio = 0.84f, stiffness = 420f),
+        label = "inAppDockScale"
+    )
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .onGloballyPositioned { rootCoords = it }
+    ) {
+        if (settings.dockDisplayMode == DockDisplayMode.ALWAYS_VISIBLE) {
+            val alignment = when (settings.dockPosition) {
                 DockPosition.BOTTOM -> Alignment.BottomCenter
                 DockPosition.TOP -> Alignment.TopCenter
                 DockPosition.LEFT -> Alignment.CenterStart
                 DockPosition.RIGHT -> Alignment.CenterEnd
             }
-            val isHoriz = edge == DockPosition.BOTTOM || edge == DockPosition.TOP
             Box(
                 modifier = Modifier
-                    .align(align)
-                    .then(
-                        if (isHoriz) Modifier.width(160.dp).height(16.dp)
-                        else Modifier.width(16.dp).height(130.dp)
-                    )
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null
-                    ) { transientEdge = edge }
-                    .pointerInput(edge) {
-                        var triggered = false
-                        var totalX = 0f
-                        var totalY = 0f
-                        detectDragGestures(
-                            onDragStart = {
-                                triggered = false
-                                totalX = 0f
-                                totalY = 0f
-                            }
-                        ) { change, dragAmount ->
-                            change.consume()
-                            totalX += dragAmount.x
-                            totalY += dragAmount.y
-                            if (!triggered) {
-                                val swipedIn = when (edge) {
-                                    DockPosition.BOTTOM -> totalY <= -14f
-                                    DockPosition.TOP -> totalY >= 14f
-                                    DockPosition.LEFT -> totalX >= 14f
-                                    DockPosition.RIGHT -> totalX <= -14f
-                                }
-                                if (swipedIn) {
-                                    triggered = true
-                                    transientEdge = edge
-                                }
-                            }
-                        }
-                    },
-                contentAlignment = Alignment.Center
-            ) {
-                Box(
-                    modifier = Modifier
-                        .then(
-                            if (isHoriz) Modifier.width(42.dp).height(3.dp)
-                            else Modifier.width(3.dp).height(34.dp)
-                        )
-                        .clip(CircleShape)
-                        .background(ObsidianColors.ChampagneAccent.copy(alpha = 0.42f))
-                )
-            }
-        }
-
-        // Outside-tap catcher when transient dock is visible
-        if (transientEdge != null) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null
-                    ) { transientEdge = null }
-            )
-        }
-
-        val activeEdge = transientEdge
-        if (activeEdge != null) {
-            val align = when (activeEdge) {
-                DockPosition.BOTTOM -> Alignment.BottomCenter
-                DockPosition.TOP -> Alignment.TopCenter
-                DockPosition.LEFT -> Alignment.CenterStart
-                DockPosition.RIGHT -> Alignment.CenterEnd
-            }
-            AnimatedVisibility(
-                visible = true,
-                enter = fadeIn() + when (activeEdge) {
-                    DockPosition.BOTTOM -> slideInVertically { it / 2 }
-                    DockPosition.TOP -> slideInVertically { -it / 2 }
-                    DockPosition.LEFT -> slideInHorizontally { -it / 2 }
-                    DockPosition.RIGHT -> slideInHorizontally { it / 2 }
-                },
-                exit = fadeOut() + when (activeEdge) {
-                    DockPosition.BOTTOM -> slideOutVertically { it / 2 }
-                    DockPosition.TOP -> slideOutVertically { -it / 2 }
-                    DockPosition.LEFT -> slideOutHorizontally { -it / 2 }
-                    DockPosition.RIGHT -> slideOutHorizontally { it / 2 }
-                },
-                modifier = Modifier
-                    .align(align)
-                    .padding(10.dp)
+                    .align(alignment)
+                    .padding(6.dp)
             ) {
                 ObsidianDockPill(
-                    position = activeEdge,
+                    position = settings.dockPosition,
                     pinnedPackages = settings.pinnedPackages,
-                    onGoHome = {
-                        transientEdge = null
-                        onGoHome()
+                    draggedPkg = draggedPkg,
+                    onGoHome = onGoHome,
+                    onOpenApps = onOpenApps,
+                    onLaunchApp = onLaunchApp,
+                    onStartDragPkg = { pkg, fingerRoot ->
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        draggedPkg = pkg
+                        dragFingerInRoot = fingerRoot
                     },
-                    onOpenApps = {
-                        transientEdge = null
-                        onOpenApps()
+                    onMoveDragPkg = { fingerRoot ->
+                        dragFingerInRoot = fingerRoot
                     },
-                    onLaunchApp = { pkg ->
-                        transientEdge = null
-                        onLaunchApp(pkg)
-                    }
+                    onEndDragPkg = { pkg ->
+                        val droppedOutside = dockBoundsInRoot?.inflate(detachThresholdPx)
+                            ?.contains(dragFingerInRoot) == false
+                        draggedPkg = null
+                        if (droppedOutside) {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            onUnpinApp(pkg)
+                        }
+                    },
+                    modifier = Modifier
+                        .graphicsLayer {
+                            scaleX = pillScale
+                            scaleY = pillScale
+                        }
+                        .onGloballyPositioned { coords ->
+                            if (coords.isAttached) dockBoundsInRoot = coords.boundsInRoot()
+                        }
                 )
+            }
+        } else {
+            // 4 subtle edge-swipe handles so user can swipe in from any edge
+            DockPosition.entries.forEach { edge ->
+                val align = when (edge) {
+                    DockPosition.BOTTOM -> Alignment.BottomCenter
+                    DockPosition.TOP -> Alignment.TopCenter
+                    DockPosition.LEFT -> Alignment.CenterStart
+                    DockPosition.RIGHT -> Alignment.CenterEnd
+                }
+                val isHoriz = edge == DockPosition.BOTTOM || edge == DockPosition.TOP
+                Box(
+                    modifier = Modifier
+                        .align(align)
+                        .then(
+                            if (isHoriz) Modifier.width(160.dp).height(16.dp)
+                            else Modifier.width(16.dp).height(130.dp)
+                        )
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null
+                        ) { transientEdge = edge }
+                        .pointerInput(edge) {
+                            var triggered = false
+                            var totalX = 0f
+                            var totalY = 0f
+                            detectDragGestures(
+                                onDragStart = {
+                                    triggered = false
+                                    totalX = 0f
+                                    totalY = 0f
+                                }
+                            ) { change, dragAmount ->
+                                change.consume()
+                                totalX += dragAmount.x
+                                totalY += dragAmount.y
+                                if (!triggered) {
+                                    val swipedIn = when (edge) {
+                                        DockPosition.BOTTOM -> totalY <= -14f
+                                        DockPosition.TOP -> totalY >= 14f
+                                        DockPosition.LEFT -> totalX >= 14f
+                                        DockPosition.RIGHT -> totalX <= -14f
+                                    }
+                                    if (swipedIn) {
+                                        triggered = true
+                                        transientEdge = edge
+                                    }
+                                }
+                            }
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .then(
+                                if (isHoriz) Modifier.width(42.dp).height(3.dp)
+                                else Modifier.width(3.dp).height(34.dp)
+                            )
+                            .clip(CircleShape)
+                            .background(ObsidianColors.ChampagneAccent.copy(alpha = 0.42f))
+                    )
+                }
+            }
+
+            // Outside-tap catcher when transient dock is visible
+            if (transientEdge != null) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null
+                        ) { transientEdge = null }
+                )
+            }
+
+            val activeEdge = transientEdge
+            if (activeEdge != null) {
+                val align = when (activeEdge) {
+                    DockPosition.BOTTOM -> Alignment.BottomCenter
+                    DockPosition.TOP -> Alignment.TopCenter
+                    DockPosition.LEFT -> Alignment.CenterStart
+                    DockPosition.RIGHT -> Alignment.CenterEnd
+                }
+                AnimatedVisibility(
+                    visible = true,
+                    enter = fadeIn() + when (activeEdge) {
+                        DockPosition.BOTTOM -> slideInVertically { it / 2 }
+                        DockPosition.TOP -> slideInVertically { -it / 2 }
+                        DockPosition.LEFT -> slideInHorizontally { -it / 2 }
+                        DockPosition.RIGHT -> slideInHorizontally { it / 2 }
+                    },
+                    exit = fadeOut() + when (activeEdge) {
+                        DockPosition.BOTTOM -> slideOutVertically { it / 2 }
+                        DockPosition.TOP -> slideOutVertically { -it / 2 }
+                        DockPosition.LEFT -> slideOutHorizontally { -it / 2 }
+                        DockPosition.RIGHT -> slideOutHorizontally { it / 2 }
+                    },
+                    modifier = Modifier
+                        .align(align)
+                        .padding(6.dp)
+                ) {
+                    ObsidianDockPill(
+                        position = activeEdge,
+                        pinnedPackages = settings.pinnedPackages,
+                        draggedPkg = draggedPkg,
+                        onGoHome = {
+                            transientEdge = null
+                            onGoHome()
+                        },
+                        onOpenApps = {
+                            transientEdge = null
+                            onOpenApps()
+                        },
+                        onLaunchApp = { pkg ->
+                            transientEdge = null
+                            onLaunchApp(pkg)
+                        },
+                        onStartDragPkg = { pkg, fingerRoot ->
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            draggedPkg = pkg
+                            dragFingerInRoot = fingerRoot
+                        },
+                        onMoveDragPkg = { fingerRoot ->
+                            dragFingerInRoot = fingerRoot
+                        },
+                        onEndDragPkg = { pkg ->
+                            val droppedOutside = dockBoundsInRoot?.inflate(detachThresholdPx)
+                                ?.contains(dragFingerInRoot) == false
+                            draggedPkg = null
+                            if (droppedOutside) {
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                onUnpinApp(pkg)
+                            }
+                        },
+                        modifier = Modifier
+                            .graphicsLayer {
+                                scaleX = pillScale
+                                scaleY = pillScale
+                            }
+                            .onGloballyPositioned { coords ->
+                                if (coords.isAttached) dockBoundsInRoot = coords.boundsInRoot()
+                            }
+                    )
+                }
+            }
+        }
+
+        // Floating drag ghost when pulling a pinned app out of the Dock
+        val ghostPkg = draggedPkg
+        val localPos = remember(ghostPkg, dragFingerInRoot, rootCoords) {
+            val coords = rootCoords
+            if (ghostPkg != null && coords != null && coords.isAttached) {
+                dragFingerInRoot - coords.localToRoot(Offset.Zero)
+            } else null
+        }
+        var ghostLifted by remember(ghostPkg) { mutableStateOf(false) }
+        LaunchedEffect(ghostPkg) { ghostLifted = ghostPkg != null }
+        val ghostScale by animateFloatAsState(
+            targetValue = when {
+                isDraggedOutsideDock -> 0.88f
+                ghostLifted -> 1.16f
+                else -> 1.0f
+            },
+            animationSpec = spring(dampingRatio = 0.78f, stiffness = 460f),
+            label = "inAppDockGhostScale"
+        )
+        val ghostAlpha by animateFloatAsState(
+            targetValue = if (isDraggedOutsideDock) 0.78f else 1f,
+            animationSpec = tween(130),
+            label = "inAppDockGhostAlpha"
+        )
+        val ghostLiftPx by animateFloatAsState(
+            targetValue = if (ghostLifted) with(density) { 12.dp.toPx() } else 0f,
+            animationSpec = spring(dampingRatio = 0.80f, stiffness = 460f),
+            label = "inAppDockGhostLift"
+        )
+
+        if (ghostPkg != null && localPos != null) {
+            val ghostSizePx = with(density) { 40.dp.toPx() }
+            val ghostBmp by produceState<ImageBitmap?>(initialValue = null, key1 = ghostPkg) {
+                value = withContext(Dispatchers.IO) {
+                    InstalledAppsRepository.getAppIconBitmap(context, ghostPkg, 128)?.asImageBitmap()
+                }
+            }
+            Box(
+                modifier = Modifier
+                    .offset {
+                        IntOffset(
+                            x = (localPos.x - ghostSizePx / 2f).roundToInt(),
+                            y = (localPos.y - ghostSizePx / 2f - ghostLiftPx).roundToInt()
+                        )
+                    }
+                    .size(40.dp)
+                    .graphicsLayer {
+                        scaleX = ghostScale
+                        scaleY = ghostScale
+                        alpha = ghostAlpha
+                    }
+                    .shadow(16.dp, RoundedCornerShape(11.dp))
+                    .clip(RoundedCornerShape(11.dp))
+                    .background(Color(0xD9161B26))
+                    .padding(3.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                if (ghostBmp != null) {
+                    Image(
+                        bitmap = ghostBmp!!,
+                        contentDescription = ghostPkg,
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .clip(RoundedCornerShape(8.dp))
+                    )
+                }
             }
         }
     }
@@ -3222,23 +3385,33 @@ fun BoxScope.InAppObsidianDock(
 private fun ObsidianDockPill(
     position: DockPosition,
     pinnedPackages: List<String>,
+    draggedPkg: String?,
     onGoHome: () -> Unit,
     onOpenApps: () -> Unit,
-    onLaunchApp: (String) -> Unit
+    onLaunchApp: (String) -> Unit,
+    onStartDragPkg: (String, Offset) -> Unit,
+    onMoveDragPkg: (Offset) -> Unit,
+    onEndDragPkg: (String) -> Unit,
+    modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     val isHorizontal = position == DockPosition.BOTTOM || position == DockPosition.TOP
     val shape = RoundedCornerShape(18.dp)
-    val pinned = pinnedPackages.take(LauncherSettings.MAX_PINNED_APPS)
+    val pinned = remember(pinnedPackages) {
+        val pm = context.packageManager
+        pinnedPackages
+            .filter { pkg -> pm.getLaunchIntentForPackage(pkg) != null }
+            .take(LauncherSettings.MAX_PINNED_APPS)
+    }
 
-    val containerMod = Modifier
+    val containerMod = modifier
         .clip(shape)
         .background(Color(0xEB0E1016))
         .border(1.dp, Color(0x444A5160), shape)
 
     if (isHorizontal) {
         Row(
-            modifier = containerMod.padding(horizontal = 10.dp, vertical = 6.dp),
+            modifier = containerMod.padding(horizontal = 8.dp, vertical = 5.dp),
             horizontalArrangement = Arrangement.spacedBy(5.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -3264,7 +3437,11 @@ private fun ObsidianDockPill(
                         DockPinnedAppTile(
                             context = context,
                             packageName = pkg,
-                            onClick = { onLaunchApp(pkg) }
+                            isBeingDragged = draggedPkg == pkg,
+                            onClick = { onLaunchApp(pkg) },
+                            onStartDrag = { fingerRoot -> onStartDragPkg(pkg, fingerRoot) },
+                            onMoveDrag = onMoveDragPkg,
+                            onEndDrag = { onEndDragPkg(pkg) }
                         )
                     }
                 }
@@ -3272,7 +3449,7 @@ private fun ObsidianDockPill(
         }
     } else {
         Column(
-            modifier = containerMod.padding(horizontal = 6.dp, vertical = 10.dp),
+            modifier = containerMod.padding(horizontal = 5.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(5.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
@@ -3298,7 +3475,11 @@ private fun ObsidianDockPill(
                         DockPinnedAppTile(
                             context = context,
                             packageName = pkg,
-                            onClick = { onLaunchApp(pkg) }
+                            isBeingDragged = draggedPkg == pkg,
+                            onClick = { onLaunchApp(pkg) },
+                            onStartDrag = { fingerRoot -> onStartDragPkg(pkg, fingerRoot) },
+                            onMoveDrag = onMoveDragPkg,
+                            onEndDrag = { onEndDragPkg(pkg) }
                         )
                     }
                 }
@@ -3356,19 +3537,91 @@ private fun DockFixedCoreButtons(
 private fun DockPinnedAppTile(
     context: android.content.Context,
     packageName: String,
-    onClick: () -> Unit
+    isBeingDragged: Boolean,
+    onClick: () -> Unit,
+    onStartDrag: (Offset) -> Unit,
+    onMoveDrag: (Offset) -> Unit,
+    onEndDrag: () -> Unit
 ) {
     val bmp by produceState<ImageBitmap?>(initialValue = null, key1 = packageName) {
         value = withContext(Dispatchers.IO) {
             InstalledAppsRepository.getAppIconBitmap(context, packageName, 128)?.asImageBitmap()
         }
     }
+    var tileCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    val currentOnClick by rememberUpdatedState(onClick)
+    val currentOnStartDrag by rememberUpdatedState(onStartDrag)
+    val currentOnMoveDrag by rememberUpdatedState(onMoveDrag)
+    val currentOnEndDrag by rememberUpdatedState(onEndDrag)
+
+    val tileAlpha by animateFloatAsState(
+        targetValue = if (isBeingDragged) 0.16f else 1f,
+        animationSpec = tween(140),
+        label = "dockTileAlpha"
+    )
+
     Box(
         modifier = Modifier
             .size(40.dp)
+            .graphicsLayer { alpha = tileAlpha }
+            .onGloballyPositioned { tileCoords = it }
             .clip(RoundedCornerShape(11.dp))
             .background(Color(0x162C313B))
-            .clickable { onClick() }
+            .pointerInput(packageName) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    val pointerId = down.id
+                    val downPos = down.position
+                    val touchSlop = viewConfiguration.touchSlop
+                    val longPressMs = minOf(viewConfiguration.longPressTimeoutMillis, 320L)
+                    val deadline = SystemClock.uptimeMillis() + longPressMs
+                    var liftedEarly = false
+                    var movedPastSlop = false
+
+                    while (true) {
+                        val remaining = deadline - SystemClock.uptimeMillis()
+                        if (remaining <= 0L) break
+                        val event = withTimeoutOrNull(remaining) { awaitPointerEvent() } ?: break
+                        val change = event.changes.firstOrNull { it.id == pointerId } ?: break
+                        if (!change.pressed) {
+                            liftedEarly = true
+                            change.consume()
+                            break
+                        }
+                        if ((change.position - downPos).getDistance() > touchSlop) {
+                            movedPastSlop = true
+                            break
+                        }
+                    }
+
+                    if (liftedEarly) {
+                        currentOnClick()
+                        return@awaitEachGesture
+                    }
+
+                    if (movedPastSlop) {
+                        // Let horizontal/vertical Dock scroll handle normal swipe
+                        return@awaitEachGesture
+                    }
+
+                    // Held past long-press -> drag outside Dock pill to unpin
+                    currentOnStartDrag(tileCoords?.localToRoot(downPos) ?: Offset.Zero)
+                    try {
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == pointerId } ?: break
+                            change.consume()
+                            val fingerRoot = tileCoords?.localToRoot(change.position) ?: Offset.Zero
+                            currentOnMoveDrag(fingerRoot)
+                            if (!change.pressed) {
+                                break
+                            }
+                        }
+                    } finally {
+                        currentOnEndDrag()
+                    }
+                }
+            }
             .padding(3.dp),
         contentAlignment = Alignment.Center
     ) {

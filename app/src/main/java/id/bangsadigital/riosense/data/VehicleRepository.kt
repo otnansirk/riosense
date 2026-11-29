@@ -1,6 +1,7 @@
 package id.bangsadigital.riosense.data
 
 import android.content.Context
+import android.content.SharedPreferences
 import id.bangsadigital.riosense.model.ActiveTripState
 import id.bangsadigital.riosense.model.AppDrawerBackground
 import id.bangsadigital.riosense.model.AppDrawerSlot
@@ -137,9 +138,16 @@ class VehicleRepository(context: Context? = null) {
     val appDrawerSlots: StateFlow<List<AppDrawerSlot>> = _appDrawerSlots.asStateFlow()
 
     private var simGpsStep = 0
+    private var pinnedPackagesPrefListener: SharedPreferences.OnSharedPreferenceChangeListener? = null
 
     init {
         seedInitialObdLogs()
+        pinnedPackagesPrefListener = prefs?.registerPinnedPackagesListener { latestPinned ->
+            _launcherSettings.update { current ->
+                if (current.pinnedPackages == latestPinned) current
+                else current.copy(pinnedPackages = latestPinned)
+            }
+        }
     }
 
     private fun persistTelemetrySettings() {
@@ -1577,6 +1585,25 @@ class VehicleRepository(context: Context? = null) {
             current.copy(pinnedPackages = updated)
         }
         return isNowPinned
+    }
+
+    fun unpinDockApp(packageName: String): Boolean {
+        var wasPinned = false
+        updateLauncherSettings { current ->
+            if (!current.pinnedPackages.contains(packageName)) return@updateLauncherSettings current
+            wasPinned = true
+            current.copy(pinnedPackages = current.pinnedPackages.filterNot { it == packageName })
+        }
+        return wasPinned
+    }
+
+    fun syncPinnedAppsWithInstalled(installedApps: List<InstalledAppInfo>) {
+        if (installedApps.isEmpty()) return
+        val installedSet = installedApps.mapTo(HashSet(installedApps.size)) { it.packageName }
+        updateLauncherSettings { current ->
+            val filtered = current.pinnedPackages.filter { it in installedSet }
+            if (filtered == current.pinnedPackages) current else current.copy(pinnedPackages = filtered)
+        }
     }
 
     private fun updateWidgetWorkspace(transform: (WidgetWorkspaceState) -> WidgetWorkspaceState) {
