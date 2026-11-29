@@ -2434,6 +2434,8 @@ private fun BottomAlertBanner(
     val nowMs = System.currentTimeMillis()
     val dueServices = maintenance.dueOrOverdueItems(nowMs)
     val hasServiceReminder = !hasAlert && dueServices.isNotEmpty()
+    if (!hasAlert && !hasServiceReminder) return
+
     val hasOverdueService = dueServices.any {
         it.evaluateStatus(
             nowMs,
@@ -2443,17 +2445,12 @@ private fun BottomAlertBanner(
         ) == MaintenanceStatus.OVERDUE
     }
 
-    val bg = when {
-        hasAlert -> ObsidianColors.AlertSurface
-        hasServiceReminder -> Color(0xFF17140E)
-        else -> Color(0xFF0B0C0F)
-    }
+    val bg = if (hasAlert) ObsidianColors.AlertSurface else Color(0xFF17140E)
 
     val dotColor = when {
         hasAlert -> ObsidianColors.CrimsonAlert
-        hasServiceReminder && hasOverdueService -> ObsidianColors.CrimsonAlert
-        hasServiceReminder -> ObsidianColors.AmberCaution
-        else -> Color(0xFF4C5260)
+        hasOverdueService -> ObsidianColors.CrimsonAlert
+        else -> ObsidianColors.AmberCaution
     }
 
     Row(
@@ -2481,20 +2478,18 @@ private fun BottomAlertBanner(
             )
             Spacer(modifier = Modifier.width(10.dp))
             Text(
-                text = when {
-                    hasAlert -> alerts.joinToString("  ·  ")
-                    hasServiceReminder -> {
-                        val summary = dueServices.take(2).joinToString("  ·  ") { item ->
-                            "${item.name} (${item.quickSummary(nowMs, maintenance.currentOdometerKm)})"
-                        }
-                        val extra = if (dueServices.size > 2) s.moreSuffix(dueServices.size - 2) else ""
-                        "${s.serviceReminderPrefix}: $summary$extra"
+                text = if (hasAlert) {
+                    alerts.joinToString("  ·  ")
+                } else {
+                    val summary = dueServices.take(2).joinToString("  ·  ") { item ->
+                        "${item.name} (${item.quickSummary(nowMs, maintenance.currentOdometerKm)})"
                     }
-                    else -> "Kia Rio UB 2015  ·  ${telemetry.paintColor.displayName}  ·  ${s.allSystemsNominal}"
+                    val extra = if (dueServices.size > 2) s.moreSuffix(dueServices.size - 2) else ""
+                    "${s.serviceReminderPrefix}: $summary$extra"
                 },
-                color = if (hasAlert || hasServiceReminder) ObsidianColors.PureSilver else ObsidianColors.DimSilver,
+                color = ObsidianColors.PureSilver,
                 fontSize = 11.sp,
-                fontWeight = if (hasAlert || hasServiceReminder) FontWeight.Medium else FontWeight.Normal,
+                fontWeight = FontWeight.Medium,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
