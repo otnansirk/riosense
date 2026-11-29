@@ -108,7 +108,7 @@ import id.bangsadigital.riosense.model.VoiceButtonStyle
 import id.bangsadigital.riosense.model.WIDGET_GRID_ROWS
 import id.bangsadigital.riosense.model.WidgetItemKind
 import id.bangsadigital.riosense.model.findFirstFreeSlot
-import id.bangsadigital.riosense.model.resolveAppDrawerItems
+import id.bangsadigital.riosense.model.resolveAppDrawerPages
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -207,7 +207,7 @@ fun RioSenseDashboardScreen(
     val activeTrip by repository.activeTrip.collectAsState()
     val launcherSettings by repository.launcherSettings.collectAsState()
     val widgetWorkspace by repository.widgetWorkspace.collectAsState()
-    val appDrawerSlots by repository.appDrawerSlots.collectAsState()
+    val appDrawerPages by repository.appDrawerPages.collectAsState()
     val dueServiceItems = remember(maintenance) { maintenance.dueOrOverdueItems() }
     var isWidgetEditMode by remember { mutableStateOf(false) }
     var showWidgetPicker by remember { mutableStateOf(false) }
@@ -218,7 +218,6 @@ fun RioSenseDashboardScreen(
 
     LaunchedEffect(installedApps) {
         if (installedApps.isNotEmpty()) {
-            repository.syncAppDrawerWithInstalled(installedApps)
             repository.syncPinnedAppsWithInstalled(installedApps)
         }
     }
@@ -270,20 +269,26 @@ fun RioSenseDashboardScreen(
         val appGridRows = (availGridH / launcherSettings.appIconSize.cellHeightDp.dp).toInt().coerceAtLeast(2)
         val appsPerPage = (appGridCols * appGridRows).coerceAtLeast(6)
 
-        val resolvedAppItems = remember(appDrawerSlots, installedApps, s.defaultFolderName) {
-            resolveAppDrawerItems(appDrawerSlots, installedApps, s.defaultFolderName)
+        LaunchedEffect(installedApps, appsPerPage) {
+            if (installedApps.isNotEmpty()) {
+                repository.syncAppDrawerWithInstalled(installedApps, appsPerPage)
+            }
         }
-        val activeOpenFolder = remember(resolvedAppItems, openFolderId) {
-            resolvedAppItems.filterIsInstance<ResolvedAppDrawerItem.Folder>()
+
+        val appChunks = remember(appDrawerPages, installedApps, appsPerPage, s.defaultFolderName) {
+            resolveAppDrawerPages(appDrawerPages, installedApps, appsPerPage, s.defaultFolderName)
+                .ifEmpty { listOf(emptyList()) }
+        }
+        val activeOpenFolder = remember(appChunks, openFolderId) {
+            appChunks.asSequence()
+                .flatten()
+                .filterIsInstance<ResolvedAppDrawerItem.Folder>()
                 .firstOrNull { it.id == openFolderId }
         }
         LaunchedEffect(activeOpenFolder) {
             if (openFolderId != null && activeOpenFolder == null) {
                 openFolderId = null
             }
-        }
-        val appChunks = remember(resolvedAppItems, appsPerPage) {
-            resolvedAppItems.chunked(appsPerPage).ifEmpty { listOf(emptyList()) }
         }
         val widgetGridCols = if (maxWidth - targetDockStart - targetDockEnd >= 840.dp) 8 else 6
         val widgetGridRows = WIDGET_GRID_ROWS
@@ -789,8 +794,17 @@ fun RioSenseDashboardScreen(
                                     )
                                 }
                                 (finalPage != originAppPage || finalLocalIdx != hitItemIndex) && finalLocalIdx >= 0 -> {
-                                    val targetGlobalIdx = finalPage * currentAppsPerPage + finalLocalIdx
-                                    repository.moveAppDrawerSlot(picked.id, targetGlobalIdx)
+                                    val landedAppPage = repository.moveAppDrawerSlotToPage(
+                                        slotId = picked.id,
+                                        targetPageIndex = finalPage,
+                                        targetLocalIndex = finalLocalIdx,
+                                        maxPerPage = currentAppsPerPage
+                                    )
+                                    if (landedAppPage != finalPage) {
+                                        val targetPagerIdx = (startAppsPage + landedAppPage)
+                                            .coerceAtLeast(startAppsPage)
+                                        scope.launch { pagerState.scrollToPage(targetPagerIdx) }
+                                    }
                                 }
                             }
                         } finally {
@@ -1059,7 +1073,6 @@ fun RioSenseDashboardScreen(
             // Floating drag overlay above HorizontalPager for continuous cross-page App Drawer dragging
             AppDrawerDragOverlay(
                 dragController = appDragController,
-                totalAppPages = appChunks.size,
                 iconSize = launcherSettings.appIconSize,
                 pinnedPackages = launcherSettings.pinnedPackages
             )
@@ -1253,7 +1266,7 @@ fun RioSenseDashboardScreen(
                 repository.renameAppFolder(id, newName)
             },
             onRemoveAppFromFolder = { id, app ->
-                repository.removeAppFromFolder(id, app.packageName)
+                repository.removeAppFromFolder(id, app.packageName, appsPerPage)
                 pinFeedback = s.removedFromFolderFeedback(app.label)
             },
             onDismiss = { openFolderId = null }

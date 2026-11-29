@@ -622,66 +622,91 @@ class RioSensePreferences(context: Context) {
         prefs.edit().putString(KEY_WIDGET_WORKSPACE_JSON, root.toString()).apply()
     }
 
-    fun loadAppDrawerSlots(): List<AppDrawerSlot> {
-        val raw = prefs.getString(KEY_APP_DRAWER_LAYOUT_JSON, null) ?: return emptyList()
-        return runCatching {
-            val arr = JSONArray(raw)
-            buildList {
-                for (i in 0 until arr.length()) {
-                    val obj = arr.optJSONObject(i) ?: continue
-                    when (obj.optString("type", "")) {
-                        "app" -> {
-                            val pkg = obj.optString("pkg", "").trim()
-                            if (pkg.isNotEmpty()) {
-                                add(AppDrawerSlot.SingleApp(pkg))
-                            }
-                        }
-                        "folder" -> {
-                            val id = obj.optString("id", "").trim()
-                            val name = obj.optString("name", "").trim()
-                            val pkgsArr = obj.optJSONArray("pkgs") ?: JSONArray()
-                            val pkgs = buildList {
-                                for (j in 0 until pkgsArr.length()) {
-                                    val p = pkgsArr.optString(j, "").trim()
-                                    if (p.isNotEmpty() && !contains(p)) add(p)
-                                }
-                            }
-                            if (id.isNotEmpty() && pkgs.isNotEmpty()) {
-                                add(AppDrawerSlot.Folder(id = id, name = name, packages = pkgs))
-                            }
-                        }
+    private fun parseAppDrawerSlotArray(arr: JSONArray): List<AppDrawerSlot> = buildList {
+        for (i in 0 until arr.length()) {
+            val obj = arr.optJSONObject(i) ?: continue
+            when (obj.optString("type", "")) {
+                "app" -> {
+                    val pkg = obj.optString("pkg", "").trim()
+                    if (pkg.isNotEmpty()) {
+                        add(AppDrawerSlot.SingleApp(pkg))
                     }
                 }
+                "folder" -> {
+                    val id = obj.optString("id", "").trim()
+                    val name = obj.optString("name", "").trim()
+                    val pkgsArr = obj.optJSONArray("pkgs") ?: JSONArray()
+                    val pkgs = buildList {
+                        for (j in 0 until pkgsArr.length()) {
+                            val p = pkgsArr.optString(j, "").trim()
+                            if (p.isNotEmpty() && !contains(p)) add(p)
+                        }
+                    }
+                    if (id.isNotEmpty() && pkgs.isNotEmpty()) {
+                        add(AppDrawerSlot.Folder(id = id, name = name, packages = pkgs))
+                    }
+                }
+            }
+        }
+    }
+
+    fun loadAppDrawerPages(): List<List<AppDrawerSlot>> {
+        val raw = prefs.getString(KEY_APP_DRAWER_LAYOUT_JSON, null)?.trim() ?: return emptyList()
+        return runCatching {
+            if (raw.startsWith("{")) {
+                val root = JSONObject(raw)
+                val pagesArr = root.optJSONArray("pages") ?: return emptyList()
+                buildList {
+                    for (p in 0 until pagesArr.length()) {
+                        val pageArr = pagesArr.optJSONArray(p) ?: continue
+                        val parsed = parseAppDrawerSlotArray(pageArr)
+                        if (parsed.isNotEmpty()) add(parsed)
+                    }
+                }
+            } else {
+                // Backward compatibility with legacy flat slot array
+                val flat = parseAppDrawerSlotArray(JSONArray(raw))
+                if (flat.isEmpty()) emptyList() else listOf(flat)
             }
         }.getOrDefault(emptyList())
     }
 
-    fun saveAppDrawerSlots(slots: List<AppDrawerSlot>) {
-        val arr = JSONArray()
-        slots.forEach { slot ->
-            when (slot) {
-                is AppDrawerSlot.SingleApp -> {
-                    arr.put(
-                        JSONObject().apply {
-                            put("type", "app")
-                            put("pkg", slot.packageName)
-                        }
-                    )
-                }
-                is AppDrawerSlot.Folder -> {
-                    arr.put(
-                        JSONObject().apply {
-                            put("type", "folder")
-                            put("id", slot.id)
-                            put("name", slot.name)
-                            val pkgsArr = JSONArray()
-                            slot.packages.forEach { pkgsArr.put(it) }
-                            put("pkgs", pkgsArr)
-                        }
-                    )
+    fun saveAppDrawerPages(pages: List<List<AppDrawerSlot>>) {
+        val pagesArr = JSONArray()
+        pages.forEach { page ->
+            val arr = JSONArray()
+            page.forEach { slot ->
+                when (slot) {
+                    is AppDrawerSlot.SingleApp -> {
+                        arr.put(
+                            JSONObject().apply {
+                                put("type", "app")
+                                put("pkg", slot.packageName)
+                            }
+                        )
+                    }
+                    is AppDrawerSlot.Folder -> {
+                        arr.put(
+                            JSONObject().apply {
+                                put("type", "folder")
+                                put("id", slot.id)
+                                put("name", slot.name)
+                                val pkgsArr = JSONArray()
+                                slot.packages.forEach { pkgsArr.put(it) }
+                                put("pkgs", pkgsArr)
+                            }
+                        )
+                    }
                 }
             }
+            if (arr.length() > 0) {
+                pagesArr.put(arr)
+            }
         }
-        prefs.edit().putString(KEY_APP_DRAWER_LAYOUT_JSON, arr.toString()).apply()
+        val root = JSONObject().apply {
+            put("v", 2)
+            put("pages", pagesArr)
+        }
+        prefs.edit().putString(KEY_APP_DRAWER_LAYOUT_JSON, root.toString()).apply()
     }
 }

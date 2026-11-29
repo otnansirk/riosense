@@ -122,80 +122,127 @@ sealed class ResolvedAppDrawerItem {
 }
 
 /**
- * Reconciles persisted App Drawer slots with currently installed applications:
- * preserves saved ordering & folders, prunes uninstalled apps, auto-dissolves
- * 1-item folders into single apps, and appends newly installed apps at the end.
+ * Keeps each page's existing items on that page (never pulling items backward across pages),
+ * spills trailing items forward whenever a page exceeds [maxPerPage], and drops empty pages.
  */
-fun reconcileAppDrawerSlots(
-    saved: List<AppDrawerSlot>,
-    installedApps: List<InstalledAppInfo>,
-    defaultFolderName: String = "Folder"
-): List<AppDrawerSlot> {
-    if (installedApps.isEmpty()) return emptyList()
-    val installedSet = installedApps.mapTo(HashSet(installedApps.size)) { it.packageName }
-    val seen = HashSet<String>(installedApps.size)
-    val result = ArrayList<AppDrawerSlot>(installedApps.size)
-
-    for (slot in saved) {
-        when (slot) {
-            is AppDrawerSlot.SingleApp -> {
-                if (slot.packageName in installedSet && seen.add(slot.packageName)) {
-                    result.add(slot)
-                }
-            }
-            is AppDrawerSlot.Folder -> {
-                val validPkgs = slot.packages.filter { pkg ->
-                    pkg in installedSet && seen.add(pkg)
-                }
-                when {
-                    validPkgs.size >= 2 -> {
-                        result.add(
-                            slot.copy(
-                                name = slot.name.ifBlank { defaultFolderName },
-                                packages = validPkgs
-                            )
-                        )
-                    }
-                    validPkgs.size == 1 -> {
-                        result.add(AppDrawerSlot.SingleApp(validPkgs.first()))
-                    }
-                }
+fun overflowAndCompactAppDrawerPages(
+    pages: List<List<AppDrawerSlot>>,
+    maxPerPage: Int
+): List<List<AppDrawerSlot>> {
+    val limit = maxPerPage.coerceAtLeast(1)
+    val working = pages.map { it.toMutableList() }.toMutableList()
+    var i = 0
+    while (i < working.size) {
+        if (working[i].size > limit) {
+            val overflow = working[i].subList(limit, working[i].size).toList()
+            working[i] = working[i].subList(0, limit).toMutableList()
+            if (i + 1 < working.size) {
+                working[i + 1].addAll(0, overflow)
+            } else {
+                working.add(overflow.toMutableList())
             }
         }
+        i++
     }
-
-    for (app in installedApps) {
-        if (seen.add(app.packageName)) {
-            result.add(AppDrawerSlot.SingleApp(app.packageName))
-        }
-    }
-    return result
+    return working.filter { it.isNotEmpty() }
 }
 
 /**
- * Resolves persisted [AppDrawerSlot] entries against live [InstalledAppInfo] metadata.
+ * Reconciles persisted per-page App Drawer slots with currently installed applications:
+ * preserves each page's layout without pulling across pages, prunes uninstalled apps,
+ * auto-dissolves 1-item folders into single apps, and appends newly installed apps at the end.
  */
-fun resolveAppDrawerItems(
-    slots: List<AppDrawerSlot>,
+fun reconcileAppDrawerPages(
+    savedPages: List<List<AppDrawerSlot>>,
     installedApps: List<InstalledAppInfo>,
+    maxPerPage: Int,
     defaultFolderName: String = "Folder"
-): List<ResolvedAppDrawerItem> {
+): List<List<AppDrawerSlot>> {
     if (installedApps.isEmpty()) return emptyList()
-    val installedMap = installedApps.associateBy { it.packageName }
-    val reconciled = reconcileAppDrawerSlots(slots, installedApps, defaultFolderName)
-    return reconciled.mapNotNull { slot ->
-        when (slot) {
-            is AppDrawerSlot.SingleApp -> {
-                installedMap[slot.packageName]?.let { ResolvedAppDrawerItem.SingleApp(it) }
-            }
-            is AppDrawerSlot.Folder -> {
-                val apps = slot.packages.mapNotNull { installedMap[it] }
-                when {
-                    apps.size >= 2 -> ResolvedAppDrawerItem.Folder(slot.id, slot.name, apps)
-                    apps.size == 1 -> ResolvedAppDrawerItem.SingleApp(apps.first())
-                    else -> null
+    val limit = maxPerPage.coerceAtLeast(1)
+    val installedSet = installedApps.mapTo(HashSet(installedApps.size)) { it.packageName }
+    val seen = HashSet<String>(installedApps.size)
+    val cleanedPages = ArrayList<MutableList<AppDrawerSlot>>(savedPages.size.coerceAtLeast(1))
+
+    for (page in savedPages) {
+        val cleaned = mutableListOf<AppDrawerSlot>()
+        for (slot in page) {
+            when (slot) {
+                is AppDrawerSlot.SingleApp -> {
+                    if (slot.packageName in installedSet && seen.add(slot.packageName)) {
+                        cleaned.add(slot)
+                    }
+                }
+                is AppDrawerSlot.Folder -> {
+                    val validPkgs = slot.packages.filter { pkg ->
+                        pkg in installedSet && seen.add(pkg)
+                    }
+                    when {
+                        validPkgs.size >= 2 -> {
+                            cleaned.add(
+                                slot.copy(
+                                    name = slot.name.ifBlank { defaultFolderName },
+                                    packages = validPkgs
+                                )
+                            )
+                        }
+                        validPkgs.size == 1 -> {
+                            cleaned.add(AppDrawerSlot.SingleApp(validPkgs.first()))
+                        }
+                    }
                 }
             }
         }
+        if (cleaned.isNotEmpty()) {
+            cleanedPages.add(cleaned)
+        }
+    }
+
+    val compacted = overflowAndCompactAppDrawerPages(cleanedPages, limit)
+        .map { it.toMutableList() }
+        .toMutableList()
+
+    for (app in installedApps) {
+        if (seen.add(app.packageName)) {
+            val slot = AppDrawerSlot.SingleApp(app.packageName)
+            if (compacted.isEmpty() || compacted.last().size >= limit) {
+                compacted.add(mutableListOf(slot))
+            } else {
+                compacted.last().add(slot)
+            }
+        }
+    }
+    return compacted
+}
+
+/**
+ * Resolves persisted per-page [AppDrawerSlot] entries against live [InstalledAppInfo] metadata.
+ */
+fun resolveAppDrawerPages(
+    savedPages: List<List<AppDrawerSlot>>,
+    installedApps: List<InstalledAppInfo>,
+    maxPerPage: Int,
+    defaultFolderName: String = "Folder"
+): List<List<ResolvedAppDrawerItem>> {
+    if (installedApps.isEmpty()) return emptyList()
+    val installedMap = installedApps.associateBy { it.packageName }
+    val reconciled = reconcileAppDrawerPages(savedPages, installedApps, maxPerPage, defaultFolderName)
+    return reconciled.mapNotNull { page ->
+        val resolvedPage = page.mapNotNull { slot ->
+            when (slot) {
+                is AppDrawerSlot.SingleApp -> {
+                    installedMap[slot.packageName]?.let { ResolvedAppDrawerItem.SingleApp(it) }
+                }
+                is AppDrawerSlot.Folder -> {
+                    val apps = slot.packages.mapNotNull { installedMap[it] }
+                    when {
+                        apps.size >= 2 -> ResolvedAppDrawerItem.Folder(slot.id, slot.name, apps)
+                        apps.size == 1 -> ResolvedAppDrawerItem.SingleApp(apps.first())
+                        else -> null
+                    }
+                }
+            }
+        }
+        resolvedPage.takeIf { it.isNotEmpty() }
     }
 }

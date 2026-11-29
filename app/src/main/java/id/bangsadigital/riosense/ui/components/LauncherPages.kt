@@ -1460,7 +1460,6 @@ fun LauncherAppDrawerPage(
 @Composable
 fun BoxScope.AppDrawerDragOverlay(
     dragController: AppDrawerDragController,
-    totalAppPages: Int,
     iconSize: AppIconSize,
     pinnedPackages: List<String>
 ) {
@@ -1468,8 +1467,6 @@ fun BoxScope.AppDrawerDragOverlay(
     val s = appStrings()
     val activeDrag = dragController.draggingItem
     val isHoveringPinZone = dragController.isHoveringPinZone
-    val activePageIdx = dragController.activeAppPageIndex
-    val edgeDir = dragController.edgeHoverDirection
     val fingerPos = dragController.fingerInWorkspace
 
     // Top Pin / Unpin Drop Zone (smooth slide + fade + color transition)
@@ -1537,42 +1534,6 @@ fun BoxScope.AppDrawerDragOverlay(
     }
 
     if (activeDrag != null) {
-        // Subtle Left / Right edge indicators for continuous cross-page drag
-        if (totalAppPages > 1 && activePageIdx > 0) {
-            val leftColor by animateColorAsState(
-                targetValue = if (edgeDir < 0) ObsidianColors.PureSilver.copy(alpha = 0.88f)
-                else ObsidianColors.PureSilver.copy(alpha = 0.24f),
-                animationSpec = tween(140),
-                label = "appLeftEdgeColor"
-            )
-            Box(
-                modifier = Modifier
-                    .align(Alignment.CenterStart)
-                    .padding(start = 6.dp)
-                    .width(if (edgeDir < 0) 7.dp else 4.dp)
-                    .height(110.dp)
-                    .clip(CircleShape)
-                    .background(leftColor)
-            )
-        }
-        if (totalAppPages > 1 && activePageIdx < totalAppPages - 1) {
-            val rightColor by animateColorAsState(
-                targetValue = if (edgeDir > 0) ObsidianColors.PureSilver.copy(alpha = 0.88f)
-                else ObsidianColors.PureSilver.copy(alpha = 0.24f),
-                animationSpec = tween(140),
-                label = "appRightEdgeColor"
-            )
-            Box(
-                modifier = Modifier
-                    .align(Alignment.CenterEnd)
-                    .padding(end = 6.dp)
-                    .width(if (edgeDir > 0) 7.dp else 4.dp)
-                    .height(110.dp)
-                    .clip(CircleShape)
-                    .background(rightColor)
-            )
-        }
-
         // Floating lifted drag ghost following finger across pages with smooth lift-in & dive-to-group spring
         val iconPx = with(density) { iconSize.iconDp.dp.toPx() }
         val cellWidthPx = with(density) { iconSize.cellWidthDp.dp.toPx() }
