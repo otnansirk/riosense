@@ -5,6 +5,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,10 +22,12 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -34,6 +37,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -44,10 +49,12 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -62,6 +69,7 @@ import id.bangsadigital.riosense.ui.i18n.AppLanguage
 import id.bangsadigital.riosense.ui.i18n.LocalAppLanguage
 import id.bangsadigital.riosense.ui.i18n.appStrings
 import id.bangsadigital.riosense.ui.theme.ObsidianColors
+import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -80,6 +88,7 @@ import kotlin.math.sin
 @Composable
 fun MaintenanceServiceTabContent(
     maintenance: MaintenanceState,
+    autoEditOdometerTrigger: Long = 0L,
     selectedItemId: String?,
     showAddForm: Boolean,
     showRecordForm: Boolean,
@@ -145,6 +154,7 @@ fun MaintenanceServiceTabContent(
         else -> {
             MaintenanceListView(
                 maintenance = maintenance,
+                autoEditOdometerTrigger = autoEditOdometerTrigger,
                 onSelectItem = { onSelectItem(it.id) },
                 onUpdateOdometer = onUpdateOdometer,
                 onUseObdOdometer = onUseObdOdometer,
@@ -161,6 +171,7 @@ fun MaintenanceServiceTabContent(
 @Composable
 private fun MaintenanceListView(
     maintenance: MaintenanceState,
+    autoEditOdometerTrigger: Long = 0L,
     onSelectItem: (MaintenanceItem) -> Unit,
     onUpdateOdometer: (Int) -> Unit,
     onUseObdOdometer: () -> Unit,
@@ -175,6 +186,29 @@ private fun MaintenanceListView(
     var editingOdometer by remember { mutableStateOf(false) }
     var odometerInput by remember(maintenance.currentOdometerKm, maintenance.odometerSynced) {
         mutableStateOf(if (maintenance.odometerSynced) maintenance.currentOdometerKm.toString() else "")
+    }
+    val odoFocusRequester = remember { FocusRequester() }
+    val keyboardController = LocalSoftwareKeyboardController.current
+
+    LaunchedEffect(autoEditOdometerTrigger) {
+        if (autoEditOdometerTrigger > 0L && !maintenance.odometerSynced) {
+            odometerInput = ""
+            editingOdometer = true
+        }
+    }
+
+    LaunchedEffect(editingOdometer) {
+        if (editingOdometer) {
+            delay(80L)
+            runCatching { odoFocusRequester.requestFocus() }
+            keyboardController?.show()
+        }
+    }
+
+    fun commitOdometer() {
+        odometerInput.toIntOrNull()?.let { onUpdateOdometer(it) }
+        keyboardController?.hide()
+        editingOdometer = false
     }
 
     val sortedItems = remember(maintenance) {
@@ -214,11 +248,20 @@ private fun MaintenanceListView(
                     Text("ODO", color = ObsidianColors.DimSilver, fontSize = 9.sp, fontWeight = FontWeight.SemiBold, style = compactLabelStyle)
                     Box(
                         modifier = Modifier
-                            .width(92.dp)
+                            .width(116.dp)
+                            .heightIn(min = 30.dp)
                             .clip(RoundedCornerShape(6.dp))
                             .background(ObsidianColors.ObsidianSubPanel)
-                            .border(1.dp, ObsidianColors.ObsidianSubBorder, RoundedCornerShape(6.dp))
-                            .padding(horizontal = 8.dp, vertical = 3.dp)
+                            .border(1.dp, ObsidianColors.CobaltAccent.copy(alpha = 0.72f), RoundedCornerShape(6.dp))
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null
+                            ) {
+                                runCatching { odoFocusRequester.requestFocus() }
+                                keyboardController?.show()
+                            }
+                            .padding(horizontal = 9.dp, vertical = 6.dp),
+                        contentAlignment = Alignment.CenterStart
                     ) {
                         BasicTextField(
                             value = odometerInput,
@@ -226,22 +269,43 @@ private fun MaintenanceListView(
                                 odometerInput = text.filter { it.isDigit() }.take(6)
                             },
                             singleLine = true,
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            keyboardOptions = KeyboardOptions(
+                                keyboardType = KeyboardType.Number,
+                                imeAction = ImeAction.Done
+                            ),
+                            keyboardActions = KeyboardActions(
+                                onDone = { commitOdometer() }
+                            ),
                             textStyle = TextStyle(
                                 color = ObsidianColors.PureSilver,
-                                fontSize = 11.sp,
+                                fontSize = 12.sp,
                                 fontFamily = FontFamily.Monospace
                             ),
                             cursorBrush = SolidColor(ObsidianColors.PureSilver),
-                            modifier = Modifier.fillMaxWidth()
+                            decorationBox = { innerTextField ->
+                                Box(contentAlignment = Alignment.CenterStart) {
+                                    if (odometerInput.isEmpty()) {
+                                        Text(
+                                            text = "0",
+                                            color = ObsidianColors.DimSilver.copy(alpha = 0.65f),
+                                            fontSize = 12.sp,
+                                            fontFamily = FontFamily.Monospace
+                                        )
+                                    }
+                                    innerTextField()
+                                }
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .focusRequester(odoFocusRequester)
                         )
                     }
                     CompactActionChip(label = s.save, accent = ObsidianColors.CobaltAccent, bg = ObsidianColors.CobaltSurface) {
-                        odometerInput.toIntOrNull()?.let { onUpdateOdometer(it) }
-                        editingOdometer = false
+                        commitOdometer()
                     }
                     CompactActionChip(label = s.cancel) {
                         odometerInput = if (maintenance.odometerSynced) maintenance.currentOdometerKm.toString() else ""
+                        keyboardController?.hide()
                         editingOdometer = false
                     }
                 }
@@ -595,11 +659,13 @@ private fun MaintenanceItemDetailView(
             }
         }
 
-        // 1B. Obsidian X-Ray Component Locator Diagram (RideCheck-inspired schematic)
-        KiaRioComponentXRayCard(
-            item = item,
-            accent = accent
-        )
+        // 1B. Obsidian X-Ray Component Locator Diagram (RideCheck-inspired schematic; standard Kia Rio parts only)
+        if (!item.isCustom) {
+            KiaRioComponentXRayCard(
+                item = item,
+                accent = accent
+            )
+        }
 
         // 1C. Interactive FWD Tire Rotation, Spooring & Balancing Diagram (for tire items)
         val isTireItem = item.id == "tire_rotation" || item.id == "tires" ||

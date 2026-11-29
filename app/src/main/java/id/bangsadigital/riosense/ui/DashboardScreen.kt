@@ -48,6 +48,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -188,6 +189,12 @@ fun RioSenseDashboardScreen(
     var backgroundPickerTarget by remember { mutableStateOf(BackgroundTarget.APPS) }
     var showSpotlightSearch by remember { mutableStateOf(false) }
     var controlsInitialTab by remember { mutableStateOf<ControlsTab?>(null) }
+    var autoEditOdometerTrigger by remember { mutableLongStateOf(0L) }
+    LaunchedEffect(showControlsDrawer) {
+        if (!showControlsDrawer) {
+            autoEditOdometerTrigger = 0L
+        }
+    }
     var isCarDragging by remember { mutableStateOf(false) }
     var homeRoadDirection by remember { mutableStateOf<RoadMotionDirection?>(null) }
 
@@ -1286,6 +1293,12 @@ fun RioSenseDashboardScreen(
                             showSimulatorDrawer = false
                             controlsInitialTab = tab
                             showControlsDrawer = true
+                        },
+                        onSyncOdometer = {
+                            showSimulatorDrawer = false
+                            controlsInitialTab = ControlsTab.SERVICE
+                            autoEditOdometerTrigger = System.currentTimeMillis()
+                            showControlsDrawer = true
                         }
                     )
                 }
@@ -1778,7 +1791,10 @@ fun RioSenseDashboardScreen(
                     onSimulateObdOdometer = { repository.simulateObdOdometerSignal() },
                     onInjectDtc = { code -> repository.injectSimulatedDtc(code) },
                     onClose = { showSimulatorDrawer = false },
-                    modifier = Modifier.clickable(enabled = false) {}
+                    modifier = Modifier.clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null
+                    ) {}
                 )
             }
         }
@@ -1789,7 +1805,10 @@ fun RioSenseDashboardScreen(
                 modifier = Modifier
                     .fillMaxSize()
                     .background(Color.Black.copy(alpha = 0.72f))
-                    .clickable { showControlsDrawer = false }
+                    .clickable {
+                        showControlsDrawer = false
+                        autoEditOdometerTrigger = 0L
+                    }
                     .padding(
                         start = dockInsetStart,
                         top = dockInsetTop,
@@ -1848,6 +1867,7 @@ fun RioSenseDashboardScreen(
                     onRequestOverlayPermission = onRequestOverlayPermission,
                     onOpenHomeLauncherSettings = onOpenHomeLauncherSettings,
                     initialTab = controlsInitialTab,
+                    autoEditOdometerTrigger = autoEditOdometerTrigger,
                     tripHistory = tripHistory,
                     activeTrip = activeTrip,
                     onDeleteTrip = { tripId -> repository.deleteTrip(tripId) },
@@ -1886,8 +1906,14 @@ fun RioSenseDashboardScreen(
                     onBatteryLowChange = { volts -> repository.setBatteryLowThreshold(volts) },
                     onBatteryHighChange = { volts -> repository.setBatteryHighThreshold(volts) },
                     onResetSettingsToStandard = { repository.resetAlertSettingsToStandard() },
-                    onClose = { showControlsDrawer = false },
-                    modifier = Modifier.clickable(enabled = false) {}
+                    onClose = {
+                        showControlsDrawer = false
+                        autoEditOdometerTrigger = 0L
+                    },
+                    modifier = Modifier.clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null
+                    ) {}
                 )
             }
         }

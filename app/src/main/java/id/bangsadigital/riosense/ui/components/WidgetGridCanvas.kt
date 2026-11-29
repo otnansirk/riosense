@@ -309,6 +309,7 @@ fun CustomizableWidgetGridPage(
     onCommitPageLayout: (List<PlacedWidgetItem>) -> Unit,
     onRemoveItem: (id: String) -> Unit,
     onOpenControlsTab: (ControlsTab) -> Unit,
+    onSyncOdometer: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -668,7 +669,8 @@ fun CustomizableWidgetGridPage(
                                 onRefreshWeather = {
                                     scope.launch { WeatherRepository.refreshIfStale(context, force = true) }
                                 },
-                                onOpenControlsTab = onOpenControlsTab
+                                onOpenControlsTab = onOpenControlsTab,
+                                onSyncOdometer = onSyncOdometer
                             )
                         }
 
@@ -812,7 +814,8 @@ internal fun WidgetCardContent(
     heightDp: Int,
     appWidgetController: RioSenseAppWidgetController,
     onRefreshWeather: () -> Unit,
-    onOpenControlsTab: (ControlsTab) -> Unit
+    onOpenControlsTab: (ControlsTab) -> Unit,
+    onSyncOdometer: () -> Unit = {}
 ) {
     when (item.kind) {
         WidgetItemKind.BUILT_IN -> {
@@ -859,6 +862,9 @@ internal fun WidgetCardContent(
                         s = s,
                         onOpenControlsTab = { tab ->
                             if (!isEditMode) onOpenControlsTab(tab)
+                        },
+                        onSyncOdometer = {
+                            if (!isEditMode) onSyncOdometer()
                         },
                         modifier = Modifier.fillMaxSize()
                     )

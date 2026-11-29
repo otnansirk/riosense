@@ -737,6 +737,7 @@ internal fun RioSenseVehicleWidgetCard(
     odometerSource: OdometerSource = OdometerSource.OBD,
     s: AppStrings,
     onOpenControlsTab: (ControlsTab) -> Unit,
+    onSyncOdometer: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     ObsidianWidgetCard(modifier = modifier) {
@@ -750,7 +751,19 @@ internal fun RioSenseVehicleWidgetCard(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(3.dp),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .then(
+                                if (!odometerSynced) {
+                                    Modifier.clickable { onSyncOdometer() }
+                                } else {
+                                    Modifier
+                                }
+                            )
+                            .padding(horizontal = 2.dp, vertical = 1.dp)
+                    ) {
                         Text(
                             text = if (showInlineMetrics) "ODOMETER · KIA RIO UB" else "KIA RIO UB",
                             color = ObsidianColors.DimSilver,

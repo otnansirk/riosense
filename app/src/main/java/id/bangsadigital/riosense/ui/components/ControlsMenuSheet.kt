@@ -117,6 +117,7 @@ fun ControlsMenuSheet(
     onRequestOverlayPermission: () -> Unit,
     onOpenHomeLauncherSettings: () -> Unit,
     initialTab: ControlsTab? = null,
+    autoEditOdometerTrigger: Long = 0L,
     tripHistory: List<TripRecord>,
     activeTrip: ActiveTripState?,
     onDeleteTrip: (String) -> Unit,
@@ -157,6 +158,15 @@ fun ControlsMenuSheet(
     var selectedServiceId by remember { mutableStateOf<String?>(null) }
     var showAddServiceForm by remember { mutableStateOf(false) }
     var showRecordServiceForm by remember { mutableStateOf(false) }
+
+    LaunchedEffect(autoEditOdometerTrigger) {
+        if (autoEditOdometerTrigger > 0L) {
+            activeSection = ControlsTab.SERVICE
+            selectedServiceId = null
+            showAddServiceForm = false
+            showRecordServiceForm = false
+        }
+    }
 
     val dueServiceItems = remember(maintenance) { maintenance.dueOrOverdueItems() }
     val hasOverdueService = dueServiceItems.any {
@@ -433,6 +443,7 @@ fun ControlsMenuSheet(
             ControlsTab.SERVICE -> {
                 MaintenanceServiceTabContent(
                     maintenance = maintenance,
+                    autoEditOdometerTrigger = autoEditOdometerTrigger,
                     selectedItemId = selectedServiceId,
                     showAddForm = showAddServiceForm,
                     showRecordForm = showRecordServiceForm,
