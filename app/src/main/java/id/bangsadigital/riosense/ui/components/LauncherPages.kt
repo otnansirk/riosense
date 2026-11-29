@@ -1079,13 +1079,6 @@ fun LauncherAppDrawerHeader(
                     )
                 }
             }
-            Text(
-                text = s.longPressToPinHint,
-                color = ObsidianColors.DimSilver,
-                fontSize = 10.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
         }
 
         // Top-Right Borderless OEM Icons: Search + Settings Gear + Home

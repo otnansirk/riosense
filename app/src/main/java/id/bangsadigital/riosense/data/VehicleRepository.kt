@@ -1748,6 +1748,25 @@ class VehicleRepository(context: Context? = null) {
         return finalPage
     }
 
+    fun commitWidgetDragLayout(
+        widgetId: String,
+        targetPageIndex: Int,
+        targetPageItems: List<PlacedWidgetItem>
+    ): Int {
+        val safeTarget = targetPageIndex.coerceIn(0, MAX_WIDGET_PAGES - 1)
+        var landedPage = safeTarget
+        updateWidgetWorkspace { cur ->
+            val normalizedTarget = targetPageItems.map { it.copy(pageIndex = safeTarget) }
+            val otherItems = cur.items.filter { it.pageIndex != safeTarget && it.id != widgetId }
+            val compacted = compactWidgetWorkspace(
+                cur.copy(items = otherItems + normalizedTarget)
+            )
+            landedPage = compacted.items.firstOrNull { it.id == widgetId }?.pageIndex ?: safeTarget
+            compacted
+        }
+        return landedPage
+    }
+
     fun resetWidgetWorkspace(gridCols: Int): List<Int> {
         val oldAppWidgetIds = _widgetWorkspace.value.items
             .mapNotNull { it.appWidgetId.takeIf { id -> id > 0 } }

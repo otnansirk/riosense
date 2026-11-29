@@ -6,7 +6,6 @@ import android.os.SystemClock
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.EaseInOutSine
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -27,7 +26,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -59,10 +57,12 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -78,6 +78,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
@@ -86,12 +87,12 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -105,18 +106,19 @@ import androidx.compose.ui.zIndex
 import androidx.core.graphics.drawable.toBitmap
 import id.bangsadigital.riosense.launcher.AvailableAppWidget
 import id.bangsadigital.riosense.launcher.MediaSessionBridge
+import id.bangsadigital.riosense.launcher.NowPlayingState
 import id.bangsadigital.riosense.launcher.RioSenseAppWidgetController
 import id.bangsadigital.riosense.launcher.WeatherCondition
 import id.bangsadigital.riosense.launcher.WeatherRepository
+import id.bangsadigital.riosense.launcher.WeatherSnapshot
 import id.bangsadigital.riosense.model.BuiltInWidgetType
-import id.bangsadigital.riosense.model.MAX_WIDGET_PAGES
 import id.bangsadigital.riosense.model.MaintenanceState
 import id.bangsadigital.riosense.model.PlacedWidgetItem
 import id.bangsadigital.riosense.model.VehicleTelemetry
 import id.bangsadigital.riosense.model.WidgetItemKind
 import id.bangsadigital.riosense.model.resolveWidgetReflow
-import id.bangsadigital.riosense.model.resolveWidgetReflowWithNudge
 import id.bangsadigital.riosense.ui.i18n.AppLanguage
+import id.bangsadigital.riosense.ui.i18n.AppStrings
 import id.bangsadigital.riosense.ui.i18n.LocalAppLanguage
 import id.bangsadigital.riosense.ui.i18n.appStrings
 import id.bangsadigital.riosense.ui.theme.ObsidianColors
@@ -128,11 +130,9 @@ import java.text.NumberFormat
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-import kotlin.math.ceil
-import kotlin.math.floor
 import kotlin.math.roundToInt
 
-private data class GridCellRect(
+data class GridCellRect(
     val col: Int,
     val row: Int,
     val colSpan: Int,
@@ -148,6 +148,160 @@ private enum class ResizeHandle {
 }
 
 /**
+ * Shared drag-and-drop state holder hoisted above HorizontalPager so dragged Widgets
+ * remain lifted continuously under the user's finger across smooth cross-page slides.
+ */
+class WidgetDragController {
+    var draggingItem by mutableStateOf<PlacedWidgetItem?>(null)
+    var originWidgetPageIndex by mutableIntStateOf(-1)
+    var activeWidgetPageIndex by mutableIntStateOf(-1)
+    var selectedItemId by mutableStateOf<String?>(null)
+    var fingerInWorkspace by mutableStateOf(Offset.Zero)
+    var grabOffsetInWidgetPx by mutableStateOf(Offset.Zero)
+    var widgetWidthPx by mutableFloatStateOf(0f)
+    var widgetHeightPx by mutableFloatStateOf(0f)
+    var hasDraftPage by mutableStateOf(false)
+    var activePagePreviewItems by mutableStateOf<List<PlacedWidgetItem>?>(null)
+    var previewRect by mutableStateOf<GridCellRect?>(null)
+
+    var workspaceCoords: LayoutCoordinates? = null
+    var canvasRectInWorkspace: Rect? = null
+    var cellW: Float = 0f
+    var cellH: Float = 0f
+    var gapPx: Float = 0f
+    var stepX: Float = 0f
+    var stepY: Float = 0f
+    val pageWidgetRects = mutableMapOf<Int, MutableMap<String, Rect>>()
+    val pageControlRects = mutableMapOf<Int, MutableMap<String, Rect>>()
+
+    val isDragging: Boolean
+        get() = draggingItem != null
+
+    fun startDrag(
+        item: PlacedWidgetItem,
+        originPage: Int,
+        finger: Offset,
+        grabOffset: Offset,
+        widthPx: Float,
+        heightPx: Float,
+        initialPreviewItems: List<PlacedWidgetItem>
+    ) {
+        draggingItem = item
+        originWidgetPageIndex = originPage
+        activeWidgetPageIndex = originPage
+        selectedItemId = item.id
+        fingerInWorkspace = finger
+        grabOffsetInWidgetPx = grabOffset
+        widgetWidthPx = widthPx
+        widgetHeightPx = heightPx
+        hasDraftPage = false
+        activePagePreviewItems = initialPreviewItems
+        previewRect = GridCellRect(item.col, item.row, item.colSpan, item.rowSpan)
+    }
+
+    fun reset() {
+        draggingItem = null
+        originWidgetPageIndex = -1
+        activeWidgetPageIndex = -1
+        hasDraftPage = false
+        activePagePreviewItems = null
+        previewRect = null
+    }
+}
+
+/**
+ * Stationary top header bar rendered above the Widgets pager (matching [LauncherAppDrawerHeader])
+ * so only the widget grid content slides when moving between widget pages.
+ */
+@Composable
+fun LauncherWidgetsHeader(
+    widgetPageIndex: Int,
+    totalWidgetPages: Int,
+    gridCols: Int,
+    gridRows: Int,
+    isEditMode: Boolean,
+    onToggleEditMode: (Boolean) -> Unit,
+    onOpenWidgetPicker: () -> Unit,
+    onBackToHome: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val s = appStrings()
+    val isId = LocalAppLanguage.current == AppLanguage.ID
+
+    Row(
+        modifier = modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text(
+                text = s.widgetsTitle,
+                color = ObsidianColors.PureSilver,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+            if (totalWidgetPages > 1) {
+                Text(
+                    text = "${widgetPageIndex + 1}/$totalWidgetPages",
+                    color = ObsidianColors.DimSilver,
+                    fontSize = 11.sp,
+                    fontFamily = FontFamily.Monospace,
+                    fontWeight = FontWeight.Medium
+                )
+            }
+            if (isEditMode) {
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(Color(0xFF171B24))
+                        .padding(horizontal = 7.dp, vertical = 2.dp)
+                ) {
+                    Text(
+                        text = "${gridCols}×${gridRows}",
+                        color = ObsidianColors.MutedSilver,
+                        fontSize = 10.sp,
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
+        }
+
+        if (isEditMode) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                HeaderActionPill(
+                    label = "+ Widget",
+                    bgColor = Color(0xFF191D26),
+                    textColor = ObsidianColors.PureSilver,
+                    onClick = onOpenWidgetPicker
+                )
+                HeaderActionPill(
+                    label = if (isId) "Selesai" else "Done",
+                    bgColor = Color(0xFF252B38),
+                    textColor = ObsidianColors.PureSilver,
+                    onClick = { onToggleEditMode(false) }
+                )
+            }
+        } else {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                HeaderPlusIconButton(onClick = onOpenWidgetPicker)
+                HeaderEditGridIconButton(onClick = { onToggleEditMode(true) })
+                LauncherHomeIconButton(onClick = onBackToHome)
+            }
+        }
+    }
+}
+
+/**
  * Tablet/iPadOS-style customizable widget grid page featuring iPhone-like jiggle edit mode,
  * borderless monochrome Obsidian styling with top-left `−` remove badges, smooth spring-animated
  * neighbor reflow when dragging or resizing near other widgets, and support for both RioSense
@@ -156,7 +310,6 @@ private enum class ResizeHandle {
 @Composable
 fun CustomizableWidgetGridPage(
     pageIndex: Int,
-    totalWidgetPages: Int,
     items: List<PlacedWidgetItem>,
     gridCols: Int,
     gridRows: Int,
@@ -165,17 +318,14 @@ fun CustomizableWidgetGridPage(
     isPageVisible: Boolean,
     isEditMode: Boolean,
     appWidgetController: RioSenseAppWidgetController,
-    onToggleEditMode: (Boolean) -> Unit,
+    dragController: WidgetDragController,
     onOpenWidgetPicker: () -> Unit,
     onCommitPageLayout: (List<PlacedWidgetItem>) -> Unit,
-    onMoveWidgetToPage: (widgetId: String, targetWidgetPage: Int, preferredRow: Int) -> Boolean = { _, _, _ -> false },
     onRemoveItem: (id: String) -> Unit,
     onOpenControlsTab: (ControlsTab) -> Unit,
-    onBackToHome: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
     val s = appStrings()
     val isId = LocalAppLanguage.current == AppLanguage.ID
@@ -250,44 +400,45 @@ fun CustomizableWidgetGridPage(
         NumberFormat.getIntegerInstance(Locale.US).format(maintenance.currentOdometerKm)
     }
 
-    var livePageItems by remember(pageIndex) { mutableStateOf(items) }
-    var selectedItemId by remember(pageIndex, isEditMode) { mutableStateOf<String?>(null) }
-    var activeDragId by remember(pageIndex, isEditMode) { mutableStateOf<String?>(null) }
+    var liveResizeItems by remember(pageIndex) { mutableStateOf(items) }
     var activeResizeId by remember(pageIndex, isEditMode) { mutableStateOf<String?>(null) }
-    var dragStartItem by remember { mutableStateOf<PlacedWidgetItem?>(null) }
-    var dragDeltaPx by remember { mutableStateOf(Offset.Zero) }
-    var dragStartPointerLocalX by remember { mutableStateOf(0f) }
-    var edgeHoverDir by remember(pageIndex, isEditMode) { mutableIntStateOf(0) }
-    var previewRect by remember { mutableStateOf<GridCellRect?>(null) }
 
-    val currentPageIndex by rememberUpdatedState(pageIndex)
-    val currentOnMoveWidgetToPage by rememberUpdatedState(onMoveWidgetToPage)
-
-    LaunchedEffect(activeDragId, edgeHoverDir) {
-        val movingId = activeDragId
-        val dir = edgeHoverDir
-        if (movingId != null && dir != 0) {
-            delay(460L)
-            if (activeDragId == movingId && edgeHoverDir == dir) {
-                val targetWidgetPage = if (dir < 0) currentPageIndex + 1 else currentPageIndex - 1
-                val prefRow = previewRect?.row ?: dragStartItem?.row ?: 0
-                val moved = currentOnMoveWidgetToPage(movingId, targetWidgetPage, prefRow)
-                if (moved) {
-                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                    activeDragId = null
-                    dragStartItem = null
-                    dragDeltaPx = Offset.Zero
-                    previewRect = null
-                    edgeHoverDir = 0
-                }
-            }
+    LaunchedEffect(items, activeResizeId) {
+        if (activeResizeId == null) {
+            liveResizeItems = items
         }
     }
 
-    LaunchedEffect(items, activeDragId, activeResizeId) {
-        if (activeDragId == null && activeResizeId == null) {
-            livePageItems = items
+    LaunchedEffect(items, pageIndex) {
+        val validIds = items.mapTo(HashSet(items.size)) { it.id }
+        dragController.pageWidgetRects[pageIndex]?.keys?.retainAll(validIds)
+    }
+
+    LaunchedEffect(isEditMode, items, dragController.selectedItemId, pageIndex) {
+        if (!isEditMode) {
+            dragController.pageControlRects[pageIndex]?.clear()
         }
+    }
+
+    DisposableEffect(pageIndex) {
+        onDispose {
+            dragController.pageWidgetRects.remove(pageIndex)
+            dragController.pageControlRects.remove(pageIndex)
+        }
+    }
+
+    val draggedWidgetId = dragController.draggingItem?.id
+    val isDraggingActiveOnThisPage = dragController.isDragging &&
+        dragController.activeWidgetPageIndex == pageIndex
+    val isDraggingOriginOnThisPage = dragController.isDragging &&
+        dragController.originWidgetPageIndex == pageIndex
+
+    val displayedItems = when {
+        activeResizeId != null -> liveResizeItems
+        isDraggingActiveOnThisPage ->
+            dragController.activePagePreviewItems ?: items.filterNot { it.id == draggedWidgetId }
+        isDraggingOriginOnThisPage -> items.filterNot { it.id == draggedWidgetId }
+        else -> items
     }
 
     // Smooth sinusoidal pendulum jiggle running only while in Edit Mode on the visible page
@@ -307,112 +458,21 @@ fun CustomizableWidgetGridPage(
         0f
     }
 
-    Column(
+    Box(
         modifier = modifier
             .fillMaxSize()
-            .padding(horizontal = 24.dp, vertical = 14.dp),
-        verticalArrangement = Arrangement.SpaceBetween
+            .padding(start = 24.dp, end = 24.dp, top = 58.dp, bottom = 34.dp)
     ) {
-        // Strict monochrome borderless header
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Text(
-                        text = s.widgetsTitle,
-                        color = ObsidianColors.PureSilver,
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    if (totalWidgetPages > 1) {
-                        Text(
-                            text = "${pageIndex + 1}/$totalWidgetPages",
-                            color = ObsidianColors.DimSilver,
-                            fontSize = 11.sp,
-                            fontFamily = FontFamily.Monospace,
-                            fontWeight = FontWeight.Medium
-                        )
-                    }
-                    if (isEditMode) {
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(6.dp))
-                                .background(Color(0xFF171B24))
-                                .padding(horizontal = 7.dp, vertical = 2.dp)
-                        ) {
-                            Text(
-                                text = "${gridCols}×${gridRows}",
-                                color = ObsidianColors.MutedSilver,
-                                fontSize = 10.sp,
-                                fontFamily = FontFamily.Monospace,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                        }
-                    }
-                }
-                Text(
-                    text = if (isEditMode) {
-                        if (isId) "Seret untuk geser posisi, ketuk untuk atur ukuran"
-                        else "Drag to move widgets, tap a widget to resize"
-                    } else {
-                        s.widgetsSubtitle
-                    },
-                    color = ObsidianColors.DimSilver,
-                    fontSize = 10.sp
-                )
-            }
-
-            if (isEditMode) {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    HeaderActionPill(
-                        label = "+ Widget",
-                        bgColor = Color(0xFF191D26),
-                        textColor = ObsidianColors.PureSilver,
-                        onClick = onOpenWidgetPicker
-                    )
-                    HeaderActionPill(
-                        label = if (isId) "Selesai" else "Done",
-                        bgColor = Color(0xFF252B38),
-                        textColor = ObsidianColors.PureSilver,
-                        onClick = { onToggleEditMode(false) }
-                    )
-                }
-            } else {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    HeaderPlusIconButton(onClick = onOpenWidgetPicker)
-                    HeaderEditGridIconButton(onClick = { onToggleEditMode(true) })
-                    LauncherHomeIconButton(onClick = onBackToHome)
-                }
-            }
-        }
-
         // Interactive Adaptive Grid Canvas
         BoxWithConstraints(
             modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f)
-                .padding(top = 10.dp, bottom = 20.dp)
-                .pointerInput(isEditMode) {
-                    detectTapGestures(
-                        onTap = {
-                            if (isEditMode) selectedItemId = null
-                        },
-                        onLongPress = {
-                            if (!isEditMode) onToggleEditMode(true)
-                        }
-                    )
+                .fillMaxSize()
+                .onGloballyPositioned { coords ->
+                    val wsRoot = dragController.workspaceCoords
+                    if (isPageVisible && wsRoot != null && wsRoot.isAttached && coords.isAttached) {
+                        dragController.canvasRectInWorkspace =
+                            wsRoot.localBoundingBoxOf(coords, clipBounds = false)
+                    }
                 }
         ) {
             val cellGap = 12.dp
@@ -424,10 +484,16 @@ fun CustomizableWidgetGridPage(
             val cellH = ((totalH - gapPx * (gridRows - 1)) / gridRows).coerceAtLeast(24f)
             val stepX = cellW + gapPx
             val stepY = cellH + gapPx
-            val edgeThresholdPx = with(density) { 28.dp.toPx() }
-            val canMoveLeft = (pageIndex + 1 < totalWidgetPages) ||
-                (totalWidgetPages < MAX_WIDGET_PAGES && livePageItems.size > 1)
-            val canMoveRight = pageIndex > 0
+
+            LaunchedEffect(isPageVisible, cellW, cellH, gapPx, stepX, stepY) {
+                if (isPageVisible) {
+                    dragController.cellW = cellW
+                    dragController.cellH = cellH
+                    dragController.gapPx = gapPx
+                    dragController.stepX = stepX
+                    dragController.stepY = stepY
+                }
+            }
 
             // Minimal obsidian alignment dots in Edit Mode (no grey grid boxes)
             if (isEditMode) {
@@ -446,8 +512,8 @@ fun CustomizableWidgetGridPage(
                 }
             }
 
-            // Empty page call-to-action
-            if (livePageItems.isEmpty()) {
+            // Empty page call-to-action (hidden while dragging a widget over this page)
+            if (displayedItems.isEmpty() && !isDraggingActiveOnThisPage) {
                 Box(
                     modifier = Modifier.fillMaxSize(),
                     contentAlignment = Alignment.Center
@@ -473,8 +539,8 @@ fun CustomizableWidgetGridPage(
             }
 
             // Subtle shadow-only landing footprint while dragging (not shown during resize)
-            if (activeDragId != null) {
-                previewRect?.let { rect ->
+            if (isDraggingActiveOnThisPage && activeResizeId == null) {
+                dragController.previewRect?.let { rect ->
                     val pLeft = rect.col * stepX
                     val pTop = rect.row * stepY
                     val pWidth = rect.colSpan * cellW + (rect.colSpan - 1) * gapPx
@@ -492,60 +558,13 @@ fun CustomizableWidgetGridPage(
                             .background(Color(0x8C0A0C10))
                     )
                 }
-
-                // Sleek monochrome left/right edge slide indicators while dragging a widget
-                if (canMoveLeft) {
-                    val leftGlowColor by animateColorAsState(
-                        targetValue = if (edgeHoverDir < 0) ObsidianColors.PureSilver.copy(alpha = 0.88f)
-                        else ObsidianColors.PureSilver.copy(alpha = 0.24f),
-                        animationSpec = tween(140),
-                        label = "widgetLeftEdgeGlow"
-                    )
-                    val leftGlowWidth by animateFloatAsState(
-                        targetValue = if (edgeHoverDir < 0) 7f else 4f,
-                        animationSpec = spring(stiffness = 440f, dampingRatio = 0.82f),
-                        label = "widgetLeftEdgeWidth"
-                    )
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.CenterStart)
-                            .offset(x = (-14).dp)
-                            .width(leftGlowWidth.dp)
-                            .height(120.dp)
-                            .zIndex(12f)
-                            .clip(CircleShape)
-                            .background(leftGlowColor)
-                    )
-                }
-                if (canMoveRight) {
-                    val rightGlowColor by animateColorAsState(
-                        targetValue = if (edgeHoverDir > 0) ObsidianColors.PureSilver.copy(alpha = 0.88f)
-                        else ObsidianColors.PureSilver.copy(alpha = 0.24f),
-                        animationSpec = tween(140),
-                        label = "widgetRightEdgeGlow"
-                    )
-                    val rightGlowWidth by animateFloatAsState(
-                        targetValue = if (edgeHoverDir > 0) 7f else 4f,
-                        animationSpec = spring(stiffness = 440f, dampingRatio = 0.82f),
-                        label = "widgetRightEdgeWidth"
-                    )
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.CenterEnd)
-                            .offset(x = 14.dp)
-                            .width(rightGlowWidth.dp)
-                            .height(120.dp)
-                            .zIndex(12f)
-                            .clip(CircleShape)
-                            .background(rightGlowColor)
-                    )
-                }
             }
 
-            val latestLiveItems by rememberUpdatedState(livePageItems)
+            val latestLiveItems by rememberUpdatedState(displayedItems)
             val latestPersistedItems by rememberUpdatedState(items)
 
-            livePageItems.forEachIndexed { idx, item ->
+            displayedItems.forEachIndexed { idx, item ->
+                if (item.id == draggedWidgetId) return@forEachIndexed
                 key(item.id) {
                     val clampedCol = item.col.coerceIn(0, (gridCols - 1).coerceAtLeast(0))
                     val clampedRow = item.row.coerceIn(0, (gridRows - 1).coerceAtLeast(0))
@@ -563,96 +582,59 @@ fun CustomizableWidgetGridPage(
                     val animWPx by animateFloatAsState(targetWPx, springSpec, label = "ww")
                     val animHPx by animateFloatAsState(targetHPx, springSpec, label = "wh")
 
-                    val isDraggingThis = isEditMode && activeDragId == item.id
                     val isResizingThis = isEditMode && activeResizeId == item.id
-                    val startAnchor = dragStartItem
-                    val curLeftPx = if (isDraggingThis && startAnchor != null) {
-                        startAnchor.col * stepX + dragDeltaPx.x
-                    } else {
-                        animLeftPx
-                    }
-                    val curTopPx = if (isDraggingThis && startAnchor != null) {
-                        startAnchor.row * stepY + dragDeltaPx.y
-                    } else {
-                        animTopPx
-                    }
-                    val curWPx = if (isDraggingThis) targetWPx else animWPx
-                    val curHPx = if (isDraggingThis) targetHPx else animHPx
+                    val curWPx = animWPx
+                    val curHPx = animHPx
 
                     val boxWDp = with(density) { curWPx.coerceAtLeast(24f).toDp() }
                     val boxHDp = with(density) { curHPx.coerceAtLeast(24f).toDp() }
 
-                    val isSelected = isEditMode && selectedItemId == item.id
+                    val isSelected = isEditMode && dragController.selectedItemId == item.id
                     val minSpanW = item.builtInType?.minColSpan ?: 1
                     val minSpanH = item.builtInType?.minRowSpan ?: 1
                     val latestItem by rememberUpdatedState(item)
 
                     val widgetRotation = when {
-                        !isEditMode || isDraggingThis || isResizingThis -> 0f
+                        !isEditMode || isResizingThis -> 0f
                         idx % 2 == 0 -> jiggleAngle
                         else -> -jiggleAngle
                     }
                     val widgetScale = when {
-                        isDraggingThis -> 1.03f
                         isEditMode -> 0.985f
                         else -> 1f
                     }
                     val widgetAlpha = when {
-                        isDraggingThis -> 0.95f
                         isEditMode -> 0.92f
                         else -> 1f
                     }
 
                     Box(
                         modifier = Modifier
-                            .zIndex(if (isDraggingThis || isResizingThis) 10f else if (isSelected) 5f else 1f)
-                            .offset { IntOffset(curLeftPx.roundToInt(), curTopPx.roundToInt()) }
+                            .zIndex(if (isResizingThis) 10f else if (isSelected) 5f else 1f)
+                            .offset { IntOffset(animLeftPx.roundToInt(), animTopPx.roundToInt()) }
                             .size(width = boxWDp, height = boxHDp)
+                            .onGloballyPositioned { coords ->
+                                if (!dragController.isDragging) {
+                                    val wsRoot = dragController.workspaceCoords
+                                    if (wsRoot != null && wsRoot.isAttached && coords.isAttached) {
+                                        dragController.pageWidgetRects
+                                            .getOrPut(pageIndex) { mutableMapOf() }[item.id] =
+                                            wsRoot.localBoundingBoxOf(coords, clipBounds = false)
+                                    }
+                                }
+                            }
                             .graphicsLayer {
                                 rotationZ = widgetRotation
                                 scaleX = widgetScale
                                 scaleY = widgetScale
                                 clip = false
                             }
-                            .then(
-                                if (!isEditMode) {
-                                    // Passive iPhone hold-to-jiggle detector that never consumes normal taps
-                                    Modifier.pointerInput(item.id) {
-                                        awaitEachGesture {
-                                            val down = awaitFirstDown(requireUnconsumed = false)
-                                            val slop = viewConfiguration.touchSlop
-                                            val deadline = SystemClock.uptimeMillis() + viewConfiguration.longPressTimeoutMillis
-                                            var heldLongEnough = false
-                                            while (true) {
-                                                val remaining = deadline - SystemClock.uptimeMillis()
-                                                if (remaining <= 0L) {
-                                                    heldLongEnough = true
-                                                    break
-                                                }
-                                                val event = withTimeoutOrNull(remaining) { awaitPointerEvent() }
-                                                if (event == null) {
-                                                    heldLongEnough = true
-                                                    break
-                                                }
-                                                val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                                                if (!change.pressed) break
-                                                if ((change.position - down.position).getDistance() > slop) break
-                                            }
-                                            if (heldLongEnough) {
-                                                onToggleEditMode(true)
-                                            }
-                                        }
-                                    }
-                                } else {
-                                    Modifier
-                                }
-                            )
                     ) {
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
                                 .then(
-                                    if (isResizingThis || isDraggingThis) {
+                                    if (isResizingThis) {
                                         Modifier.shadow(
                                             elevation = 26.dp,
                                             shape = RoundedCornerShape(22.dp),
@@ -667,268 +649,328 @@ fun CustomizableWidgetGridPage(
                                     alpha = widgetAlpha
                                 }
                         ) {
-                            when (item.kind) {
-                                WidgetItemKind.BUILT_IN -> {
-                                    when (item.builtInType) {
-                                        BuiltInWidgetType.CLOCK -> {
-                                            RioSenseClockWidgetCard(
-                                                timeStr = timeStr,
-                                                dateStr = dateStr,
-                                                modifier = Modifier.fillMaxSize()
-                                            )
-                                        }
-
-                                        BuiltInWidgetType.MUSIC -> {
-                                            RioSenseMusicWidgetCard(
-                                                nowPlaying = nowPlaying,
-                                                isAudioActive = isAudioActive,
-                                                isPageVisible = isPageVisible,
-                                                trackProgress = trackProgress,
-                                                isId = isId,
-                                                modifier = Modifier.fillMaxSize()
-                                            )
-                                        }
-
-                                        BuiltInWidgetType.WEATHER -> {
-                                            RioSenseWeatherWidgetCard(
-                                                weather = weather,
-                                                isId = isId,
-                                                onRefresh = {
-                                                    if (!isEditMode) {
-                                                        scope.launch { WeatherRepository.refreshIfStale(context, force = true) }
-                                                    }
-                                                },
-                                                modifier = Modifier.fillMaxSize()
-                                            )
-                                        }
-
-                                        BuiltInWidgetType.VEHICLE -> {
-                                            RioSenseVehicleWidgetCard(
-                                                telemetry = telemetry,
-                                                dueCount = dueCount,
-                                                odoText = odoText,
-                                                s = s,
-                                                onOpenControlsTab = { tab ->
-                                                    if (!isEditMode) onOpenControlsTab(tab)
-                                                },
-                                                modifier = Modifier.fillMaxSize()
-                                            )
-                                        }
-
-                                        null -> Unit
-                                    }
-                                }
-
-                                WidgetItemKind.APP_WIDGET -> {
-                                    ExternalAppWidgetCard(
-                                        appWidgetId = item.appWidgetId,
-                                        fallbackTitle = item.providerComponent?.substringAfterLast('.') ?: "Widget",
-                                        widthDp = boxWDp.value.roundToInt(),
-                                        heightDp = boxHDp.value.roundToInt(),
-                                        appWidgetController = appWidgetController,
-                                        modifier = Modifier.fillMaxSize()
-                                    )
-                                }
-                            }
+                            WidgetCardContent(
+                                item = item,
+                                timeStr = timeStr,
+                                dateStr = dateStr,
+                                nowPlaying = nowPlaying,
+                                isAudioActive = isAudioActive,
+                                isPageVisible = isPageVisible,
+                                trackProgress = trackProgress,
+                                weather = weather,
+                                telemetry = telemetry,
+                                dueCount = dueCount,
+                                odoText = odoText,
+                                isId = isId,
+                                isEditMode = isEditMode,
+                                s = s,
+                                widthDp = boxWDp.value.roundToInt(),
+                                heightDp = boxHDp.value.roundToInt(),
+                                appWidgetController = appWidgetController,
+                                onRefreshWeather = {
+                                    scope.launch { WeatherRepository.refreshIfStale(context, force = true) }
+                                },
+                                onOpenControlsTab = onOpenControlsTab
+                            )
                         }
 
                         if (isEditMode) {
-                            // Completely borderless touch capture layer for smooth iOS-style drag & resize
+                            // Touch shield preventing AndroidView widgets from intercepting taps during Edit Mode
                             Box(
                                 modifier = Modifier
                                     .fillMaxSize()
                                     .clip(RoundedCornerShape(22.dp))
                                     .pointerInput(item.id) {
-                                        detectTapGestures(
-                                            onTap = { selectedItemId = latestItem.id }
-                                        )
-                                    }
-                                    .pointerInput(item.id, gridCols, gridRows, stepX, stepY, canMoveLeft, canMoveRight) {
-                                        var sessionStartItem: PlacedWidgetItem? = null
-                                        var sessionBaseItems: List<PlacedWidgetItem> = emptyList()
-                                        var lastResolved: List<PlacedWidgetItem>? = null
-
-                                        detectDragGestures(
-                                            onDragStart = { startOffset ->
-                                                val cur = latestItem
-                                                sessionStartItem = cur
-                                                sessionBaseItems = latestLiveItems
-                                                lastResolved = latestLiveItems
-                                                dragStartItem = cur
-                                                dragStartPointerLocalX = startOffset.x
-                                                edgeHoverDir = 0
-                                                selectedItemId = cur.id
-                                                activeDragId = cur.id
-                                                dragDeltaPx = Offset.Zero
-                                                previewRect = GridCellRect(cur.col, cur.row, cur.colSpan, cur.rowSpan)
-                                            },
-                                            onDragCancel = {
-                                                if (activeDragId != sessionStartItem?.id) return@detectDragGestures
-                                                activeDragId = null
-                                                dragStartItem = null
-                                                dragDeltaPx = Offset.Zero
-                                                edgeHoverDir = 0
-                                                previewRect = null
-                                                livePageItems = latestPersistedItems
-                                            },
-                                            onDragEnd = {
-                                                if (activeDragId != sessionStartItem?.id) return@detectDragGestures
-                                                val finalLayout = lastResolved ?: latestLiveItems
-                                                activeDragId = null
-                                                dragStartItem = null
-                                                dragDeltaPx = Offset.Zero
-                                                edgeHoverDir = 0
-                                                previewRect = null
-                                                livePageItems = finalLayout
-                                                onCommitPageLayout(finalLayout)
-                                            }
-                                        ) { change, dragAmount ->
-                                            change.consume()
-                                            val start = sessionStartItem ?: return@detectDragGestures
-                                            if (activeDragId != start.id) return@detectDragGestures
-                                            dragDeltaPx += dragAmount
-
-                                            val draggedLeftPx = start.col * stepX + dragDeltaPx.x
-                                            val widgetWidthPx = start.colSpan * cellW + (start.colSpan - 1) * gapPx
-                                            val draggedRightPx = draggedLeftPx + widgetWidthPx
-                                            val pointerGridX = start.col * stepX + dragStartPointerLocalX + dragDeltaPx.x
-                                            edgeHoverDir = when {
-                                                canMoveLeft && (pointerGridX <= edgeThresholdPx ||
-                                                    draggedLeftPx <= -edgeThresholdPx * 0.5f) -> -1
-                                                canMoveRight && (pointerGridX >= totalW - edgeThresholdPx ||
-                                                    draggedRightPx >= totalW + edgeThresholdPx * 0.5f) -> 1
-                                                else -> 0
-                                            }
-
-                                            val rawColFloat = start.col + dragDeltaPx.x / stepX
-                                            val rawRowFloat = start.row + dragDeltaPx.y / stepY
-                                            // Directional 0.38-cell nudge threshold makes neighbor swapping feel immediate
-                                            val desiredCol = (if (dragDeltaPx.x >= 0f) {
-                                                floor(rawColFloat + 0.62f).toInt()
-                                            } else {
-                                                ceil(rawColFloat - 0.62f).toInt()
-                                            }).coerceIn(0, (gridCols - start.colSpan).coerceAtLeast(0))
-                                            val desiredRow = (if (dragDeltaPx.y >= 0f) {
-                                                floor(rawRowFloat + 0.62f).toInt()
-                                            } else {
-                                                ceil(rawRowFloat - 0.62f).toInt()
-                                            }).coerceIn(0, (gridRows - start.rowSpan).coerceAtLeast(0))
-
-                                            val resolved = resolveWidgetReflowWithNudge(
-                                                pageItems = sessionBaseItems,
-                                                movingId = start.id,
-                                                desiredCol = desiredCol,
-                                                desiredRow = desiredRow,
-                                                targetColSpan = start.colSpan,
-                                                targetRowSpan = start.rowSpan,
-                                                dragDirX = dragDeltaPx.x,
-                                                dragDirY = dragDeltaPx.y,
-                                                gridCols = gridCols,
-                                                gridRows = gridRows
-                                            )
-                                            if (resolved != null) {
-                                                val (snappedPos, updatedLayout) = resolved
-                                                lastResolved = updatedLayout
-                                                livePageItems = updatedLayout
-                                                previewRect = GridCellRect(
-                                                    col = snappedPos.col,
-                                                    row = snappedPos.row,
-                                                    colSpan = start.colSpan,
-                                                    rowSpan = start.rowSpan
-                                                )
-                                            }
+                                        awaitEachGesture {
+                                            awaitFirstDown(requireUnconsumed = false)
                                         }
                                     }
                             )
 
                             // Unclipped full-circle monochrome Obsidian `−` remove button protruding cleanly outside top-left
-                            if (!isDraggingThis) {
-                                Box(
-                                    modifier = Modifier
-                                        .align(Alignment.TopStart)
-                                        .offset(x = (-6).dp, y = (-6).dp)
-                                        .zIndex(2f)
-                                        .size(24.dp)
-                                        .aspectRatio(1f)
-                                        .shadow(8.dp, CircleShape, ambientColor = Color.Black, spotColor = Color.Black)
-                                        .clip(CircleShape)
-                                        .background(Color(0xF51A1E28))
-                                        .border(2.dp, ObsidianColors.MutedSilver.copy(alpha = 0.78f), CircleShape)
-                                        .clickable {
-                                            if (selectedItemId == item.id) selectedItemId = null
-                                            onRemoveItem(item.id)
-                                        },
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Canvas(modifier = Modifier.size(10.dp)) {
-                                        drawLine(
-                                            color = ObsidianColors.PureSilver,
-                                            start = Offset(0f, size.height * 0.5f),
-                                            end = Offset(size.width, size.height * 0.5f),
-                                            strokeWidth = 1.7.dp.toPx(),
-                                            cap = StrokeCap.Round
-                                        )
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.TopStart)
+                                    .offset(x = (-6).dp, y = (-6).dp)
+                                    .zIndex(2f)
+                                    .size(24.dp)
+                                    .aspectRatio(1f)
+                                    .onGloballyPositioned { coords ->
+                                        val wsRoot = dragController.workspaceCoords
+                                        if (wsRoot != null && wsRoot.isAttached && coords.isAttached) {
+                                            dragController.pageControlRects
+                                                .getOrPut(pageIndex) { mutableMapOf() }["remove:${item.id}"] =
+                                                wsRoot.localBoundingBoxOf(coords, clipBounds = false).inflate(6f)
+                                        }
                                     }
+                                    .shadow(8.dp, CircleShape, ambientColor = Color.Black, spotColor = Color.Black)
+                                    .clip(CircleShape)
+                                    .background(Color(0xF51A1E28))
+                                    .border(2.dp, ObsidianColors.MutedSilver.copy(alpha = 0.78f), CircleShape)
+                                    .clickable {
+                                        if (dragController.selectedItemId == item.id) {
+                                            dragController.selectedItemId = null
+                                        }
+                                        onRemoveItem(item.id)
+                                    },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Canvas(modifier = Modifier.size(10.dp)) {
+                                    drawLine(
+                                        color = ObsidianColors.PureSilver,
+                                        start = Offset(0f, size.height * 0.5f),
+                                        end = Offset(size.width, size.height * 0.5f),
+                                        strokeWidth = 1.7.dp.toPx(),
+                                        cap = StrokeCap.Round
+                                    )
                                 }
                             }
 
                             // Subtle monochrome resize handles (corner always visible; 4 edge pills when selected)
-                            if (!isDraggingThis) {
-                                val handles = if (isSelected) {
-                                    listOf(
-                                        ResizeHandle.LEFT,
-                                        ResizeHandle.RIGHT,
-                                        ResizeHandle.TOP,
-                                        ResizeHandle.BOTTOM,
-                                        ResizeHandle.BOTTOM_RIGHT
-                                    )
-                                } else {
-                                    listOf(ResizeHandle.BOTTOM_RIGHT)
-                                }
+                            val handles = if (isSelected) {
+                                listOf(
+                                    ResizeHandle.LEFT,
+                                    ResizeHandle.RIGHT,
+                                    ResizeHandle.TOP,
+                                    ResizeHandle.BOTTOM,
+                                    ResizeHandle.BOTTOM_RIGHT
+                                )
+                            } else {
+                                listOf(ResizeHandle.BOTTOM_RIGHT)
+                            }
 
-                                handles.forEach { handle ->
-                                    ResizeHandlePill(
-                                        handle = handle,
-                                        highlighted = isSelected,
-                                        itemId = item.id,
-                                        getCurrentItem = { latestItem },
-                                        getLivePageItems = { latestLiveItems },
-                                        getPersistedItems = { latestPersistedItems },
-                                        minColSpan = minSpanW,
-                                        minRowSpan = minSpanH,
-                                        gridCols = gridCols,
-                                        gridRows = gridRows,
-                                        stepX = stepX,
-                                        stepY = stepY,
-                                        onStart = {
-                                            selectedItemId = latestItem.id
-                                            activeResizeId = latestItem.id
-                                        },
-                                        onLiveReflow = { rect, updatedLayout ->
-                                            previewRect = rect
-                                            if (updatedLayout != null) {
-                                                livePageItems = updatedLayout
-                                            }
-                                        },
-                                        onCommit = { finalLayout ->
-                                            activeResizeId = null
-                                            previewRect = null
-                                            livePageItems = finalLayout
-                                            onCommitPageLayout(finalLayout)
-                                        },
-                                        onCancel = { fallbackLayout ->
-                                            activeResizeId = null
-                                            previewRect = null
-                                            livePageItems = fallbackLayout
+                            handles.forEach { handle ->
+                                ResizeHandlePill(
+                                    handle = handle,
+                                    highlighted = isSelected,
+                                    itemId = item.id,
+                                    getCurrentItem = { latestItem },
+                                    getLivePageItems = { latestLiveItems },
+                                    getPersistedItems = { latestPersistedItems },
+                                    minColSpan = minSpanW,
+                                    minRowSpan = minSpanH,
+                                    gridCols = gridCols,
+                                    gridRows = gridRows,
+                                    stepX = stepX,
+                                    stepY = stepY,
+                                    onPositioned = { coords ->
+                                        val wsRoot = dragController.workspaceCoords
+                                        if (wsRoot != null && wsRoot.isAttached && coords.isAttached) {
+                                            dragController.pageControlRects
+                                                .getOrPut(pageIndex) { mutableMapOf() }["resize:${item.id}:${handle.name}"] =
+                                                wsRoot.localBoundingBoxOf(coords, clipBounds = false).inflate(6f)
                                         }
-                                    )
-                                }
+                                    },
+                                    onStart = {
+                                        dragController.selectedItemId = latestItem.id
+                                        activeResizeId = latestItem.id
+                                    },
+                                    onLiveReflow = { _, updatedLayout ->
+                                        if (updatedLayout != null) {
+                                            liveResizeItems = updatedLayout
+                                        }
+                                    },
+                                    onCommit = { finalLayout ->
+                                        activeResizeId = null
+                                        liveResizeItems = finalLayout
+                                        onCommitPageLayout(finalLayout)
+                                    },
+                                    onCancel = { fallbackLayout ->
+                                        activeResizeId = null
+                                        liveResizeItems = fallbackLayout
+                                    }
+                                )
                             }
                         }
                     }
                 }
             }
         }
+    }
+}
+
+@Composable
+internal fun WidgetCardContent(
+    item: PlacedWidgetItem,
+    timeStr: String,
+    dateStr: String,
+    nowPlaying: NowPlayingState,
+    isAudioActive: Boolean,
+    isPageVisible: Boolean,
+    trackProgress: Float,
+    weather: WeatherSnapshot,
+    telemetry: VehicleTelemetry,
+    dueCount: Int,
+    odoText: String,
+    isId: Boolean,
+    isEditMode: Boolean,
+    s: AppStrings,
+    widthDp: Int,
+    heightDp: Int,
+    appWidgetController: RioSenseAppWidgetController,
+    onRefreshWeather: () -> Unit,
+    onOpenControlsTab: (ControlsTab) -> Unit
+) {
+    when (item.kind) {
+        WidgetItemKind.BUILT_IN -> {
+            when (item.builtInType) {
+                BuiltInWidgetType.CLOCK -> {
+                    RioSenseClockWidgetCard(
+                        timeStr = timeStr,
+                        dateStr = dateStr,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+
+                BuiltInWidgetType.MUSIC -> {
+                    RioSenseMusicWidgetCard(
+                        nowPlaying = nowPlaying,
+                        isAudioActive = isAudioActive,
+                        isPageVisible = isPageVisible,
+                        trackProgress = trackProgress,
+                        isId = isId,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+
+                BuiltInWidgetType.WEATHER -> {
+                    RioSenseWeatherWidgetCard(
+                        weather = weather,
+                        isId = isId,
+                        onRefresh = {
+                            if (!isEditMode) {
+                                onRefreshWeather()
+                            }
+                        },
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+
+                BuiltInWidgetType.VEHICLE -> {
+                    RioSenseVehicleWidgetCard(
+                        telemetry = telemetry,
+                        dueCount = dueCount,
+                        odoText = odoText,
+                        s = s,
+                        onOpenControlsTab = { tab ->
+                            if (!isEditMode) onOpenControlsTab(tab)
+                        },
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+
+                null -> Unit
+            }
+        }
+
+        WidgetItemKind.APP_WIDGET -> {
+            ExternalAppWidgetCard(
+                appWidgetId = item.appWidgetId,
+                fallbackTitle = item.providerComponent?.substringAfterLast('.') ?: "Widget",
+                widthDp = widthDp,
+                heightDp = heightDp,
+                appWidgetController = appWidgetController,
+                modifier = Modifier.fillMaxSize()
+            )
+        }
+    }
+}
+
+/**
+ * Floating lifted drag ghost rendered above HorizontalPager so a dragged widget stays
+ * continuously held under the finger across smooth cross-page slides.
+ */
+@Composable
+fun BoxScope.WidgetDragOverlay(
+    dragController: WidgetDragController,
+    telemetry: VehicleTelemetry,
+    maintenance: MaintenanceState,
+    appWidgetController: RioSenseAppWidgetController
+) {
+    val activeDrag = dragController.draggingItem ?: return
+    val density = LocalDensity.current
+    val context = LocalContext.current
+    val s = appStrings()
+    val isId = LocalAppLanguage.current == AppLanguage.ID
+
+    val nowPlaying by MediaSessionBridge.nowPlaying.collectAsState()
+    val weatherState by WeatherRepository.weather.collectAsState()
+    val weather = weatherState ?: remember { WeatherRepository.loadCached(context) }
+    val nowMs = remember(activeDrag.id) { System.currentTimeMillis() }
+    val timeStr = remember(nowMs) {
+        SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(nowMs))
+    }
+    val dateStr = remember(nowMs) {
+        SimpleDateFormat("EEEE, dd MMM yyyy", Locale.getDefault()).format(Date(nowMs))
+    }
+    val dueCount = remember(maintenance) { maintenance.dueOrOverdueItems().size }
+    val odoText = remember(maintenance.currentOdometerKm) {
+        NumberFormat.getIntegerInstance(Locale.US).format(maintenance.currentOdometerKm)
+    }
+
+    var lifted by remember(activeDrag.id) { mutableStateOf(false) }
+    LaunchedEffect(activeDrag.id) { lifted = true }
+    val ghostScale by animateFloatAsState(
+        targetValue = if (lifted) 1.03f else 0.985f,
+        animationSpec = spring(stiffness = 460f, dampingRatio = 0.78f),
+        label = "widgetGhostScale"
+    )
+
+    val fingerPos = dragController.fingerInWorkspace
+    val grabOffset = dragController.grabOffsetInWidgetPx
+    val widthPx = dragController.widgetWidthPx.coerceAtLeast(24f)
+    val heightPx = dragController.widgetHeightPx.coerceAtLeast(24f)
+    val widthDp = with(density) { widthPx.toDp() }
+    val heightDp = with(density) { heightPx.toDp() }
+    val shape = RoundedCornerShape(22.dp)
+
+    Box(
+        modifier = Modifier
+            .zIndex(20f)
+            .offset {
+                IntOffset(
+                    (fingerPos.x - grabOffset.x).roundToInt(),
+                    (fingerPos.y - grabOffset.y).roundToInt()
+                )
+            }
+            .size(width = widthDp, height = heightDp)
+            .graphicsLayer {
+                scaleX = ghostScale
+                scaleY = ghostScale
+                alpha = 0.96f
+            }
+            .shadow(
+                elevation = 26.dp,
+                shape = shape,
+                ambientColor = Color.Black,
+                spotColor = Color.Black
+            )
+    ) {
+        WidgetCardContent(
+            item = activeDrag,
+            timeStr = timeStr,
+            dateStr = dateStr,
+            nowPlaying = nowPlaying,
+            isAudioActive = nowPlaying.isPlaying,
+            isPageVisible = true,
+            trackProgress = if (nowPlaying.durationMs > 0L) {
+                (nowPlaying.positionMs.toFloat() / nowPlaying.durationMs.toFloat()).coerceIn(0f, 1f)
+            } else {
+                0f
+            },
+            weather = weather,
+            telemetry = telemetry,
+            dueCount = dueCount,
+            odoText = odoText,
+            isId = isId,
+            isEditMode = true,
+            s = s,
+            widthDp = widthDp.value.roundToInt(),
+            heightDp = heightDp.value.roundToInt(),
+            appWidgetController = appWidgetController,
+            onRefreshWeather = {},
+            onOpenControlsTab = {}
+        )
     }
 }
 
@@ -946,6 +988,7 @@ private fun BoxScope.ResizeHandlePill(
     gridRows: Int,
     stepX: Float,
     stepY: Float,
+    onPositioned: (LayoutCoordinates) -> Unit,
     onStart: () -> Unit,
     onLiveReflow: (GridCellRect?, List<PlacedWidgetItem>?) -> Unit,
     onCommit: (List<PlacedWidgetItem>) -> Unit,
@@ -983,6 +1026,7 @@ private fun BoxScope.ResizeHandlePill(
             .align(alignment)
             .then(touchOffset)
             .then(touchSizeModifier)
+            .onGloballyPositioned(onPositioned)
             .pointerInput(itemId, handle, gridCols, gridRows, stepX, stepY) {
                 var totalDelta = Offset.Zero
                 var startItem: PlacedWidgetItem? = null
