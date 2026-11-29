@@ -50,6 +50,15 @@ object ObdCommandEngine {
     }
 
     /**
+     * Parses ELM327 `ATRV` adapter battery voltage output (e.g. `"14.1V"`) into volts.
+     */
+    fun parseBatteryVoltage(response: String): Float? {
+        val match = Regex("""(\d{1,2}\.\d)""").find(response) ?: return null
+        val volts = match.groupValues[1].toFloatOrNull() ?: return null
+        return volts.takeIf { it in 6.0f..18.0f }
+    }
+
+    /**
      * Parses SAE J1979 Mode 01 PID A6 total vehicle odometer in km:
      * `((A * 2^24) + (B * 2^16) + (C * 2^8) + D) / 10`.
      */

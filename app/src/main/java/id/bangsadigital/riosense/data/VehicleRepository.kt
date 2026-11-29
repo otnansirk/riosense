@@ -63,6 +63,14 @@ class VehicleRepository(context: Context? = null) {
     private var accumulatedTripKm = prefs?.loadOdometerFractionKm() ?: 0.0
     private var dismissedConflictObdKm: Int? = null
 
+    @Volatile
+    private var liveHardwareObdActive = false
+
+    @Volatile
+    private var liveHardwareTpmsActive = false
+
+    private val lastLoggedTpmsSignature = HashMap<String, String>()
+
     // Clean fresh-install standby state (0 km/h, 0 RPM, no fake alerts until OBD or Simulator connects)
     private val _telemetry = MutableStateFlow(
         VehicleTelemetry(
@@ -232,6 +240,7 @@ class VehicleRepository(context: Context? = null) {
         // Accumulate active trip telemetry (1.5s interval) whenever engine is running
         accumulateActiveTripTick(state, deltaSec = 1.5f)
 
+        if (liveHardwareObdActive) return
         if (_activityLogPaused.value) return
 
         val now = System.currentTimeMillis()
@@ -755,6 +764,311 @@ class VehicleRepository(context: Context? = null) {
                     subsystem = "TPMS Module",
                     pid = "Service 22 PID 01",
                     rawFrame = String.format("7A8 06 62 01 %02X %02X %02X 00", tpmsIndex(code), nextTire.pressurePsi.toInt(), clampedTemp),
+                    severity = ObdErrorSeverity.WARNING,
+                    description = "${nextTire.label} ($code) temperature reached $clampedTemp °C (threshold ${next.tpmsHighTempC} °C).",
+                    recommendedAction = "Reduce speed and inspect ${nextTire.label} tire & brake caliper for excessive heat.",
+                    source = src
+                )
+            )
+        }
+    }
+
+    // --- Live USB Hardware Integration (OBD-II USB & External USB TPMS) ---
+
+    fun onLiveObdConnected(adapterSummary: String) {
+        liveHardwareObdActive = true
+        _telemetry.update {
+            it.copy(
+                obdConnected = true,
+                simulatorMode = false
+            )
+        }
+        recordActivity(
+            ObdActivityEntry(
+                id = idSeq.getAndIncrement(),
+                timestampMs = System.currentTimeMillis(),
+                direction = ObdDirection.RX,
+                pid = "ATZ",
+                parameterName = "USB OBD-II Connected",
+                quickValue = adapterSummary,
+                ecuHeader = "ELM327 / CAN",
+                rawFrame = "ATSP6 -> OK",
+                decodedDetail = "Live USB OBD-II session active: $adapterSummary",
+                formula = "ISO 15765-4 CAN (500 kbps)",
+                source = "USB OBD-II"
+            )
+        )
+    }
+
+    fun onLiveObdDisconnected() {
+        liveHardwareObdActive = false
+        val prev = _telemetry.value
+        if (prev.rpm >= 500) {
+            finalizeActiveTrip()
+        }
+        _telemetry.update {
+            it.copy(
+                obdConnected = false,
+                speedKmh = 0,
+                rpm = 0,
+                gear = "N"
+            )
+        }
+    }
+
+    fun applyLiveObdTelemetry(
+        speedKmh: Int? = null,
+        rpm: Int? = null,
+        coolantTempC: Int? = null,
+        batteryVoltage: Float? = null,
+        rawFrame: String? = null,
+        pid: String? = null
+    ) {
+        val prev = _telemetry.value
+        updateWithAutoWake { state ->
+            val nextSpeed = speedKmh?.coerceIn(0, 220) ?: state.speedKmh
+            val nextRpm = rpm?.coerceIn(0, 7000) ?: state.rpm
+            val nextGear = if (speedKmh != null || rpm != null) {
+                ObdCommandEngine.estimateManualGear(nextSpeed, nextRpm)
+            } else {
+                state.gear
+            }
+            val nextCoolant = coolantTempC?.coerceIn(40, 130) ?: state.coolantTempC
+            val nextVoltage = batteryVoltage?.let { ((it.coerceIn(6.0f, 18.0f) * 10f).toInt() / 10f) }
+                ?: state.batteryVoltage
+
+            state.copy(
+                obdConnected = true,
+                simulatorMode = false,
+                speedKmh = nextSpeed,
+                rpm = nextRpm,
+                gear = nextGear,
+                coolantTempC = nextCoolant,
+                batteryVoltage = nextVoltage
+            )
+        }
+
+        val next = _telemetry.value
+        val now = System.currentTimeMillis()
+        val src = "USB OBD-II"
+
+        if (prev.rpm >= 500 && next.rpm == 0 && next.speedKmh == 0) {
+            finalizeActiveTrip()
+            _engineOffEventTick.value = now
+        }
+        if (prev.rpm == 0 && next.rpm >= 500) {
+            startNewTripIfNeeded(now)
+            _engineStartEventTick.value = now
+        }
+
+        if (rawFrame != null && pid != null) {
+            val (paramName, quickVal, formula) = when (pid) {
+                "010C" -> Triple("Engine RPM", "${next.rpm} RPM", "((A * 256) + B) / 4")
+                "010D" -> Triple("Vehicle Speed", "${next.speedKmh} km/h", "Byte A (km/h)")
+                "0105" -> Triple("Coolant Temperature", "${next.coolantTempC} °C", "Byte A - 40 (°C)")
+                "ATRV" -> Triple("Battery Voltage", String.format("%.1f V", next.batteryVoltage), "Adapter ADC voltage reading")
+                else -> Triple("Live OBD Telemetry", "${next.speedKmh} km/h · ${next.rpm} RPM", "ISO 15765-4 CAN")
+            }
+            recordActivity(
+                ObdActivityEntry(
+                    id = idSeq.getAndIncrement(),
+                    timestampMs = now,
+                    direction = ObdDirection.RX,
+                    pid = pid,
+                    parameterName = paramName,
+                    quickValue = quickVal,
+                    ecuHeader = if (pid == "ATRV") "ELM327" else "7E8 (ECM)",
+                    rawFrame = rawFrame,
+                    decodedDetail = "$paramName live reading: $quickVal",
+                    formula = formula,
+                    source = src
+                )
+            )
+        }
+
+        if (!prev.isSpeedUnlockAlarm && next.isSpeedUnlockAlarm) {
+            recordError(
+                ObdErrorEntry(
+                    id = idSeq.getAndIncrement(),
+                    timestampMs = now,
+                    code = "B1610",
+                    title = "Doors Unlocked at Speed",
+                    subsystem = "BCM (770 / 778)",
+                    pid = "Service 21 PID 01",
+                    rawFrame = formatBcmDoorFrame(next.doors, next.centralLocked),
+                    severity = ObdErrorSeverity.WARNING,
+                    description = "Vehicle reached ${next.speedKmh} km/h (threshold ${next.speedLockAlarmThresholdKmh} km/h) with central door locks disengaged.",
+                    recommendedAction = "Engage central door lock switch for passenger safety.",
+                    source = src
+                )
+            )
+        }
+        if (!prev.isCoolantOverheat && next.isCoolantOverheat) {
+            recordError(
+                ObdErrorEntry(
+                    id = idSeq.getAndIncrement(),
+                    timestampMs = now,
+                    code = "P0217",
+                    title = "Engine Coolant Overtemperature",
+                    subsystem = "ECM (7E0 / 7E8)",
+                    pid = "PID 0105",
+                    rawFrame = rawFrame ?: formatCoolantFrame(next.coolantTempC),
+                    severity = ObdErrorSeverity.CRITICAL,
+                    description = "Engine coolant temperature reached ${next.coolantTempC} °C (threshold ${next.coolantOverheatThresholdC} °C).",
+                    recommendedAction = "Pull over safely, idle engine to cool down, and check radiator fan & coolant reservoir.",
+                    source = src
+                )
+            )
+        }
+        if (!prev.isBatteryLow && next.isBatteryLow) {
+            val voltStr = String.format("%.1f V", next.batteryVoltage)
+            recordError(
+                ObdErrorEntry(
+                    id = idSeq.getAndIncrement(),
+                    timestampMs = now,
+                    code = "P0562",
+                    title = "System Voltage Low",
+                    subsystem = "ECM / Charging System",
+                    pid = "ATRV",
+                    rawFrame = String.format("%.1fV>", next.batteryVoltage),
+                    severity = ObdErrorSeverity.CRITICAL,
+                    description = "Battery voltage dropped to $voltStr (at or below ${String.format("%.1f", next.batteryLowThresholdV)} V threshold).",
+                    recommendedAction = "Inspect battery health, alternator charging output, and battery terminal clamps.",
+                    source = src
+                )
+            )
+        } else if (!prev.isBatteryHigh && next.isBatteryHigh) {
+            val voltStr = String.format("%.1f V", next.batteryVoltage)
+            recordError(
+                ObdErrorEntry(
+                    id = idSeq.getAndIncrement(),
+                    timestampMs = now,
+                    code = "P0563",
+                    title = "System Voltage High",
+                    subsystem = "ECM / Charging System",
+                    pid = "ATRV",
+                    rawFrame = String.format("%.1fV>", next.batteryVoltage),
+                    severity = ObdErrorSeverity.CRITICAL,
+                    description = "Battery voltage spiked to $voltStr (at or above ${String.format("%.1f", next.batteryHighThresholdV)} V threshold).",
+                    recommendedAction = "Inspect alternator voltage regulator immediately to prevent ECU/module damage.",
+                    source = src
+                )
+            )
+        }
+    }
+
+    fun onLiveTpmsConnected(deviceLabel: String) {
+        liveHardwareTpmsActive = true
+        recordActivity(
+            ObdActivityEntry(
+                id = idSeq.getAndIncrement(),
+                timestampMs = System.currentTimeMillis(),
+                direction = ObdDirection.RX,
+                pid = "55AA",
+                parameterName = "USB TPMS Receiver",
+                quickValue = deviceLabel,
+                ecuHeader = "TPMS USB",
+                rawFrame = "55 AA 06 07 00 FE",
+                decodedDetail = "External USB TPMS receiver active ($deviceLabel @ 19200 bps).",
+                formula = "Header 0x55AA · 19200 bps",
+                source = "TPMS USB"
+            )
+        )
+    }
+
+    fun onLiveTpmsDisconnected() {
+        liveHardwareTpmsActive = false
+        synchronized(lastLoggedTpmsSignature) {
+            lastLoggedTpmsSignature.clear()
+        }
+        _telemetry.update { it.copy(tpmsSignalAvailable = false) }
+    }
+
+    fun applyLiveTpmsReading(
+        code: String,
+        pressurePsi: Float,
+        tempC: Int,
+        rawHex: String
+    ) {
+        val prevTire = getTire(_telemetry.value.tpms, code)
+        val clampedPsi = pressurePsi.coerceIn(0f, 65f)
+        val clampedTemp = tempC.coerceIn(-20, 90)
+
+        updateWithAutoWake { state ->
+            val t = state.tpms
+            val updated = when (code) {
+                "FL" -> t.copy(frontLeft = t.frontLeft.copy(pressurePsi = clampedPsi, tempC = clampedTemp))
+                "FR" -> t.copy(frontRight = t.frontRight.copy(pressurePsi = clampedPsi, tempC = clampedTemp))
+                "RL" -> t.copy(rearLeft = t.rearLeft.copy(pressurePsi = clampedPsi, tempC = clampedTemp))
+                "RR" -> t.copy(rearRight = t.rearRight.copy(pressurePsi = clampedPsi, tempC = clampedTemp))
+                else -> t
+            }
+            state.copy(tpms = updated, tpmsSignalAvailable = true)
+        }
+
+        val next = _telemetry.value
+        val nextTire = getTire(next.tpms, code)
+        val now = System.currentTimeMillis()
+        val src = "TPMS USB"
+        val psiRounded = String.format("%.1f", clampedPsi)
+        val signature = "$psiRounded|$clampedTemp"
+
+        val shouldLog = synchronized(lastLoggedTpmsSignature) {
+            if (lastLoggedTpmsSignature[code] == signature) {
+                false
+            } else {
+                lastLoggedTpmsSignature[code] = signature
+                true
+            }
+        }
+        if (shouldLog) {
+            recordActivity(
+                ObdActivityEntry(
+                    id = idSeq.getAndIncrement(),
+                    timestampMs = now,
+                    direction = ObdDirection.RX,
+                    pid = "55AA",
+                    parameterName = "${nextTire.label} ($code)",
+                    quickValue = "$psiRounded PSI · $clampedTemp°C",
+                    ecuHeader = "TPMS USB",
+                    rawFrame = rawHex,
+                    decodedDetail = "${nextTire.label} live sensor: $psiRounded PSI, $clampedTemp °C.",
+                    formula = "P=raw*3.44kPa · T=raw-50°C",
+                    source = src
+                )
+            )
+        }
+
+        val wasPressureAlert = prevTire.isPressureAlert(next.tpmsLowThresholdPsi, next.tpmsHighThresholdPsi)
+        val isPressureAlert = nextTire.isPressureAlert(next.tpmsLowThresholdPsi, next.tpmsHighThresholdPsi)
+        if (!wasPressureAlert && isPressureAlert) {
+            val isLow = clampedPsi < next.tpmsLowThresholdPsi
+            recordError(
+                ObdErrorEntry(
+                    id = idSeq.getAndIncrement(),
+                    timestampMs = now,
+                    code = tpmsDtcCode(code),
+                    title = "${nextTire.label} ${if (isLow) "Low" else "High"} Pressure",
+                    subsystem = "TPMS USB",
+                    pid = "55AA",
+                    rawFrame = rawHex,
+                    severity = ObdErrorSeverity.WARNING,
+                    description = "${nextTire.label} ($code) pressure is $psiRounded PSI (safe window ${next.tpmsLowThresholdPsi.toInt()}–${next.tpmsHighThresholdPsi.toInt()} PSI).",
+                    recommendedAction = "Check ${nextTire.label} tire and adjust inflation pressure to 32 PSI.",
+                    source = src
+                )
+            )
+        }
+        if (!prevTire.isTempAlert(next.tpmsHighTempC) && nextTire.isTempAlert(next.tpmsHighTempC)) {
+            recordError(
+                ObdErrorEntry(
+                    id = idSeq.getAndIncrement(),
+                    timestampMs = now,
+                    code = tpmsDtcCode(code),
+                    title = "${nextTire.label} High Tire Temp",
+                    subsystem = "TPMS USB",
+                    pid = "55AA",
+                    rawFrame = rawHex,
                     severity = ObdErrorSeverity.WARNING,
                     description = "${nextTire.label} ($code) temperature reached $clampedTemp °C (threshold ${next.tpmsHighTempC} °C).",
                     recommendedAction = "Reduce speed and inspect ${nextTire.label} tire & brake caliper for excessive heat.",

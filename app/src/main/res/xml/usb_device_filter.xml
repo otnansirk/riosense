@@ -2,10 +2,16 @@
 <resources>
     <!-- CH340 / CH341 (Mayoritas Kabel ELM327 USB & TPMS USB) -->
     <usb-device vendor-id="6790" product-id="29987" />
-    <!-- FTDI FT232R (OBDLink EX / Vgate vLinker FS USB / ELM327 FTDI) -->
+    <usb-device vendor-id="6790" product-id="29986" />
+    <usb-device vendor-id="6790" product-id="21795" />
+    <!-- FTDI FT232R / FT231X (OBDLink EX / Vgate vLinker FS USB / ELM327 FTDI) -->
     <usb-device vendor-id="1027" product-id="24577" />
+    <usb-device vendor-id="1027" product-id="24597" />
     <!-- Silicon Labs CP210x (Adapter OBD USB & ESP32) -->
     <usb-device vendor-id="4292" product-id="60000" />
-    <!-- Prolific PL2303 -->
+    <!-- Prolific PL2303 / PL2303HXN -->
     <usb-device vendor-id="1659" product-id="8963" />
+    <usb-device vendor-id="1659" product-id="9123" />
+    <!-- Generic USB CDC-ACM Serial -->
+    <usb-device class="2" />
 </resources>

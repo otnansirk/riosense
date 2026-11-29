@@ -6,6 +6,7 @@ import android.content.ComponentCallbacks2
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.hardware.usb.UsbManager
 import android.media.AudioAttributes
 import android.media.SoundPool
 import android.net.Uri
@@ -42,6 +43,7 @@ import id.bangsadigital.riosense.ui.components.ControlsTab
 import id.bangsadigital.riosense.ui.i18n.AppLanguage
 import id.bangsadigital.riosense.ui.i18n.LocalAppLanguage
 import id.bangsadigital.riosense.ui.theme.RioSenseObsidianTheme
+import id.bangsadigital.riosense.usb.UsbHardwareManager
 import id.bangsadigital.riosense.voice.SemanticNluEngine
 import id.bangsadigital.riosense.voice.VoiceActionExecutor
 import id.bangsadigital.riosense.voice.VoiceCommand
@@ -67,6 +69,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var semanticNluEngine: SemanticNluEngine
     private lateinit var tripGpsTracker: TripGpsTracker
     private lateinit var appWidgetController: RioSenseAppWidgetController
+    private lateinit var usbHardwareManager: UsbHardwareManager
 
     private var voiceNavState by mutableStateOf<VoiceDashboardNavigation?>(null)
     private var requestedLauncherPage by mutableStateOf<Pair<Int, Long>?>(null)
@@ -174,6 +177,8 @@ class MainActivity : ComponentActivity() {
             vehicleRepository.recordGpsUpdate(point, deltaKm)
         }
         appWidgetController = RioSenseAppWidgetController(this)
+        usbHardwareManager = UsbHardwareManager(applicationContext, vehicleRepository)
+        usbHardwareManager.start()
 
         // Keep the Head Unit screen awake while the ignition/app is active
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -321,6 +326,9 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        if (intent.action == UsbManager.ACTION_USB_DEVICE_ATTACHED) {
+            usbHardwareManager.scanConnectedDevices()
+        }
         handleLauncherPageIntent(intent)
     }
 
@@ -374,6 +382,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onDestroy() {
         tripGpsTracker.stopTracking()
+        usbHardwareManager.stop()
         voiceCommandController.destroy()
         semanticNluEngine.close()
         voiceReminderEngine.shutdown()
