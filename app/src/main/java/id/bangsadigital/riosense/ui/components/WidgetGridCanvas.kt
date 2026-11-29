@@ -156,6 +156,7 @@ class WidgetDragController {
     var originWidgetPageIndex by mutableIntStateOf(-1)
     var activeWidgetPageIndex by mutableIntStateOf(-1)
     var selectedItemId by mutableStateOf<String?>(null)
+    var isResizing by mutableStateOf(false)
     var fingerInWorkspace by mutableStateOf(Offset.Zero)
     var grabOffsetInWidgetPx by mutableStateOf(Offset.Zero)
     var widgetWidthPx by mutableFloatStateOf(0f)
@@ -203,6 +204,7 @@ class WidgetDragController {
         draggingItem = null
         originWidgetPageIndex = -1
         activeWidgetPageIndex = -1
+        isResizing = false
         hasDraftPage = false
         activePagePreviewItems = null
         previewRect = null
@@ -226,7 +228,6 @@ fun LauncherWidgetsHeader(
     modifier: Modifier = Modifier
 ) {
     val s = appStrings()
-    val isId = LocalAppLanguage.current == AppLanguage.ID
 
     Row(
         modifier = modifier.fillMaxWidth(),
@@ -271,23 +272,7 @@ fun LauncherWidgetsHeader(
         }
 
         if (isEditMode) {
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                HeaderActionPill(
-                    label = "+ Widget",
-                    bgColor = Color(0xFF191D26),
-                    textColor = ObsidianColors.PureSilver,
-                    onClick = onOpenWidgetPicker
-                )
-                HeaderActionPill(
-                    label = if (isId) "Selesai" else "Done",
-                    bgColor = Color(0xFF252B38),
-                    textColor = ObsidianColors.PureSilver,
-                    onClick = { onToggleEditMode(false) }
-                )
-            }
+            HeaderPlusIconButton(onClick = onOpenWidgetPicker)
         } else {
             Row(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -417,6 +402,13 @@ fun CustomizableWidgetGridPage(
     LaunchedEffect(isEditMode, items, dragController.selectedItemId, pageIndex) {
         if (!isEditMode) {
             dragController.pageControlRects[pageIndex]?.clear()
+            dragController.isResizing = false
+        }
+    }
+
+    LaunchedEffect(activeResizeId, isPageVisible) {
+        if (isPageVisible) {
+            dragController.isResizing = activeResizeId != null
         }
     }
 
@@ -424,6 +416,9 @@ fun CustomizableWidgetGridPage(
         onDispose {
             dragController.pageWidgetRects.remove(pageIndex)
             dragController.pageControlRects.remove(pageIndex)
+            if (activeResizeId != null) {
+                dragController.isResizing = false
+            }
         }
     }
 
@@ -763,6 +758,7 @@ fun CustomizableWidgetGridPage(
                                     },
                                     onStart = {
                                         dragController.selectedItemId = latestItem.id
+                                        dragController.isResizing = true
                                         activeResizeId = latestItem.id
                                     },
                                     onLiveReflow = { _, updatedLayout ->
@@ -772,11 +768,13 @@ fun CustomizableWidgetGridPage(
                                     },
                                     onCommit = { finalLayout ->
                                         activeResizeId = null
+                                        dragController.isResizing = false
                                         liveResizeItems = finalLayout
                                         onCommitPageLayout(finalLayout)
                                     },
                                     onCancel = { fallbackLayout ->
                                         activeResizeId = null
+                                        dragController.isResizing = false
                                         liveResizeItems = fallbackLayout
                                     }
                                 )

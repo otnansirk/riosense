@@ -356,6 +356,12 @@ fun RioSenseDashboardScreen(
             }
         }
 
+        LaunchedEffect(pagerState.settledPage, homePageIndex, isWidgetDragging) {
+            if (isWidgetEditMode && !isWidgetDragging && pagerState.settledPage >= homePageIndex) {
+                isWidgetEditMode = false
+            }
+        }
+
         LaunchedEffect(requestedLauncherPage, totalPages, homePageIndex, appsStartPageIndex) {
             val rawTarget = requestedLauncherPage?.first ?: return@LaunchedEffect
             val target = when (rawTarget) {
@@ -869,59 +875,75 @@ fun RioSenseDashboardScreen(
                         }
 
                         val canvasRect = widgetDragController.canvasRectInWorkspace
-                        if (canvasRect == null || !canvasRect.contains(down.position)) {
+                        val inCanvas = canvasRect != null && canvasRect.contains(down.position)
+                        val isEdit = currentIsWidgetEditMode
+                        if (!inCanvas && !isEdit) {
                             return@awaitEachGesture
                         }
 
                         val originWidgetPage = (homeIdx - 1 - pagerState.currentPage).coerceAtLeast(0)
-                        val isEdit = currentIsWidgetEditMode
-                        if (isEdit) {
+                        val pointerId = down.id
+                        val downPos = down.position
+                        if (isEdit && inCanvas) {
                             val controlRects = widgetDragController.pageControlRects[originWidgetPage]
-                            if (controlRects?.values?.any { it.contains(down.position) } == true) {
+                            if (controlRects?.values?.any { it.contains(downPos) } == true) {
                                 return@awaitEachGesture
                             }
                         }
 
-                        val pointerId = down.id
-                        val downPos = down.position
-                        val originItems = currentWidgetItems.filter { it.pageIndex == originWidgetPage }
-                        val widgetRects = widgetDragController.pageWidgetRects[originWidgetPage]
-                        val hitWidget = originItems.firstOrNull { item ->
-                            widgetRects?.get(item.id)?.contains(downPos) == true
+                        val originItems = if (inCanvas) {
+                            currentWidgetItems.filter { it.pageIndex == originWidgetPage }
+                        } else {
+                            emptyList()
+                        }
+                        val widgetRects = if (inCanvas) widgetDragController.pageWidgetRects[originWidgetPage] else null
+                        val hitWidget = if (inCanvas) {
+                            originItems.firstOrNull { item ->
+                                widgetRects?.get(item.id)?.contains(downPos) == true
+                            }
+                        } else {
+                            null
                         }
 
                         var startDragFinger = downPos
                         if (isEdit) {
-                            if (hitWidget == null) {
-                                var liftedWithoutSwipe = false
+                            if (!inCanvas || hitWidget == null) {
+                                var tappedEmpty = false
                                 while (true) {
-                                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                                    val event = awaitPointerEvent(PointerEventPass.Final)
                                     val change = event.changes.firstOrNull { it.id == pointerId } ?: break
                                     if (!change.pressed) {
-                                        liftedWithoutSwipe = true
+                                        tappedEmpty = !change.isConsumed &&
+                                            (change.position - downPos).getDistance() <= touchSlop
                                         break
                                     }
                                     if ((change.position - downPos).getDistance() > touchSlop) break
                                 }
-                                if (liftedWithoutSwipe) {
+                                if (tappedEmpty) {
                                     widgetDragController.selectedItemId = null
+                                    isWidgetEditMode = false
                                 }
                                 return@awaitEachGesture
                             } else {
-                                var startDrag = false
+                                val editHoldMs = minOf(viewConfiguration.longPressTimeoutMillis, 160L)
+                                val deadline = SystemClock.uptimeMillis() + editHoldMs
                                 var liftedTap = false
+                                var movedPastSlop = false
                                 while (true) {
-                                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                                    val remaining = deadline - SystemClock.uptimeMillis()
+                                    if (remaining <= 0L) break
+                                    val event = withTimeoutOrNull(remaining) {
+                                        awaitPointerEvent(PointerEventPass.Initial)
+                                    } ?: break
                                     val change = event.changes.firstOrNull { it.id == pointerId } ?: break
+                                    startDragFinger = change.position
                                     if (!change.pressed) {
                                         liftedTap = true
                                         change.consume()
                                         break
                                     }
                                     if ((change.position - downPos).getDistance() > touchSlop) {
-                                        startDragFinger = change.position
-                                        change.consume()
-                                        startDrag = true
+                                        movedPastSlop = true
                                         break
                                     }
                                 }
@@ -929,7 +951,10 @@ fun RioSenseDashboardScreen(
                                     widgetDragController.selectedItemId = hitWidget.id
                                     return@awaitEachGesture
                                 }
-                                if (!startDrag) return@awaitEachGesture
+                                if (movedPastSlop) {
+                                    return@awaitEachGesture
+                                }
+                                widgetDragController.selectedItemId = hitWidget.id
                             }
                         } else {
                             val holdMs = if (hitWidget != null) widgetHoldMs else emptyHoldMs
@@ -968,6 +993,7 @@ fun RioSenseDashboardScreen(
 
                         // Continuous cross-page drag starts with lifted widget under the finger
                         val picked = hitWidget
+                        val activeCanvasRect = canvasRect ?: return@awaitEachGesture
                         val stepX = widgetDragController.stepX.coerceAtLeast(24f)
                         val stepY = widgetDragController.stepY.coerceAtLeast(24f)
                         val cellW = widgetDragController.cellW.coerceAtLeast(24f)
@@ -976,8 +1002,8 @@ fun RioSenseDashboardScreen(
 
                         val cardWidthPx = picked.colSpan * cellW + (picked.colSpan - 1) * gapPx
                         val cardHeightPx = picked.rowSpan * cellH + (picked.rowSpan - 1) * gapPx
-                        val cardLeftInWs = canvasRect.left + picked.col * stepX
-                        val cardTopInWs = canvasRect.top + picked.row * stepY
+                        val cardLeftInWs = activeCanvasRect.left + picked.col * stepX
+                        val cardTopInWs = activeCanvasRect.top + picked.row * stepY
                         val grabOffset = Offset(
                             x = (startDragFinger.x - cardLeftInWs).coerceIn(0f, cardWidthPx),
                             y = (startDragFinger.y - cardTopInWs).coerceIn(0f, cardHeightPx)
@@ -1080,7 +1106,7 @@ fun RioSenseDashboardScreen(
                                 }
 
                                 val finger = widgetDragController.fingerInWorkspace
-                                val curCanvasRect = widgetDragController.canvasRectInWorkspace ?: canvasRect
+                                val curCanvasRect = widgetDragController.canvasRectInWorkspace ?: activeCanvasRect
                                 val curCols = currentWidgetGridCols
                                 val curRows = currentWidgetGridRows
                                 val activePage = widgetDragController.activeWidgetPageIndex
@@ -1164,7 +1190,7 @@ fun RioSenseDashboardScreen(
 
                             val finalPage = widgetDragController.activeWidgetPageIndex
                             val finalFinger = widgetDragController.fingerInWorkspace
-                            val finalCanvasRect = widgetDragController.canvasRectInWorkspace ?: canvasRect
+                            val finalCanvasRect = widgetDragController.canvasRectInWorkspace ?: activeCanvasRect
                             var finalRect = widgetDragController.previewRect
                             var finalLayout = widgetDragController.activePagePreviewItems
 
@@ -1220,7 +1246,7 @@ fun RioSenseDashboardScreen(
         ) {
             HorizontalPager(
                 state = pagerState,
-                userScrollEnabled = !isCarDragging && !isAppDragging && !isWidgetDragging && openFolderId == null && !isWidgetEditMode && !showWidgetPicker && !showControlsDrawer && !showSimulatorDrawer && !showBackgroundPicker && !showSpotlightSearch,
+                userScrollEnabled = !isCarDragging && !isAppDragging && !isWidgetDragging && !widgetDragController.isResizing && openFolderId == null && !showWidgetPicker && !showControlsDrawer && !showSimulatorDrawer && !showBackgroundPicker && !showSpotlightSearch,
                 modifier = Modifier.fillMaxSize()
             ) { page ->
             when {
