@@ -189,7 +189,9 @@ fun RioSenseDashboardScreen(
     appWidgetController: RioSenseAppWidgetController,
     requestedLauncherPage: Pair<Int, Long>? = null,
     hasOverlayPermission: Boolean = false,
+    hasLocationPermission: Boolean = false,
     onRequestOverlayPermission: () -> Unit = {},
+    onRequestLocationPermission: () -> Unit = {},
     onOpenHomeLauncherSettings: () -> Unit = {},
     onToggleVoiceListening: () -> Unit,
     onDismissVoiceFeedback: () -> Unit,
@@ -205,6 +207,13 @@ fun RioSenseDashboardScreen(
     var showSpotlightSearch by remember { mutableStateOf(false) }
     var controlsInitialTab by remember { mutableStateOf<ControlsTab?>(null) }
     var autoEditOdometerTrigger by remember { mutableLongStateOf(0L) }
+    var pendingEnableTripAfterLocation by remember { mutableStateOf(false) }
+    LaunchedEffect(hasLocationPermission) {
+        if (hasLocationPermission && pendingEnableTripAfterLocation) {
+            pendingEnableTripAfterLocation = false
+            repository.setTripRecordingEnabled(true)
+        }
+    }
     LaunchedEffect(showControlsDrawer) {
         if (!showControlsDrawer) {
             autoEditOdometerTrigger = 0L
@@ -1423,6 +1432,8 @@ fun RioSenseDashboardScreen(
                         maintenance = maintenance,
                         isPageVisible = pagerState.currentPage == page,
                         isEditMode = isWidgetEditMode,
+                        hasLocationPermission = hasLocationPermission,
+                        onRequestLocationPermission = onRequestLocationPermission,
                         appWidgetController = appWidgetController,
                         dragController = widgetDragController,
                         onOpenWidgetPicker = { showWidgetPicker = true },
@@ -1471,16 +1482,23 @@ fun RioSenseDashboardScreen(
                                 verticalArrangement = Arrangement.SpaceBetween
                             ) {
                                 // 1. BORDERLESS OEM TOP BAR
+                                val isTripRecordingActive = telemetry.tripRecordingEnabled && hasLocationPermission
                                 TopObsidianBar(
                                     telemetry = telemetry,
+                                    isTripRecordingActive = isTripRecordingActive,
                                     showSimulatorEntry = SHOW_SIMULATOR_TOOLS && telemetry.simulatorMode,
                                     hasServiceReminder = dueServiceItems.isNotEmpty(),
                                     isVoiceListening = voiceUiState.isListening,
-                                    activeTripKm = if (telemetry.tripRecordingEnabled) activeTrip?.distanceKm else null,
+                                    activeTripKm = if (isTripRecordingActive) activeTrip?.distanceKm else null,
                                     onSelectPaint = { repository.setPaintColor(it) },
                                     onToggleVoiceListening = onToggleVoiceListening,
                                     onToggleTripRecording = {
-                                        repository.setTripRecordingEnabled(!telemetry.tripRecordingEnabled)
+                                        if (!hasLocationPermission) {
+                                            pendingEnableTripAfterLocation = true
+                                            onRequestLocationPermission()
+                                        } else {
+                                            repository.setTripRecordingEnabled(!telemetry.tripRecordingEnabled)
+                                        }
                                     },
                                     onToggleMute = { repository.toggleAudioMute() },
                                     onOpenSimulator = {
@@ -1984,7 +2002,13 @@ fun RioSenseDashboardScreen(
                         repository.setVoiceButtonStyle(style)
                     },
                     onTripRecordingEnabledChange = { enabled ->
-                        repository.setTripRecordingEnabled(enabled)
+                        if (enabled && !hasLocationPermission) {
+                            pendingEnableTripAfterLocation = true
+                            onRequestLocationPermission()
+                        } else {
+                            pendingEnableTripAfterLocation = false
+                            repository.setTripRecordingEnabled(enabled)
+                        }
                     },
                     onTopBarBrandLogoChange = { logo ->
                         repository.setTopBarBrandLogo(logo)
@@ -1994,6 +2018,7 @@ fun RioSenseDashboardScreen(
                     },
                     launcherSettings = launcherSettings,
                     hasOverlayPermission = hasOverlayPermission,
+                    hasLocationPermission = hasLocationPermission,
                     onDockEnabledChange = { enabled -> repository.setDockEnabled(enabled) },
                     onDockDisplayModeChange = { mode -> repository.setDockDisplayMode(mode) },
                     onDockPositionChange = { pos -> repository.setDockPosition(pos) },
@@ -2031,7 +2056,12 @@ fun RioSenseDashboardScreen(
                     onToggleActivityPause = { repository.toggleActivityLogPaused() },
                     onClearErrorLogs = { repository.clearErrorLogs() },
                     onClearActivityLogs = { repository.clearActivityLogs() },
-                    onUpdateOdometer = { km -> repository.updateOdometerKm(km) },
+                    onUpdateOdometer = { km ->
+                        repository.updateOdometerKm(km)
+                        if (km > 0 && !telemetry.obdConnected && !hasLocationPermission) {
+                            onRequestLocationPermission()
+                        }
+                    },
                     onUseObdOdometer = { repository.resolveOdometerConflictUseObd() },
                     onKeepGpsOdometer = { repository.resolveOdometerConflictKeepGps() },
                     onRemindDaysChange = { days -> repository.setMaintenanceRemindDays(days) },
@@ -2212,6 +2242,7 @@ fun RioSenseDashboardScreen(
 @Composable
 private fun TopObsidianBar(
     telemetry: VehicleTelemetry,
+    isTripRecordingActive: Boolean,
     activeTripKm: Float?,
     showSimulatorEntry: Boolean,
     hasServiceReminder: Boolean,
@@ -2375,11 +2406,11 @@ private fun TopObsidianBar(
                 horizontalArrangement = Arrangement.spacedBy(5.dp)
             ) {
                 TripRouteVectorIcon(
-                    tint = if (telemetry.tripRecordingEnabled) ObsidianColors.EmeraldNominal else ObsidianColors.DimSilver,
-                    slashed = !telemetry.tripRecordingEnabled,
+                    tint = if (isTripRecordingActive) ObsidianColors.EmeraldNominal else ObsidianColors.DimSilver,
+                    slashed = !isTripRecordingActive,
                     modifier = Modifier.size(14.dp)
                 )
-                if (telemetry.tripRecordingEnabled) {
+                if (isTripRecordingActive) {
                     Text(
                         text = String.format("%.1f km", activeTripKm ?: 0f),
                         color = if ((activeTripKm ?: 0f) > 0f) ObsidianColors.PureSilver else ObsidianColors.MutedSilver,

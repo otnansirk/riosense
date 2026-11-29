@@ -114,6 +114,7 @@ fun ControlsMenuSheet(
     onRoadEffectEnabledChange: (Boolean) -> Unit,
     launcherSettings: LauncherSettings,
     hasOverlayPermission: Boolean,
+    hasLocationPermission: Boolean = true,
     onDockEnabledChange: (Boolean) -> Unit,
     onDockDisplayModeChange: (DockDisplayMode) -> Unit,
     onDockPositionChange: (DockPosition) -> Unit,
@@ -495,6 +496,7 @@ fun ControlsMenuSheet(
                     onRoadEffectEnabledChange = onRoadEffectEnabledChange,
                     launcherSettings = launcherSettings,
                     hasOverlayPermission = hasOverlayPermission,
+                    hasLocationPermission = hasLocationPermission,
                     onDockEnabledChange = onDockEnabledChange,
                     onDockDisplayModeChange = onDockDisplayModeChange,
                     onDockPositionChange = onDockPositionChange,
@@ -1377,6 +1379,7 @@ private fun AlarmSettingsView(
     onRoadEffectEnabledChange: (Boolean) -> Unit,
     launcherSettings: LauncherSettings,
     hasOverlayPermission: Boolean,
+    hasLocationPermission: Boolean = true,
     onDockEnabledChange: (Boolean) -> Unit,
     onDockDisplayModeChange: (DockDisplayMode) -> Unit,
     onDockPositionChange: (DockPosition) -> Unit,
@@ -1653,8 +1656,9 @@ private fun AlarmSettingsView(
                     .padding(3.dp),
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
+                val effectiveTripRecording = telemetry.tripRecordingEnabled && hasLocationPermission
                 listOf(true to s.onLabel, false to s.offLabel).forEach { (enabled, label) ->
-                    val selected = telemetry.tripRecordingEnabled == enabled
+                    val selected = effectiveTripRecording == enabled
                     Box(
                         modifier = Modifier
                             .clip(RoundedCornerShape(6.dp))

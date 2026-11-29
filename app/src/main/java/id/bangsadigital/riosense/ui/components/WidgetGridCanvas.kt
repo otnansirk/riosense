@@ -304,6 +304,8 @@ fun CustomizableWidgetGridPage(
     maintenance: MaintenanceState,
     isPageVisible: Boolean,
     isEditMode: Boolean,
+    hasLocationPermission: Boolean = false,
+    onRequestLocationPermission: () -> Unit = {},
     appWidgetController: RioSenseAppWidgetController,
     dragController: WidgetDragController,
     onOpenWidgetPicker: () -> Unit,
@@ -668,7 +670,11 @@ fun CustomizableWidgetGridPage(
                                 heightDp = boxHDp.value.roundToInt(),
                                 appWidgetController = appWidgetController,
                                 onRefreshWeather = {
-                                    scope.launch { WeatherRepository.refreshIfStale(context, force = true) }
+                                    if (hasLocationPermission) {
+                                        scope.launch { WeatherRepository.refreshIfStale(context, force = true) }
+                                    } else {
+                                        onRequestLocationPermission()
+                                    }
                                 },
                                 onOpenControlsTab = onOpenControlsTab,
                                 onSyncOdometer = onSyncOdometer

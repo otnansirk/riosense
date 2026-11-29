@@ -3,10 +3,12 @@ package id.bangsadigital.riosense
 import android.Manifest
 import android.app.PictureInPictureParams
 import android.content.ComponentCallbacks2
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.media.AudioAttributes
 import android.media.SoundPool
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
@@ -23,6 +25,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
 import id.bangsadigital.riosense.audio.VoiceReminderEngine
@@ -97,6 +100,39 @@ class MainActivity : ComponentActivity() {
         if (granted) {
             lifecycleScope.launch {
                 WeatherRepository.refreshIfStale(applicationContext, force = true)
+            }
+        }
+    }
+
+    private fun requestLocationPermission(allowSettingsFallback: Boolean = true) {
+        if (checkLocationPermission()) {
+            hasLocationPermission = true
+            lifecycleScope.launch {
+                WeatherRepository.refreshIfStale(applicationContext, force = true)
+            }
+            return
+        }
+        val permPrefs = getSharedPreferences("riosense_persistent_state", Context.MODE_PRIVATE)
+        val promptedBefore = permPrefs.getBoolean("location_prompted_once", false)
+        val canShowDialog = !promptedBefore ||
+            ActivityCompat.shouldShowRequestPermissionRationale(this, Manifest.permission.ACCESS_FINE_LOCATION) ||
+            ActivityCompat.shouldShowRequestPermissionRationale(this, Manifest.permission.ACCESS_COARSE_LOCATION)
+        if (canShowDialog) {
+            permPrefs.edit().putBoolean("location_prompted_once", true).apply()
+            locationPermissionLauncher.launch(
+                arrayOf(
+                    Manifest.permission.ACCESS_FINE_LOCATION,
+                    Manifest.permission.ACCESS_COARSE_LOCATION
+                )
+            )
+        } else if (allowSettingsFallback) {
+            runCatching {
+                startActivity(
+                    Intent(
+                        Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                        Uri.parse("package:$packageName")
+                    ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                )
             }
         }
     }
@@ -209,13 +245,11 @@ class MainActivity : ComponentActivity() {
                 (!telemetry.obdConnected && maintenance.odometerSynced)
             LaunchedEffect(hasCompletedAppTour, needsGpsTracking, hasLocationPermission) {
                 if (hasCompletedAppTour && !hasLocationPermission && !hasPromptedLocationThisSession) {
+                    val permPrefs = getSharedPreferences("riosense_persistent_state", Context.MODE_PRIVATE)
                     hasPromptedLocationThisSession = true
-                    locationPermissionLauncher.launch(
-                        arrayOf(
-                            Manifest.permission.ACCESS_FINE_LOCATION,
-                            Manifest.permission.ACCESS_COARSE_LOCATION
-                        )
-                    )
+                    if (!permPrefs.getBoolean("location_prompted_once", false)) {
+                        requestLocationPermission(allowSettingsFallback = false)
+                    }
                 }
             }
             LaunchedEffect(needsGpsTracking, hasLocationPermission) {
@@ -265,8 +299,12 @@ class MainActivity : ComponentActivity() {
                         appWidgetController = appWidgetController,
                         requestedLauncherPage = requestedLauncherPage,
                         hasOverlayPermission = hasOverlayPermission,
+                        hasLocationPermission = hasLocationPermission,
                         onRequestOverlayPermission = {
                             InstalledAppsRepository.openOverlayPermissionSettings(this@MainActivity)
+                        },
+                        onRequestLocationPermission = {
+                            requestLocationPermission(allowSettingsFallback = true)
                         },
                         onOpenHomeLauncherSettings = {
                             InstalledAppsRepository.openHomeLauncherSettings(this@MainActivity)
@@ -288,8 +326,14 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        val prevLoc = hasLocationPermission
         hasOverlayPermission = Settings.canDrawOverlays(this)
         hasLocationPermission = checkLocationPermission()
+        if (!prevLoc && hasLocationPermission) {
+            lifecycleScope.launch {
+                WeatherRepository.refreshIfStale(applicationContext, force = true)
+            }
+        }
         GlobalDockOverlayService.sync(this, vehicleRepository.launcherSettings.value)
         MediaSessionBridge.refresh(this)
     }
