@@ -9,17 +9,17 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
@@ -66,149 +66,189 @@ fun LeftSpeedAndSecurityPanel(
     )
 
     // Seamless borderless OEM cluster column
-    Column(
+    BoxWithConstraints(
         modifier = modifier
             .fillMaxHeight()
-            .padding(vertical = 8.dp, horizontal = 6.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.SpaceBetween
+            .padding(vertical = 6.dp, horizontal = 6.dp)
     ) {
-        // Minimalist 6-Speed Manual Transmission Gear Indicator at top of cluster
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            listOf("R", "N", "1", "2", "3", "4", "5", "6").forEach { g ->
-                val active = telemetry.gear == g
-                Text(
-                    text = g,
-                    color = if (active) ObsidianColors.PureSilver else Color(0xFF383C47),
-                    fontSize = if (active) 15.sp else 11.sp,
-                    fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
-                )
-            }
-        }
-
-        // Precision OEM Dial (Thin arc + fine graduation ticks + crisp typography)
-        Box(
-            modifier = Modifier.size(168.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                val stroke = 4.5.dp.toPx()
-                val pad = 10.dp.toPx()
-                val arcSize = Size(size.width - pad * 2, size.height - pad * 2)
-                val topLeft = Offset(pad, pad)
-                val cx = size.width / 2f
-                val cy = size.height / 2f
-                val outerRadius = (size.width / 2f) - 2.dp.toPx()
-                val innerTickRadius = outerRadius - 5.dp.toPx()
-
-                // Fine precision tick marks around the dial
-                val tickCount = 24
-                for (i in 0..tickCount) {
-                    val deg = 155f + (i.toFloat() / tickCount) * 230f
-                    val rad = Math.toRadians(deg.toDouble())
-                    val isMajor = i % 4 == 0
-                    val rStart = if (isMajor) innerTickRadius - 2.dp.toPx() else innerTickRadius
-                    drawLine(
-                        color = if (isMajor) Color(0xFF3E4452) else Color(0xFF20242C),
-                        start = Offset(
-                            cx + (rStart * cos(rad)).toFloat(),
-                            cy + (rStart * sin(rad)).toFloat()
-                        ),
-                        end = Offset(
-                            cx + (outerRadius * cos(rad)).toFloat(),
-                            cy + (outerRadius * sin(rad)).toFloat()
-                        ),
-                        strokeWidth = if (isMajor) 1.8f else 1f
-                    )
-                }
-
-                // Subtle Track Arc
-                drawArc(
-                    color = Color(0xFF15181F),
-                    startAngle = 155f,
-                    sweepAngle = 230f,
-                    useCenter = false,
-                    topLeft = topLeft,
-                    size = arcSize,
-                    style = Stroke(width = stroke, cap = StrokeCap.Round)
-                )
-
-                // Active Speed Arc
-                drawArc(
-                    brush = Brush.sweepGradient(
-                        colors = listOf(
-                            Color(0xFF525866),
-                            Color(0xFFD8DEE9),
-                            Color(0xFFFFFFFF)
-                        )
-                    ),
-                    startAngle = 155f,
-                    sweepAngle = speedSweep,
-                    useCenter = false,
-                    topLeft = topLeft,
-                    size = arcSize,
-                    style = Stroke(width = stroke, cap = StrokeCap.Round)
-                )
-            }
-
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(
-                    text = "$animatedSpeed",
-                    color = ObsidianColors.PureSilver,
-                    fontSize = 54.sp,
-                    fontWeight = FontWeight.Light,
-                    letterSpacing = (-1.5).sp
-                )
-                Text(
-                    text = "km/h",
-                    color = ObsidianColors.DimSilver,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Medium,
-                    letterSpacing = 1.sp
-                )
-            }
-        }
-
-        // Borderless Door Lock Status Pill with inline closed/open padlock icon
-        val s = appStrings()
-        val isAlarm = telemetry.isSpeedUnlockAlarm
-        val lockBg = if (isAlarm) ObsidianColors.AlertSurface else Color(0xFF0E1014)
-        val lockTint = when {
-            isAlarm -> ObsidianColors.CrimsonAlert
-            telemetry.centralLocked -> ObsidianColors.PureSilver
-            else -> ObsidianColors.MutedSilver
-        }
+        val isCompactWidth = maxWidth < 175.dp
 
         Column(
-            modifier = Modifier
-                .clip(RoundedCornerShape(9.dp))
-                .background(lockBg)
-                .clickable { onToggleLock() }
-                .padding(horizontal = 12.dp, vertical = 6.dp),
+            modifier = Modifier.fillMaxSize(),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(2.dp)
+            verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp)
+            // Minimalist 6-Speed Manual Transmission Gear Indicator at top of cluster
+            Box(
+                modifier = Modifier.height(20.dp),
+                contentAlignment = Alignment.Center
             ) {
-                PadlockVectorIcon(
-                    locked = telemetry.centralLocked,
-                    tint = lockTint,
-                    modifier = Modifier
-                        .size(12.dp)
-                        .offset(y = (-0.5).dp)
-                )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(if (isCompactWidth) 5.dp else 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    listOf("R", "N", "1", "2", "3", "4", "5", "6").forEach { g ->
+                        val active = telemetry.gear == g
+                        Text(
+                            text = g,
+                            color = if (active) ObsidianColors.PureSilver else Color(0xFF383C47),
+                            fontSize = if (active) 15.sp else 11.sp,
+                            fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
+                        )
+                    }
+                }
+            }
+
+            // Precision OEM Dial (Thin arc + fine graduation ticks + crisp typography)
+            BoxWithConstraints(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+                contentAlignment = Alignment.Center
+            ) {
+                val dialSize = minOf(maxWidth, maxHeight).coerceIn(88.dp, 168.dp)
+                val scale = (dialSize / 168.dp).coerceIn(0.52f, 1f)
+
+                Box(
+                    modifier = Modifier.size(dialSize),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Canvas(modifier = Modifier.fillMaxSize()) {
+                        val stroke = (4.5f * scale).dp.toPx()
+                        val pad = (10f * scale).dp.toPx()
+                        val arcSize = Size(size.width - pad * 2, size.height - pad * 2)
+                        val topLeft = Offset(pad, pad)
+                        val cx = size.width / 2f
+                        val cy = size.height / 2f
+                        val outerRadius = (size.width / 2f) - (2f * scale).dp.toPx()
+                        val innerTickRadius = outerRadius - (5f * scale).dp.toPx()
+
+                        // Fine precision tick marks around the dial
+                        val tickCount = 24
+                        for (i in 0..tickCount) {
+                            val deg = 155f + (i.toFloat() / tickCount) * 230f
+                            val rad = Math.toRadians(deg.toDouble())
+                            val isMajor = i % 4 == 0
+                            val rStart = if (isMajor) innerTickRadius - (2f * scale).dp.toPx() else innerTickRadius
+                            drawLine(
+                                color = if (isMajor) Color(0xFF3E4452) else Color(0xFF20242C),
+                                start = Offset(
+                                    cx + (rStart * cos(rad)).toFloat(),
+                                    cy + (rStart * sin(rad)).toFloat()
+                                ),
+                                end = Offset(
+                                    cx + (outerRadius * cos(rad)).toFloat(),
+                                    cy + (outerRadius * sin(rad)).toFloat()
+                                ),
+                                strokeWidth = if (isMajor) 1.8f else 1f
+                            )
+                        }
+
+                        // Subtle Track Arc
+                        drawArc(
+                            color = Color(0xFF15181F),
+                            startAngle = 155f,
+                            sweepAngle = 230f,
+                            useCenter = false,
+                            topLeft = topLeft,
+                            size = arcSize,
+                            style = Stroke(width = stroke, cap = StrokeCap.Round)
+                        )
+
+                        // Active Speed Arc
+                        drawArc(
+                            brush = Brush.sweepGradient(
+                                colors = listOf(
+                                    Color(0xFF525866),
+                                    Color(0xFFD8DEE9),
+                                    Color(0xFFFFFFFF)
+                                )
+                            ),
+                            startAngle = 155f,
+                            sweepAngle = speedSweep,
+                            useCenter = false,
+                            topLeft = topLeft,
+                            size = arcSize,
+                            style = Stroke(width = stroke, cap = StrokeCap.Round)
+                        )
+                    }
+
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(
+                            text = "$animatedSpeed",
+                            color = ObsidianColors.PureSilver,
+                            style = TextStyle(
+                                fontSize = (54f * scale).sp,
+                                fontWeight = FontWeight.Light,
+                                letterSpacing = (-1.5f * scale).sp,
+                                platformStyle = PlatformTextStyle(includeFontPadding = false)
+                            )
+                        )
+                        Text(
+                            text = "km/h",
+                            color = ObsidianColors.DimSilver,
+                            fontSize = (11f * scale).coerceAtLeast(8.5f).sp,
+                            fontWeight = FontWeight.Medium,
+                            letterSpacing = (1f * scale).sp
+                        )
+                    }
+                }
+            }
+
+            // Borderless Door Lock Status Pill with inline closed/open padlock icon
+            val s = appStrings()
+            val isAlarm = telemetry.isSpeedUnlockAlarm
+            val lockBg = if (isAlarm) ObsidianColors.AlertSurface else Color(0xFF0E1014)
+            val lockTint = when {
+                isAlarm -> ObsidianColors.CrimsonAlert
+                telemetry.centralLocked -> ObsidianColors.PureSilver
+                else -> ObsidianColors.MutedSilver
+            }
+
+            Column(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(9.dp))
+                    .background(lockBg)
+                    .clickable { onToggleLock() }
+                    .padding(horizontal = if (isCompactWidth) 9.dp else 12.dp, vertical = 6.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    PadlockVectorIcon(
+                        locked = telemetry.centralLocked,
+                        tint = lockTint,
+                        modifier = Modifier
+                            .size(12.dp)
+                            .offset(y = (-0.5).dp)
+                    )
+                    Text(
+                        text = if (telemetry.centralLocked) s.doorsLocked else s.doorsUnlocked,
+                        color = if (isAlarm) ObsidianColors.CrimsonAlert else ObsidianColors.PureSilver,
+                        style = TextStyle(
+                            fontSize = 11.sp,
+                            lineHeight = 13.sp,
+                            fontWeight = FontWeight.mediumWeight(isAlarm),
+                            platformStyle = PlatformTextStyle(includeFontPadding = false)
+                        ),
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
                 Text(
-                    text = if (telemetry.centralLocked) s.doorsLocked else s.doorsUnlocked,
-                    color = if (isAlarm) ObsidianColors.CrimsonAlert else ObsidianColors.PureSilver,
+                    text = if (isAlarm) {
+                        s.speedLockWarning(telemetry.speedLockAlarmThresholdKmh)
+                    } else {
+                        s.autoAlertAt(telemetry.speedLockAlarmThresholdKmh)
+                    },
+                    color = ObsidianColors.DimSilver,
                     style = TextStyle(
-                        fontSize = 11.sp,
-                        lineHeight = 13.sp,
-                        fontWeight = FontWeight.mediumWeight(isAlarm),
+                        fontSize = 9.sp,
+                        lineHeight = 11.sp,
                         platformStyle = PlatformTextStyle(includeFontPadding = false)
                     ),
                     maxLines = 1,
@@ -216,22 +256,6 @@ fun LeftSpeedAndSecurityPanel(
                     overflow = TextOverflow.Ellipsis
                 )
             }
-            Text(
-                text = if (isAlarm) {
-                    s.speedLockWarning(telemetry.speedLockAlarmThresholdKmh)
-                } else {
-                    s.autoAlertAt(telemetry.speedLockAlarmThresholdKmh)
-                },
-                color = ObsidianColors.DimSilver,
-                style = TextStyle(
-                    fontSize = 9.sp,
-                    lineHeight = 11.sp,
-                    platformStyle = PlatformTextStyle(includeFontPadding = false)
-                ),
-                maxLines = 1,
-                softWrap = false,
-                overflow = TextOverflow.Ellipsis
-            )
         }
     }
 }
@@ -253,169 +277,202 @@ fun RightEngineTelemetryPanel(
     )
 
     // Seamless borderless OEM cluster column
-    Column(
+    BoxWithConstraints(
         modifier = modifier
             .fillMaxHeight()
-            .padding(vertical = 8.dp, horizontal = 6.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.SpaceBetween
+            .padding(vertical = 6.dp, horizontal = 6.dp)
     ) {
-        // Subtle Engine Spec Header
-        Text(
-            text = if (telemetry.rpm >= 5800) "REDLINE" else "RPM ×1000",
-            color = if (telemetry.rpm >= 5800) ObsidianColors.CrimsonAlert else Color(0xFF4C5260),
-            fontSize = 11.sp,
-            fontWeight = FontWeight.Medium,
-            letterSpacing = 1.sp
-        )
+        val isCompactWidth = maxWidth < 175.dp
 
-        // Precision OEM Tachometer Dial
-        Box(
-            modifier = Modifier.size(168.dp),
-            contentAlignment = Alignment.Center
+        Column(
+            modifier = Modifier.fillMaxSize(),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                val stroke = 4.5.dp.toPx()
-                val pad = 10.dp.toPx()
-                val arcSize = Size(size.width - pad * 2, size.height - pad * 2)
-                val topLeft = Offset(pad, pad)
-                val cx = size.width / 2f
-                val cy = size.height / 2f
-                val outerRadius = (size.width / 2f) - 2.dp.toPx()
-                val innerTickRadius = outerRadius - 5.dp.toPx()
-
-                val tickCount = 28 // 0..7000 RPM in 250 RPM increments
-                for (i in 0..tickCount) {
-                    val deg = 155f + (i.toFloat() / tickCount) * 230f
-                    val rad = Math.toRadians(deg.toDouble())
-                    val isMajor = i % 4 == 0
-                    val isRedline = i >= 24
-                    val rStart = if (isMajor) innerTickRadius - 2.dp.toPx() else innerTickRadius
-                    drawLine(
-                        color = when {
-                            isRedline -> ObsidianColors.CrimsonAlert.copy(alpha = 0.65f)
-                            isMajor -> Color(0xFF3E4452)
-                            else -> Color(0xFF20242C)
-                        },
-                        start = Offset(
-                            cx + (rStart * cos(rad)).toFloat(),
-                            cy + (rStart * sin(rad)).toFloat()
-                        ),
-                        end = Offset(
-                            cx + (outerRadius * cos(rad)).toFloat(),
-                            cy + (outerRadius * sin(rad)).toFloat()
-                        ),
-                        strokeWidth = if (isMajor) 1.8f else 1f
-                    )
-                }
-
-                drawArc(
-                    color = Color(0xFF15181F),
-                    startAngle = 155f,
-                    sweepAngle = 230f,
-                    useCenter = false,
-                    topLeft = topLeft,
-                    size = arcSize,
-                    style = Stroke(width = stroke, cap = StrokeCap.Round)
-                )
-
-                val rpmColor = if (telemetry.rpm >= 5800) {
-                    ObsidianColors.CrimsonAlert
-                } else {
-                    Color(0xFFD8DEE9)
-                }
-
-                drawArc(
-                    color = rpmColor,
-                    startAngle = 155f,
-                    sweepAngle = rpmSweep,
-                    useCenter = false,
-                    topLeft = topLeft,
-                    size = arcSize,
-                    style = Stroke(width = stroke, cap = StrokeCap.Round)
-                )
-            }
-
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            // Subtle Engine Spec Header
+            Box(
+                modifier = Modifier.height(20.dp),
+                contentAlignment = Alignment.Center
+            ) {
                 Text(
-                    text = String.format("%,d", animatedRpm),
-                    color = ObsidianColors.PureSilver,
-                    fontSize = 38.sp,
-                    fontWeight = FontWeight.Light,
-                    letterSpacing = (-1).sp
-                )
-                Text(
-                    text = "r/min",
-                    color = ObsidianColors.DimSilver,
+                    text = if (telemetry.rpm >= 5800) "REDLINE" else "RPM ×1000",
+                    color = if (telemetry.rpm >= 5800) ObsidianColors.CrimsonAlert else Color(0xFF4C5260),
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Medium,
-                    letterSpacing = 0.8.sp
+                    letterSpacing = 1.sp
                 )
             }
-        }
 
-        // Borderless Minimalist Coolant & Voltage Readout
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(10.dp))
-                .background(Color(0xFF0E1014))
-                .padding(horizontal = 14.dp, vertical = 9.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
+            // Precision OEM Tachometer Dial
+            BoxWithConstraints(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+                contentAlignment = Alignment.Center
+            ) {
+                val dialSize = minOf(maxWidth, maxHeight).coerceIn(88.dp, 168.dp)
+                val scale = (dialSize / 168.dp).coerceIn(0.52f, 1f)
+
+                Box(
+                    modifier = Modifier.size(dialSize),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Canvas(modifier = Modifier.fillMaxSize()) {
+                        val stroke = (4.5f * scale).dp.toPx()
+                        val pad = (10f * scale).dp.toPx()
+                        val arcSize = Size(size.width - pad * 2, size.height - pad * 2)
+                        val topLeft = Offset(pad, pad)
+                        val cx = size.width / 2f
+                        val cy = size.height / 2f
+                        val outerRadius = (size.width / 2f) - (2f * scale).dp.toPx()
+                        val innerTickRadius = outerRadius - (5f * scale).dp.toPx()
+
+                        val tickCount = 28 // 0..7000 RPM in 250 RPM increments
+                        for (i in 0..tickCount) {
+                            val deg = 155f + (i.toFloat() / tickCount) * 230f
+                            val rad = Math.toRadians(deg.toDouble())
+                            val isMajor = i % 4 == 0
+                            val isRedline = i >= 24
+                            val rStart = if (isMajor) innerTickRadius - (2f * scale).dp.toPx() else innerTickRadius
+                            drawLine(
+                                color = when {
+                                    isRedline -> ObsidianColors.CrimsonAlert.copy(alpha = 0.65f)
+                                    isMajor -> Color(0xFF3E4452)
+                                    else -> Color(0xFF20242C)
+                                },
+                                start = Offset(
+                                    cx + (rStart * cos(rad)).toFloat(),
+                                    cy + (rStart * sin(rad)).toFloat()
+                                ),
+                                end = Offset(
+                                    cx + (outerRadius * cos(rad)).toFloat(),
+                                    cy + (outerRadius * sin(rad)).toFloat()
+                                ),
+                                strokeWidth = if (isMajor) 1.8f else 1f
+                            )
+                        }
+
+                        drawArc(
+                            color = Color(0xFF15181F),
+                            startAngle = 155f,
+                            sweepAngle = 230f,
+                            useCenter = false,
+                            topLeft = topLeft,
+                            size = arcSize,
+                            style = Stroke(width = stroke, cap = StrokeCap.Round)
+                        )
+
+                        val rpmColor = if (telemetry.rpm >= 5800) {
+                            ObsidianColors.CrimsonAlert
+                        } else {
+                            Color(0xFFD8DEE9)
+                        }
+
+                        drawArc(
+                            color = rpmColor,
+                            startAngle = 155f,
+                            sweepAngle = rpmSweep,
+                            useCenter = false,
+                            topLeft = topLeft,
+                            size = arcSize,
+                            style = Stroke(width = stroke, cap = StrokeCap.Round)
+                        )
+                    }
+
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(
+                            text = String.format("%,d", animatedRpm),
+                            color = ObsidianColors.PureSilver,
+                            style = TextStyle(
+                                fontSize = (38f * scale).sp,
+                                fontWeight = FontWeight.Light,
+                                letterSpacing = (-1f * scale).sp,
+                                platformStyle = PlatformTextStyle(includeFontPadding = false)
+                            )
+                        )
+                        Text(
+                            text = "r/min",
+                            color = ObsidianColors.DimSilver,
+                            fontSize = (11f * scale).coerceAtLeast(8.5f).sp,
+                            fontWeight = FontWeight.Medium,
+                            letterSpacing = (0.8f * scale).sp
+                        )
+                    }
+                }
+            }
+
+            // Borderless Minimalist Coolant & Voltage Readout
             val s = appStrings()
+            val labelSize = if (isCompactWidth) 9.sp else 10.sp
+            val valueSize = if (isCompactWidth) 10.sp else 11.sp
+            val itemGap = if (isCompactWidth) 3.dp else 5.dp
+
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 38.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(Color(0xFF0E1014))
+                    .padding(horizontal = if (isCompactWidth) 8.dp else 14.dp, vertical = 8.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = s.coolant,
-                    color = ObsidianColors.DimSilver,
-                    fontSize = 10.sp
-                )
-                Text(
-                    text = if (telemetry.obdConnected) "${telemetry.coolantTempC}°C" else "--°C",
-                    color = if (telemetry.isCoolantOverheat) ObsidianColors.CrimsonAlert else ObsidianColors.PureSilver,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.SemiBold
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    text = s.battery,
-                    color = ObsidianColors.DimSilver,
-                    fontSize = 10.sp
-                )
-                Text(
-                    text = if (telemetry.obdConnected) "${String.format("%.1f", telemetry.batteryVoltage)}V" else "--V",
-                    color = if (telemetry.isBatteryAlert) ObsidianColors.CrimsonAlert else ObsidianColors.PureSilver,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.SemiBold
-                )
-            }
-
-            // Hairline Coolant Progress Bar
-            val progress = if (telemetry.obdConnected) {
-                ((telemetry.coolantTempC - 40f) / 90f).coerceIn(0.05f, 1f)
-            } else {
-                0f
-            }
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(2.5.dp)
-                    .clip(RoundedCornerShape(2.dp))
-                    .background(Color(0xFF1A1D24))
-            ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth(progress)
-                        .fillMaxHeight()
-                        .background(
-                            if (telemetry.isCoolantOverheat) ObsidianColors.CrimsonAlert
-                            else Color(0xFF8E95A5)
-                        )
-                )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(itemGap),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = s.coolant,
+                        color = ObsidianColors.DimSilver,
+                        style = TextStyle(
+                            fontSize = labelSize,
+                            platformStyle = PlatformTextStyle(includeFontPadding = false)
+                        ),
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = if (telemetry.obdConnected) "${telemetry.coolantTempC}°C" else "--°C",
+                        color = if (telemetry.isCoolantOverheat) ObsidianColors.CrimsonAlert else ObsidianColors.PureSilver,
+                        style = TextStyle(
+                            fontSize = valueSize,
+                            fontWeight = FontWeight.SemiBold,
+                            platformStyle = PlatformTextStyle(includeFontPadding = false)
+                        ),
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(itemGap),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = s.battery,
+                        color = ObsidianColors.DimSilver,
+                        style = TextStyle(
+                            fontSize = labelSize,
+                            platformStyle = PlatformTextStyle(includeFontPadding = false)
+                        ),
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = if (telemetry.obdConnected) "${String.format("%.1f", telemetry.batteryVoltage)}V" else "--V",
+                        color = if (telemetry.isBatteryAlert) ObsidianColors.CrimsonAlert else ObsidianColors.PureSilver,
+                        style = TextStyle(
+                            fontSize = valueSize,
+                            fontWeight = FontWeight.SemiBold,
+                            platformStyle = PlatformTextStyle(includeFontPadding = false)
+                        ),
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
         }
     }
