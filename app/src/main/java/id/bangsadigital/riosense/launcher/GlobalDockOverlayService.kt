@@ -10,6 +10,7 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PixelFormat
@@ -242,43 +243,9 @@ class GlobalDockOverlayService : Service() {
     }
 
     private fun attachEdgeSwipeTrigger(edge: DockPosition) {
-        val density = resources.displayMetrics.density
-        val stripContainer = FrameLayout(this)
-
-        val pillView = View(this).apply {
-            val pillDrawable = GradientDrawable().apply {
-                shape = GradientDrawable.RECTANGLE
-                cornerRadius = 4f * density
-                setColor(
-                    when (edge) {
-                        DockPosition.TOP -> 0x44B8C0CC
-                        DockPosition.BOTTOM -> 0x66B8C0CC
-                        else -> 0x55B8C0CC
-                    }
-                )
-            }
-            background = pillDrawable
+        val stripContainer = FrameLayout(this).apply {
+            setBackgroundColor(Color.TRANSPARENT)
         }
-
-        val pillParams = when (edge) {
-            DockPosition.BOTTOM -> FrameLayout.LayoutParams(dp(44), dp(3)).apply {
-                gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
-                bottomMargin = dp(4)
-            }
-            DockPosition.TOP -> FrameLayout.LayoutParams(dp(38), dp(3)).apply {
-                gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
-                topMargin = dp(3)
-            }
-            DockPosition.LEFT -> FrameLayout.LayoutParams(dp(3), dp(36)).apply {
-                gravity = Gravity.START or Gravity.CENTER_VERTICAL
-                marginStart = dp(4)
-            }
-            DockPosition.RIGHT -> FrameLayout.LayoutParams(dp(3), dp(36)).apply {
-                gravity = Gravity.END or Gravity.CENTER_VERTICAL
-                marginEnd = dp(4)
-            }
-        }
-        stripContainer.addView(pillView, pillParams)
 
         var downX = 0f
         var downY = 0f

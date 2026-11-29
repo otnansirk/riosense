@@ -3039,19 +3039,8 @@ fun BoxScope.InAppObsidianDock(
                                     }
                                 }
                             }
-                        },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .then(
-                                if (isHoriz) Modifier.width(42.dp).height(3.dp)
-                                else Modifier.width(3.dp).height(34.dp)
-                            )
-                            .clip(CircleShape)
-                            .background(ObsidianColors.ChampagneAccent.copy(alpha = 0.42f))
-                    )
-                }
+                        }
+                )
             }
 
             // Outside-tap catcher when transient dock is visible
