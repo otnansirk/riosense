@@ -130,6 +130,7 @@ import id.bangsadigital.riosense.model.AppIconSize
 import id.bangsadigital.riosense.model.BackgroundTarget
 import id.bangsadigital.riosense.model.DockDisplayMode
 import id.bangsadigital.riosense.model.DockPosition
+import id.bangsadigital.riosense.model.DockSize
 import id.bangsadigital.riosense.model.InstalledAppInfo
 import id.bangsadigital.riosense.model.LauncherSettings
 import id.bangsadigital.riosense.model.MaintenanceState
@@ -2970,6 +2971,7 @@ fun BoxScope.InAppObsidianDock(
             ) {
                 ObsidianDockPill(
                     position = settings.dockPosition,
+                    dockSize = settings.dockSize,
                     pinnedPackages = displayPinned,
                     draggedPkg = draggedPkg,
                     onGoHome = onGoHome,
@@ -3083,6 +3085,7 @@ fun BoxScope.InAppObsidianDock(
                 ) {
                     ObsidianDockPill(
                         position = activeEdge,
+                        dockSize = settings.dockSize,
                         pinnedPackages = displayPinned,
                         draggedPkg = draggedPkg,
                         onGoHome = {
@@ -3147,7 +3150,10 @@ fun BoxScope.InAppObsidianDock(
         )
 
         if (ghostPkg != null && localPos != null) {
-            val ghostSizePx = with(density) { 40.dp.toPx() }
+            val dockSize = settings.dockSize
+            val ghostSizePx = with(density) { dockSize.tileDp.dp.toPx() }
+            val tileCorner = dockSize.tileCornerDp.dp
+            val iconCorner = (dockSize.tileCornerDp - 3).coerceAtLeast(6).dp
             val ghostBmp by produceState<ImageBitmap?>(initialValue = null, key1 = ghostPkg) {
                 value = withContext(Dispatchers.IO) {
                     InstalledAppsRepository.getAppIconBitmap(context, ghostPkg, 128)?.asImageBitmap()
@@ -3161,16 +3167,16 @@ fun BoxScope.InAppObsidianDock(
                             y = (localPos.y - ghostSizePx / 2f - ghostLiftPx).roundToInt()
                         )
                     }
-                    .size(40.dp)
+                    .size(dockSize.tileDp.dp)
                     .graphicsLayer {
                         scaleX = ghostScale
                         scaleY = ghostScale
                         alpha = ghostAlpha
                     }
-                    .shadow(16.dp, RoundedCornerShape(11.dp))
-                    .clip(RoundedCornerShape(11.dp))
+                    .shadow(16.dp, RoundedCornerShape(tileCorner))
+                    .clip(RoundedCornerShape(tileCorner))
                     .background(Color(0xD9161B26))
-                    .padding(3.dp),
+                    .padding(dockSize.iconInnerPadDp.dp),
                 contentAlignment = Alignment.Center
             ) {
                 if (ghostBmp != null) {
@@ -3180,7 +3186,7 @@ fun BoxScope.InAppObsidianDock(
                         contentScale = ContentScale.Fit,
                         modifier = Modifier
                             .fillMaxSize()
-                            .clip(RoundedCornerShape(8.dp))
+                            .clip(RoundedCornerShape(iconCorner))
                     )
                 }
             }
@@ -3191,6 +3197,7 @@ fun BoxScope.InAppObsidianDock(
 @Composable
 private fun ObsidianDockPill(
     position: DockPosition,
+    dockSize: DockSize,
     pinnedPackages: List<String>,
     draggedPkg: String?,
     onGoHome: () -> Unit,
@@ -3204,7 +3211,9 @@ private fun ObsidianDockPill(
 ) {
     val context = LocalContext.current
     val isHorizontal = position == DockPosition.BOTTOM || position == DockPosition.TOP
-    val shape = RoundedCornerShape(18.dp)
+    val shape = RoundedCornerShape(dockSize.pillCornerDp.dp)
+    val itemSpacing = dockSize.itemSpacingDp.dp
+    val dividerLen = dockSize.dividerLengthDp.dp
 
     val containerMod = modifier
         .clip(shape)
@@ -3212,27 +3221,31 @@ private fun ObsidianDockPill(
         .border(1.dp, Color(0x444A5160), shape)
 
     if (isHorizontal) {
+        val maxW = if (dockSize == DockSize.LARGE) 420.dp else 340.dp
         Row(
-            modifier = containerMod.padding(horizontal = 8.dp, vertical = 5.dp),
-            horizontalArrangement = Arrangement.spacedBy(5.dp),
+            modifier = containerMod.padding(
+                horizontal = dockSize.pillMainPadDp.dp,
+                vertical = dockSize.pillCrossPadDp.dp
+            ),
+            horizontalArrangement = Arrangement.spacedBy(itemSpacing),
             verticalAlignment = Alignment.CenterVertically
         ) {
             // Fixed Home + Apps icons
-            DockFixedCoreButtons(onGoHome = onGoHome, onOpenApps = onOpenApps)
+            DockFixedCoreButtons(dockSize = dockSize, onGoHome = onGoHome, onOpenApps = onOpenApps)
 
             if (pinnedPackages.isNotEmpty()) {
                 Box(
                     modifier = Modifier
                         .width(1.dp)
-                        .height(22.dp)
+                        .height(dividerLen)
                         .background(ObsidianColors.MutedSilver.copy(alpha = 0.28f))
                 )
                 // Only the pinned list scrolls horizontally
                 Row(
                     modifier = Modifier
-                        .widthIn(max = 340.dp)
+                        .widthIn(max = maxW)
                         .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    horizontalArrangement = Arrangement.spacedBy(itemSpacing),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     pinnedPackages.forEach { pkg ->
@@ -3240,6 +3253,7 @@ private fun ObsidianDockPill(
                             DockPinnedAppTile(
                                 context = context,
                                 packageName = pkg,
+                                dockSize = dockSize,
                                 isBeingDragged = draggedPkg == pkg,
                                 onPositioned = { rect -> onTilePositioned(pkg, rect) },
                                 onClick = { onLaunchApp(pkg) },
@@ -3253,27 +3267,31 @@ private fun ObsidianDockPill(
             }
         }
     } else {
+        val maxH = if (dockSize == DockSize.LARGE) 290.dp else 240.dp
         Column(
-            modifier = containerMod.padding(horizontal = 5.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(5.dp),
+            modifier = containerMod.padding(
+                horizontal = dockSize.pillCrossPadDp.dp,
+                vertical = dockSize.pillMainPadDp.dp
+            ),
+            verticalArrangement = Arrangement.spacedBy(itemSpacing),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             // Fixed Home + Apps icons
-            DockFixedCoreButtons(onGoHome = onGoHome, onOpenApps = onOpenApps)
+            DockFixedCoreButtons(dockSize = dockSize, onGoHome = onGoHome, onOpenApps = onOpenApps)
 
             if (pinnedPackages.isNotEmpty()) {
                 Box(
                     modifier = Modifier
-                        .width(22.dp)
+                        .width(dividerLen)
                         .height(1.dp)
                         .background(ObsidianColors.MutedSilver.copy(alpha = 0.28f))
                 )
                 // Only the pinned list scrolls vertically
                 Column(
                     modifier = Modifier
-                        .heightIn(max = 240.dp)
+                        .heightIn(max = maxH)
                         .verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(5.dp),
+                    verticalArrangement = Arrangement.spacedBy(itemSpacing),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     pinnedPackages.forEach { pkg ->
@@ -3281,6 +3299,7 @@ private fun ObsidianDockPill(
                             DockPinnedAppTile(
                                 context = context,
                                 packageName = pkg,
+                                dockSize = dockSize,
                                 isBeingDragged = draggedPkg == pkg,
                                 onPositioned = { rect -> onTilePositioned(pkg, rect) },
                                 onClick = { onLaunchApp(pkg) },
@@ -3298,11 +3317,12 @@ private fun ObsidianDockPill(
 
 @Composable
 private fun DockFixedCoreButtons(
+    dockSize: DockSize,
     onGoHome: () -> Unit,
     onOpenApps: () -> Unit
 ) {
-    DockVectorButton(onClick = onGoHome) {
-        Canvas(modifier = Modifier.size(20.dp)) {
+    DockVectorButton(dockSize = dockSize, onClick = onGoHome) {
+        Canvas(modifier = Modifier.size(dockSize.homeGlyphDp.dp)) {
             val w = size.width
             val h = size.height
             val p = Path().apply {
@@ -3322,8 +3342,8 @@ private fun DockFixedCoreButtons(
         }
     }
 
-    DockVectorButton(onClick = onOpenApps) {
-        Canvas(modifier = Modifier.size(18.dp)) {
+    DockVectorButton(dockSize = dockSize, onClick = onOpenApps) {
+        Canvas(modifier = Modifier.size(dockSize.drawerGlyphDp.dp)) {
             val coords = listOf(0.20f, 0.50f, 0.80f)
             val cell = size.width * 0.18f
             val corner = CornerRadius(1.dp.toPx(), 1.dp.toPx())
@@ -3345,6 +3365,7 @@ private fun DockFixedCoreButtons(
 private fun DockPinnedAppTile(
     context: android.content.Context,
     packageName: String,
+    dockSize: DockSize,
     isBeingDragged: Boolean,
     onPositioned: (Rect) -> Unit,
     onClick: () -> Unit,
@@ -3369,10 +3390,12 @@ private fun DockPinnedAppTile(
         animationSpec = tween(140),
         label = "dockTileAlpha"
     )
+    val tileCorner = dockSize.tileCornerDp.dp
+    val iconCorner = (dockSize.tileCornerDp - 3).coerceAtLeast(6).dp
 
     Box(
         modifier = Modifier
-            .size(40.dp)
+            .size(dockSize.tileDp.dp)
             .graphicsLayer { alpha = tileAlpha }
             .onGloballyPositioned { coords ->
                 tileCoords = coords
@@ -3380,7 +3403,7 @@ private fun DockPinnedAppTile(
                     currentOnPositioned(coords.boundsInRoot())
                 }
             }
-            .clip(RoundedCornerShape(11.dp))
+            .clip(RoundedCornerShape(tileCorner))
             .background(Color(0x162C313B))
             .pointerInput(packageName) {
                 awaitEachGesture {
@@ -3437,7 +3460,7 @@ private fun DockPinnedAppTile(
                     }
                 }
             }
-            .padding(3.dp),
+            .padding(dockSize.iconInnerPadDp.dp),
         contentAlignment = Alignment.Center
     ) {
         if (bmp != null) {
@@ -3447,12 +3470,12 @@ private fun DockPinnedAppTile(
                 contentScale = ContentScale.Fit,
                 modifier = Modifier
                     .fillMaxSize()
-                    .clip(RoundedCornerShape(8.dp))
+                    .clip(RoundedCornerShape(iconCorner))
             )
         } else {
             Box(
                 modifier = Modifier
-                    .size(24.dp)
+                    .size(dockSize.homeGlyphDp.dp)
                     .clip(RoundedCornerShape(6.dp))
                     .background(ObsidianColors.ObsidianSubPanel)
             )
@@ -3462,13 +3485,14 @@ private fun DockPinnedAppTile(
 
 @Composable
 private fun DockVectorButton(
+    dockSize: DockSize,
     onClick: () -> Unit,
     icon: @Composable () -> Unit
 ) {
     Box(
         modifier = Modifier
-            .size(40.dp)
-            .clip(RoundedCornerShape(11.dp))
+            .size(dockSize.tileDp.dp)
+            .clip(RoundedCornerShape(dockSize.tileCornerDp.dp))
             .background(Color(0x1A2C313B))
             .clickable { onClick() },
         contentAlignment = Alignment.Center

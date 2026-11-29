@@ -23,6 +23,63 @@ enum class DockPosition {
 }
 
 /**
+ * User-configurable sizing preset for the quick-access Obsidian Dock (both global overlay & in-app).
+ */
+enum class DockSize(
+    val tileDp: Int,
+    val iconInnerPadDp: Int,
+    val homeGlyphDp: Int,
+    val drawerGlyphDp: Int,
+    val tileCornerDp: Int,
+    val pillCornerDp: Int,
+    val pillCrossPadDp: Int,
+    val pillMainPadDp: Int,
+    val itemSpacingDp: Int,
+    val dividerLengthDp: Int,
+    val reservedSpaceDp: Int
+) {
+    SMALL(
+        tileDp = 32,
+        iconInnerPadDp = 2,
+        homeGlyphDp = 17,
+        drawerGlyphDp = 15,
+        tileCornerDp = 9,
+        pillCornerDp = 15,
+        pillCrossPadDp = 4,
+        pillMainPadDp = 6,
+        itemSpacingDp = 4,
+        dividerLengthDp = 18,
+        reservedSpaceDp = 50
+    ),
+    MEDIUM(
+        tileDp = 40,
+        iconInnerPadDp = 3,
+        homeGlyphDp = 20,
+        drawerGlyphDp = 18,
+        tileCornerDp = 11,
+        pillCornerDp = 18,
+        pillCrossPadDp = 5,
+        pillMainPadDp = 8,
+        itemSpacingDp = 5,
+        dividerLengthDp = 22,
+        reservedSpaceDp = 60
+    ),
+    LARGE(
+        tileDp = 50,
+        iconInnerPadDp = 4,
+        homeGlyphDp = 25,
+        drawerGlyphDp = 23,
+        tileCornerDp = 14,
+        pillCornerDp = 22,
+        pillCrossPadDp = 6,
+        pillMainPadDp = 10,
+        itemSpacingDp = 6,
+        dividerLengthDp = 28,
+        reservedSpaceDp = 72
+    )
+}
+
+/**
  * User-configurable App Drawer grid icon sizing for comfortable touch targets while driving.
  */
 enum class AppIconSize(
@@ -68,6 +125,7 @@ data class LauncherSettings(
     val dockEnabled: Boolean = true,
     val dockDisplayMode: DockDisplayMode = DockDisplayMode.ALWAYS_VISIBLE,
     val dockPosition: DockPosition = DockPosition.BOTTOM,
+    val dockSize: DockSize = DockSize.MEDIUM,
     val pinnedPackages: List<String> = emptyList(),
     val appIconSize: AppIconSize = AppIconSize.MEDIUM,
     val widgetsBackground: AppDrawerBackground = AppDrawerBackground.OBSIDIAN_PURE,

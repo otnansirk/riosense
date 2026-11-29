@@ -259,7 +259,7 @@ fun RioSenseDashboardScreen(
         // Reserve non-overlapping macOS-style workspace margin when Always-Visible Dock is active
         val reserveDockSpace = launcherSettings.dockEnabled &&
             launcherSettings.dockDisplayMode == DockDisplayMode.ALWAYS_VISIBLE
-        val dockReservedDp = 60.dp
+        val dockReservedDp = launcherSettings.dockSize.reservedSpaceDp.dp
         val targetDockTop = if (reserveDockSpace && launcherSettings.dockPosition == DockPosition.TOP) dockReservedDp else 0.dp
         val targetDockBottom = if (reserveDockSpace && launcherSettings.dockPosition == DockPosition.BOTTOM) dockReservedDp else 0.dp
         val targetDockStart = if (reserveDockSpace && launcherSettings.dockPosition == DockPosition.LEFT) dockReservedDp else 0.dp
@@ -1824,6 +1824,7 @@ fun RioSenseDashboardScreen(
                     onDockEnabledChange = { enabled -> repository.setDockEnabled(enabled) },
                     onDockDisplayModeChange = { mode -> repository.setDockDisplayMode(mode) },
                     onDockPositionChange = { pos -> repository.setDockPosition(pos) },
+                    onDockSizeChange = { size -> repository.setDockSize(size) },
                     onAppIconSizeChange = { size -> repository.setAppIconSize(size) },
                     onOpenBackgroundPicker = {
                         showControlsDrawer = false

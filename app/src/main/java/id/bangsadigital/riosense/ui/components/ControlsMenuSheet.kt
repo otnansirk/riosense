@@ -66,6 +66,7 @@ import id.bangsadigital.riosense.model.ActiveTripState
 import id.bangsadigital.riosense.model.AppIconSize
 import id.bangsadigital.riosense.model.DockDisplayMode
 import id.bangsadigital.riosense.model.DockPosition
+import id.bangsadigital.riosense.model.DockSize
 import id.bangsadigital.riosense.model.LauncherSettings
 import id.bangsadigital.riosense.model.MaintenanceState
 import id.bangsadigital.riosense.model.MaintenanceStatus
@@ -110,6 +111,7 @@ fun ControlsMenuSheet(
     onDockEnabledChange: (Boolean) -> Unit,
     onDockDisplayModeChange: (DockDisplayMode) -> Unit,
     onDockPositionChange: (DockPosition) -> Unit,
+    onDockSizeChange: (DockSize) -> Unit,
     onAppIconSizeChange: (AppIconSize) -> Unit,
     onOpenBackgroundPicker: () -> Unit,
     onRequestOverlayPermission: () -> Unit,
@@ -464,6 +466,7 @@ fun ControlsMenuSheet(
                     onDockEnabledChange = onDockEnabledChange,
                     onDockDisplayModeChange = onDockDisplayModeChange,
                     onDockPositionChange = onDockPositionChange,
+                    onDockSizeChange = onDockSizeChange,
                     onAppIconSizeChange = onAppIconSizeChange,
                     onOpenBackgroundPicker = onOpenBackgroundPicker,
                     onRequestOverlayPermission = onRequestOverlayPermission,
@@ -1344,6 +1347,7 @@ private fun AlarmSettingsView(
     onDockEnabledChange: (Boolean) -> Unit,
     onDockDisplayModeChange: (DockDisplayMode) -> Unit,
     onDockPositionChange: (DockPosition) -> Unit,
+    onDockSizeChange: (DockSize) -> Unit,
     onAppIconSizeChange: (AppIconSize) -> Unit,
     onOpenBackgroundPicker: () -> Unit,
     onRequestOverlayPermission: () -> Unit,
@@ -2013,6 +2017,54 @@ private fun AlarmSettingsView(
                         fontSize = 10.sp,
                         modifier = Modifier.padding(vertical = 8.dp)
                     )
+                }
+
+                SettingsHairlineDivider()
+
+                // 3b. Dock Size (Small | Medium | Large)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 8.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = s.dockSizeLabel,
+                        color = ObsidianColors.PureSilver,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(Color(0xFF0E1015))
+                            .padding(3.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        listOf(
+                            DockSize.SMALL to s.iconSizeSmall,
+                            DockSize.MEDIUM to s.iconSizeMedium,
+                            DockSize.LARGE to s.iconSizeLarge
+                        ).forEach { (size, label) ->
+                            val selected = launcherSettings.dockSize == size
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(if (selected) Color(0xFF212836) else Color.Transparent)
+                                    .clickable { onDockSizeChange(size) }
+                                    .padding(horizontal = 9.dp, vertical = 4.dp)
+                            ) {
+                                Text(
+                                    text = label,
+                                    color = if (selected) ObsidianColors.PureSilver else ObsidianColors.DimSilver,
+                                    fontSize = 9.5.sp,
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+                                )
+                            }
+                        }
+                    }
                 }
 
                 SettingsHairlineDivider()

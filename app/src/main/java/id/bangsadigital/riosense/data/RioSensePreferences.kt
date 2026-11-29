@@ -9,6 +9,7 @@ import id.bangsadigital.riosense.model.AppIconSize
 import id.bangsadigital.riosense.model.BuiltInWidgetType
 import id.bangsadigital.riosense.model.DockDisplayMode
 import id.bangsadigital.riosense.model.DockPosition
+import id.bangsadigital.riosense.model.DockSize
 import id.bangsadigital.riosense.model.KiaRioPaintColor
 import id.bangsadigital.riosense.model.LauncherSettings
 import id.bangsadigital.riosense.model.MAX_WIDGET_PAGES
@@ -71,6 +72,7 @@ class RioSensePreferences(context: Context) {
         private const val KEY_LAUNCHER_DOCK_ENABLED = "launcher_dock_enabled"
         private const val KEY_LAUNCHER_DOCK_MODE = "launcher_dock_mode"
         private const val KEY_LAUNCHER_DOCK_POSITION = "launcher_dock_position"
+        private const val KEY_LAUNCHER_DOCK_SIZE = "launcher_dock_size"
         private const val KEY_LAUNCHER_DOCK_PINNED_JSON = "launcher_dock_pinned_json"
         private const val KEY_LAUNCHER_DOCK_PINNED_INIT = "launcher_dock_pinned_init_v1"
         private const val KEY_LAUNCHER_APP_ICON_SIZE = "launcher_app_icon_size"
@@ -447,6 +449,13 @@ class RioSensePreferences(context: Context) {
             )
         }.getOrDefault(DockPosition.BOTTOM)
 
+        val dockSize = runCatching {
+            DockSize.valueOf(
+                prefs.getString(KEY_LAUNCHER_DOCK_SIZE, DockSize.MEDIUM.name)
+                    ?: DockSize.MEDIUM.name
+            )
+        }.getOrDefault(DockSize.MEDIUM)
+
         val iconSize = runCatching {
             AppIconSize.valueOf(
                 prefs.getString(KEY_LAUNCHER_APP_ICON_SIZE, AppIconSize.MEDIUM.name)
@@ -475,6 +484,7 @@ class RioSensePreferences(context: Context) {
                 dockEnabled = enabled,
                 dockDisplayMode = mode,
                 dockPosition = position,
+                dockSize = dockSize,
                 pinnedPackages = defaults,
                 appIconSize = iconSize,
                 widgetsBackground = widgetsBg,
@@ -500,6 +510,7 @@ class RioSensePreferences(context: Context) {
             dockEnabled = enabled,
             dockDisplayMode = mode,
             dockPosition = position,
+            dockSize = dockSize,
             pinnedPackages = pinned,
             appIconSize = iconSize,
             widgetsBackground = widgetsBg,
@@ -514,6 +525,7 @@ class RioSensePreferences(context: Context) {
             .putBoolean(KEY_LAUNCHER_DOCK_ENABLED, settings.dockEnabled)
             .putString(KEY_LAUNCHER_DOCK_MODE, settings.dockDisplayMode.name)
             .putString(KEY_LAUNCHER_DOCK_POSITION, settings.dockPosition.name)
+            .putString(KEY_LAUNCHER_DOCK_SIZE, settings.dockSize.name)
             .putString(KEY_LAUNCHER_DOCK_PINNED_JSON, arr.toString())
             .putString(KEY_LAUNCHER_APP_ICON_SIZE, settings.appIconSize.name)
             .putString(KEY_LAUNCHER_WIDGETS_BG, settings.widgetsBackground.name)

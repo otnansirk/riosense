@@ -43,6 +43,7 @@ import id.bangsadigital.riosense.R
 import id.bangsadigital.riosense.data.RioSensePreferences
 import id.bangsadigital.riosense.model.DockDisplayMode
 import id.bangsadigital.riosense.model.DockPosition
+import id.bangsadigital.riosense.model.DockSize
 import id.bangsadigital.riosense.model.LAUNCHER_PAGE_APPS
 import id.bangsadigital.riosense.model.LAUNCHER_PAGE_HOME
 import id.bangsadigital.riosense.model.LauncherSettings
@@ -63,6 +64,7 @@ class GlobalDockOverlayService : Service() {
         const val EXTRA_DOCK_ENABLED = "dock_enabled"
         const val EXTRA_DOCK_MODE = "dock_mode"
         const val EXTRA_DOCK_POSITION = "dock_position"
+        const val EXTRA_DOCK_SIZE = "dock_size"
         const val EXTRA_PINNED_PACKAGES = "pinned_packages"
 
         private const val CHANNEL_ID = "riosense_global_dock"
@@ -80,6 +82,7 @@ class GlobalDockOverlayService : Service() {
                 putExtra(EXTRA_DOCK_ENABLED, settings.dockEnabled)
                 putExtra(EXTRA_DOCK_MODE, settings.dockDisplayMode.name)
                 putExtra(EXTRA_DOCK_POSITION, settings.dockPosition.name)
+                putExtra(EXTRA_DOCK_SIZE, settings.dockSize.name)
                 putStringArrayListExtra(EXTRA_PINNED_PACKAGES, ArrayList(settings.pinnedPackages))
             }
             runCatching {
@@ -122,6 +125,7 @@ class GlobalDockOverlayService : Service() {
             }
             val modeName = safeIntent.getStringExtra(EXTRA_DOCK_MODE)
             val posName = safeIntent.getStringExtra(EXTRA_DOCK_POSITION)
+            val sizeName = safeIntent.getStringExtra(EXTRA_DOCK_SIZE)
             val pinned = safeIntent.getStringArrayListExtra(EXTRA_PINNED_PACKAGES)
 
             val parsedMode = runCatching {
@@ -132,10 +136,15 @@ class GlobalDockOverlayService : Service() {
                 DockPosition.valueOf(posName ?: currentSettings.dockPosition.name)
             }.getOrDefault(currentSettings.dockPosition)
 
+            val parsedSize = runCatching {
+                DockSize.valueOf(sizeName ?: currentSettings.dockSize.name)
+            }.getOrDefault(currentSettings.dockSize)
+
             currentSettings = LauncherSettings(
                 dockEnabled = enabled,
                 dockDisplayMode = parsedMode,
                 dockPosition = parsedPos,
+                dockSize = parsedSize,
                 pinnedPackages = (pinned ?: currentSettings.pinnedPackages).take(LauncherSettings.MAX_PINNED_APPS)
             )
             rebuildOverlays()
@@ -411,10 +420,11 @@ class GlobalDockOverlayService : Service() {
     private fun buildDockPillView(position: DockPosition, autoHideOnAction: Boolean): View {
         val isHorizontal = position == DockPosition.BOTTOM || position == DockPosition.TOP
         val density = resources.displayMetrics.density
+        val dockSize = currentSettings.dockSize
 
         val containerBg = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
-            cornerRadius = 18f * density
+            cornerRadius = dockSize.pillCornerDp * density
             setColor(0xEB0E1016.toInt())
             setStroke(dp(1), 0x444A5160)
         }
@@ -425,18 +435,22 @@ class GlobalDockOverlayService : Service() {
             background = containerBg
             elevation = 10f * density
             setPadding(
-                dp(if (isHorizontal) 8 else 5),
-                dp(if (isHorizontal) 5 else 8),
-                dp(if (isHorizontal) 8 else 5),
-                dp(if (isHorizontal) 5 else 8)
+                dp(if (isHorizontal) dockSize.pillMainPadDp else dockSize.pillCrossPadDp),
+                dp(if (isHorizontal) dockSize.pillCrossPadDp else dockSize.pillMainPadDp),
+                dp(if (isHorizontal) dockSize.pillMainPadDp else dockSize.pillCrossPadDp),
+                dp(if (isHorizontal) dockSize.pillCrossPadDp else dockSize.pillMainPadDp)
             )
         }
+
+        val homePadDp = ((dockSize.tileDp - dockSize.homeGlyphDp) / 2).coerceAtLeast(5)
+        val drawerPadDp = ((dockSize.tileDp - dockSize.drawerGlyphDp) / 2).coerceAtLeast(5)
 
         // 1. Fixed RioSense Home Button (always visible)
         outerRow.addView(
             createDockIconButton(
-                bitmap = createHomeVectorBitmap(dp(24)),
-                contentPaddingPx = dp(7),
+                bitmap = createHomeVectorBitmap(dp(dockSize.homeGlyphDp + 4)),
+                contentPaddingPx = dp(homePadDp),
+                dockSize = dockSize,
                 isHorizontal = isHorizontal,
                 isLast = false
             ) {
@@ -451,8 +465,9 @@ class GlobalDockOverlayService : Service() {
             .take(LauncherSettings.MAX_PINNED_APPS)
         outerRow.addView(
             createDockIconButton(
-                bitmap = createDrawerGridBitmap(dp(22)),
-                contentPaddingPx = dp(8),
+                bitmap = createDrawerGridBitmap(dp(dockSize.drawerGlyphDp + 4)),
+                contentPaddingPx = dp(drawerPadDp),
+                dockSize = dockSize,
                 isHorizontal = isHorizontal,
                 isLast = true
             ) {
@@ -466,15 +481,17 @@ class GlobalDockOverlayService : Service() {
             val divider = View(this).apply {
                 setBackgroundColor(0x44858D9D)
             }
+            val divLenPx = dp(dockSize.dividerLengthDp)
+            val divSpacePx = dp(dockSize.itemSpacingDp)
             val divParams = if (isHorizontal) {
-                LinearLayout.LayoutParams(dp(1), dp(22)).apply {
-                    marginStart = dp(5)
-                    marginEnd = dp(5)
+                LinearLayout.LayoutParams(dp(1), divLenPx).apply {
+                    marginStart = divSpacePx
+                    marginEnd = divSpacePx
                 }
             } else {
-                LinearLayout.LayoutParams(dp(22), dp(1)).apply {
-                    topMargin = dp(5)
-                    bottomMargin = dp(5)
+                LinearLayout.LayoutParams(divLenPx, dp(1)).apply {
+                    topMargin = divSpacePx
+                    bottomMargin = divSpacePx
                 }
             }
             outerRow.addView(divider, divParams)
@@ -486,10 +503,11 @@ class GlobalDockOverlayService : Service() {
             }
             pinned.forEachIndexed { idx, pkg ->
                 val bmp = InstalledAppsRepository.getAppIconBitmap(this, pkg, 128)
-                    ?: createFallbackAppBitmap(dp(24))
+                    ?: createFallbackAppBitmap(dp(dockSize.homeGlyphDp + 4))
                 val iconView = createDockIconButton(
                     bitmap = bmp,
-                    contentPaddingPx = dp(3),
+                    contentPaddingPx = dp(dockSize.iconInnerPadDp),
+                    dockSize = dockSize,
                     isHorizontal = isHorizontal,
                     isLast = idx == pinned.lastIndex
                 ) {
@@ -500,6 +518,7 @@ class GlobalDockOverlayService : Service() {
                     iconView = iconView,
                     dockContainer = outerRow,
                     pinnedStrip = pinnedStrip,
+                    dockSize = dockSize,
                     isHorizontal = isHorizontal,
                     originIdx = idx,
                     bitmap = bmp,
@@ -511,7 +530,8 @@ class GlobalDockOverlayService : Service() {
             }
 
             if (isHorizontal) {
-                val maxPinnedWidthPx = minOf(dp(340), (resources.displayMetrics.widthPixels * 0.52f).roundToInt())
+                val maxW = if (dockSize == DockSize.LARGE) 420 else 340
+                val maxPinnedWidthPx = minOf(dp(maxW), (resources.displayMetrics.widthPixels * 0.56f).roundToInt())
                 val scroller = MaxSizeHorizontalScrollView(this, maxPinnedWidthPx).apply {
                     isHorizontalScrollBarEnabled = false
                     overScrollMode = View.OVER_SCROLL_NEVER
@@ -531,7 +551,8 @@ class GlobalDockOverlayService : Service() {
                     )
                 )
             } else {
-                val maxPinnedHeightPx = minOf(dp(240), (resources.displayMetrics.heightPixels * 0.50f).roundToInt())
+                val maxH = if (dockSize == DockSize.LARGE) 290 else 240
+                val maxPinnedHeightPx = minOf(dp(maxH), (resources.displayMetrics.heightPixels * 0.54f).roundToInt())
                 val scroller = MaxSizeScrollView(this, maxPinnedHeightPx).apply {
                     isVerticalScrollBarEnabled = false
                     overScrollMode = View.OVER_SCROLL_NEVER
@@ -560,6 +581,7 @@ class GlobalDockOverlayService : Service() {
         iconView: ImageView,
         dockContainer: LinearLayout,
         pinnedStrip: LinearLayout,
+        dockSize: DockSize,
         isHorizontal: Boolean,
         originIdx: Int,
         bitmap: Bitmap,
@@ -569,7 +591,7 @@ class GlobalDockOverlayService : Service() {
     ) {
         val touchSlop = ViewConfiguration.get(this).scaledTouchSlop
         val detachPadPx = dp(14)
-        val ghostSizePx = dp(44)
+        val ghostSizePx = dp(dockSize.tileDp + 4)
         val liftPx = dp(12)
 
         var downRawX = 0f
@@ -585,10 +607,11 @@ class GlobalDockOverlayService : Service() {
 
         fun refreshStripMargins() {
             val count = pinnedStrip.childCount
+            val spacingPx = dp(dockSize.itemSpacingDp)
             for (i in 0 until count) {
                 val child = pinnedStrip.getChildAt(i)
                 val lp = child.layoutParams as? LinearLayout.LayoutParams ?: continue
-                val trailing = if (i < count - 1) dp(4) else 0
+                val trailing = if (i < count - 1) spacingPx else 0
                 if (isHorizontal) {
                     if (lp.marginEnd != trailing) {
                         lp.marginEnd = trailing
@@ -649,7 +672,7 @@ class GlobalDockOverlayService : Service() {
 
             val ghostBg = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
-                cornerRadius = 11f * resources.displayMetrics.density
+                cornerRadius = dockSize.tileCornerDp * resources.displayMetrics.density
                 setColor(0xD9161B26.toInt())
             }
             val ghost = ImageView(this).apply {
@@ -823,14 +846,17 @@ class GlobalDockOverlayService : Service() {
     private fun createDockIconButton(
         bitmap: Bitmap,
         contentPaddingPx: Int,
+        dockSize: DockSize,
         isHorizontal: Boolean,
         isLast: Boolean,
         onClick: () -> Unit
     ): ImageView {
         val density = resources.displayMetrics.density
+        val tileSizePx = dp(dockSize.tileDp)
+        val spacingPx = dp(dockSize.itemSpacingDp)
         val shape = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
-            cornerRadius = 11f * density
+            cornerRadius = dockSize.tileCornerDp * density
             setColor(0x162C313B)
         }
         val ripple = RippleDrawable(ColorStateList.valueOf(0x38ECEFF4), shape, shape)
@@ -839,9 +865,9 @@ class GlobalDockOverlayService : Service() {
             scaleType = ImageView.ScaleType.FIT_CENTER
             background = ripple
             setPadding(contentPaddingPx, contentPaddingPx, contentPaddingPx, contentPaddingPx)
-            layoutParams = LinearLayout.LayoutParams(dp(40), dp(40)).apply {
+            layoutParams = LinearLayout.LayoutParams(tileSizePx, tileSizePx).apply {
                 if (!isLast) {
-                    if (isHorizontal) marginEnd = dp(4) else bottomMargin = dp(4)
+                    if (isHorizontal) marginEnd = spacingPx else bottomMargin = spacingPx
                 }
             }
             setOnClickListener { onClick() }

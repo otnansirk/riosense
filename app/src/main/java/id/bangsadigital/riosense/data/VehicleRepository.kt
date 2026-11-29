@@ -8,6 +8,7 @@ import id.bangsadigital.riosense.model.AppDrawerSlot
 import id.bangsadigital.riosense.model.AppIconSize
 import id.bangsadigital.riosense.model.DockDisplayMode
 import id.bangsadigital.riosense.model.DockPosition
+import id.bangsadigital.riosense.model.DockSize
 import id.bangsadigital.riosense.model.DoorState
 import id.bangsadigital.riosense.model.InstalledAppInfo
 import id.bangsadigital.riosense.model.KiaRioPaintColor
@@ -1557,6 +1558,10 @@ class VehicleRepository(context: Context? = null) {
 
     fun setDockPosition(position: DockPosition) {
         updateLauncherSettings { it.copy(dockPosition = position) }
+    }
+
+    fun setDockSize(size: DockSize) {
+        updateLauncherSettings { it.copy(dockSize = size) }
     }
 
     fun setAppIconSize(size: AppIconSize) {
