@@ -1,6 +1,8 @@
 package id.bangsadigital.riosense.ui
 
+import android.os.SystemClock
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
@@ -17,6 +19,8 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -65,10 +69,14 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -105,6 +113,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
@@ -113,6 +122,8 @@ import kotlin.math.roundToInt
 import kotlin.math.sin
 import id.bangsadigital.riosense.ui.components.AppDrawerBackgroundCanvas
 import id.bangsadigital.riosense.ui.components.AppDrawerBackgroundPickerOverlay
+import id.bangsadigital.riosense.ui.components.AppDrawerDragController
+import id.bangsadigital.riosense.ui.components.AppDrawerDragOverlay
 import id.bangsadigital.riosense.ui.components.AppFolderModalOverlay
 import id.bangsadigital.riosense.ui.components.AppSpotlightSearchOverlay
 import id.bangsadigital.riosense.ui.components.ControlsMenuSheet
@@ -132,6 +143,7 @@ import id.bangsadigital.riosense.ui.components.RoadMotionDirection
 import id.bangsadigital.riosense.ui.components.SimulatorAndSettingsSheet
 import id.bangsadigital.riosense.ui.components.TripRouteVectorIcon
 import id.bangsadigital.riosense.ui.components.WidgetPickerOverlay
+import id.bangsadigital.riosense.ui.components.buildAppDrawerPreviewItems
 import id.bangsadigital.riosense.ui.i18n.AppLanguage
 import id.bangsadigital.riosense.ui.i18n.LocalAppLanguage
 import id.bangsadigital.riosense.ui.i18n.appStrings
@@ -200,7 +212,8 @@ fun RioSenseDashboardScreen(
     var isWidgetEditMode by remember { mutableStateOf(false) }
     var showWidgetPicker by remember { mutableStateOf(false) }
     var pendingTargetWidgetPage by remember { mutableStateOf<Int?>(null) }
-    var isAppDragging by remember { mutableStateOf(false) }
+    val appDragController = remember { AppDrawerDragController() }
+    val isAppDragging = appDragController.isDragging
     var openFolderId by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(installedApps) {
@@ -297,7 +310,10 @@ fun RioSenseDashboardScreen(
             if (requestedWidgetPage != null) {
                 val targetPagerIndex = (homePageIndex - 1 - requestedWidgetPage)
                     .coerceIn(0, (homePageIndex - 1).coerceAtLeast(0))
-                pagerState.animateScrollToPage(targetPagerIndex)
+                pagerState.animateScrollToPage(
+                    page = targetPagerIndex,
+                    animationSpec = tween(durationMillis = 360, easing = FastOutSlowInEasing)
+                )
             } else if (delta != 0) {
                 val shifted = (pagerState.currentPage + delta).coerceIn(0, totalPages - 1)
                 pagerState.scrollToPage(shifted)
@@ -322,7 +338,7 @@ fun RioSenseDashboardScreen(
             isWidgetEditMode = false
             showWidgetPicker = false
             openFolderId = null
-            isAppDragging = false
+            appDragController.reset()
             showSpotlightSearch = false
             showBackgroundPicker = false
             showSimulatorDrawer = false
@@ -416,6 +432,20 @@ fun RioSenseDashboardScreen(
         }
 
         // Shifted Workspace Container: keeps all page content clear of Always-Visible Dock while preserving per-page background behind it
+        val haptic = LocalHapticFeedback.current
+        val density = LocalDensity.current
+        val currentAppsStartPage by rememberUpdatedState(appsStartPageIndex)
+        val currentTotalPages by rememberUpdatedState(totalPages)
+        val currentAppChunks by rememberUpdatedState(appChunks)
+        val currentAppsPerPage by rememberUpdatedState(appsPerPage)
+        val currentAppGridCols by rememberUpdatedState(appGridCols)
+        val currentAppGridRows by rememberUpdatedState(appGridRows)
+        val currentDefaultFolderName by rememberUpdatedState(s.defaultFolderName)
+        val currentAnyOverlayOpen by rememberUpdatedState(
+            isCarDragging || isWidgetEditMode || showWidgetPicker || openFolderId != null ||
+                showControlsDrawer || showSimulatorDrawer || showBackgroundPicker || showSpotlightSearch
+        )
+
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -425,6 +455,349 @@ fun RioSenseDashboardScreen(
                     end = dockInsetEnd,
                     bottom = dockInsetBottom
                 )
+                .onGloballyPositioned { appDragController.workspaceCoords = it }
+                .pointerInput(appGridCols, appGridRows, launcherSettings.appIconSize) {
+                    val touchSlop = viewConfiguration.touchSlop
+                    val iconHoldMs = minOf(viewConfiguration.longPressTimeoutMillis, 350L)
+                    val emptyHoldMs = minOf(viewConfiguration.longPressTimeoutMillis, 420L)
+                    val edgeThresholdPx = with(density) { 28.dp.toPx() }
+                    val iconPx = with(density) { launcherSettings.appIconSize.iconDp.dp.toPx() }
+
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                        val startAppsPage = currentAppsStartPage
+                        if (pagerState.currentPage < startAppsPage ||
+                            currentAnyOverlayOpen ||
+                            pagerState.isScrollInProgress
+                        ) {
+                            return@awaitEachGesture
+                        }
+
+                        val gridRect = appDragController.gridRectInWorkspace
+                        if (gridRect == null || !gridRect.contains(down.position)) {
+                            return@awaitEachGesture
+                        }
+
+                        val pointerId = down.id
+                        val downPos = down.position
+                        val originAppPage = (pagerState.currentPage - startAppsPage).coerceAtLeast(0)
+                        val originItems = currentAppChunks.getOrElse(originAppPage) { emptyList() }
+                        val iconMap = appDragController.pageIconRects[originAppPage]
+                        val hitItemIndex = originItems.indexOfFirst { item ->
+                            iconMap?.get(item.id)?.contains(downPos) == true
+                        }
+
+                        val holdMs = if (hitItemIndex in originItems.indices) iconHoldMs else emptyHoldMs
+                        val deadline = SystemClock.uptimeMillis() + holdMs
+                        var liftedEarly = false
+                        var movedPastSlop = false
+
+                        while (true) {
+                            val remaining = deadline - SystemClock.uptimeMillis()
+                            if (remaining <= 0L) break
+                            val event = withTimeoutOrNull(remaining) {
+                                awaitPointerEvent(PointerEventPass.Initial)
+                            } ?: break
+                            val change = event.changes.firstOrNull { it.id == pointerId } ?: break
+                            if (!change.pressed) {
+                                liftedEarly = true
+                                change.consume()
+                                break
+                            }
+                            if ((change.position - downPos).getDistance() > touchSlop) {
+                                movedPastSlop = true
+                                break
+                            }
+                        }
+
+                        if (liftedEarly) {
+                            if (hitItemIndex in originItems.indices) {
+                                when (val tapped = originItems[hitItemIndex]) {
+                                    is ResolvedAppDrawerItem.SingleApp -> {
+                                        InstalledAppsRepository.launchApp(context, tapped.app.packageName)
+                                    }
+                                    is ResolvedAppDrawerItem.Folder -> {
+                                        openFolderId = tapped.id
+                                    }
+                                }
+                            }
+                            return@awaitEachGesture
+                        }
+
+                        if (movedPastSlop) {
+                            return@awaitEachGesture
+                        }
+
+                        // Empty space long-press -> open Background Picker
+                        if (hitItemIndex !in originItems.indices) {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            backgroundPickerTarget = BackgroundTarget.APPS
+                            showBackgroundPicker = true
+                            return@awaitEachGesture
+                        }
+
+                        // Continuous cross-page drag starts on held app or folder
+                        val picked = originItems[hitItemIndex]
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        appDragController.startDrag(
+                            item = picked,
+                            originPage = originAppPage,
+                            originIdx = hitItemIndex,
+                            finger = downPos
+                        )
+
+                        var mergeCandidateId: String? = null
+                        var mergeHoverStartMs = 0L
+                        var activeEdgeDir = 0
+                        var edgeHoverStartMs = 0L
+                        var pendingReorderIdx = -1
+                        var pendingReorderStartMs = 0L
+                        var lastPageSwitchMs = 0L
+
+                        try {
+                            while (true) {
+                                val event = withTimeoutOrNull(45L) {
+                                    awaitPointerEvent(PointerEventPass.Initial)
+                                }
+                                val nowMs = SystemClock.uptimeMillis()
+
+                                if (event != null) {
+                                    val change = event.changes.firstOrNull { it.id == pointerId } ?: break
+                                    change.consume()
+                                    appDragController.fingerInWorkspace = change.position
+                                    if (!change.pressed) {
+                                        break
+                                    }
+                                }
+
+                                val finger = appDragController.fingerInWorkspace
+                                val curGridRect = appDragController.gridRectInWorkspace
+                                val curCols = currentAppGridCols
+                                val curRows = currentAppGridRows
+                                val totalAppPagesCount = currentAppChunks.size
+
+                                // 1. Top Pin/Unpin drop zone (SingleApp only) — keep grid stationary
+                                val inTopBand = curGridRect != null && finger.y < curGridRect.top
+                                val overPinZone = if (picked is ResolvedAppDrawerItem.SingleApp) {
+                                    val pinRect = appDragController.pinZoneRectInWorkspace?.inflate(24f)
+                                    (pinRect?.contains(finger) == true) ||
+                                        (inTopBand && finger.x in (size.width * 0.16f)..(size.width * 0.84f))
+                                } else {
+                                    false
+                                }
+                                appDragController.isHoveringPinZone = overPinZone
+                                if (overPinZone || inTopBand) {
+                                    mergeCandidateId = null
+                                    appDragController.mergeTargetSlotId = null
+                                    pendingReorderIdx = -1
+                                    appDragController.edgeHoverDirection = 0
+                                    activeEdgeDir = 0
+                                    appDragController.reorderTargetIdx =
+                                        if (appDragController.activeAppPageIndex == originAppPage) hitItemIndex else -1
+                                    continue
+                                }
+
+                                // 2. Continuous Cross-Page Edge Auto-Slide (icon remains held under finger)
+                                val activePage = appDragController.activeAppPageIndex
+                                val newEdgeDir = when {
+                                    totalAppPagesCount > 1 && finger.x < edgeThresholdPx && activePage > 0 -> -1
+                                    totalAppPagesCount > 1 && finger.x > size.width - edgeThresholdPx &&
+                                        activePage < totalAppPagesCount - 1 -> 1
+                                    else -> 0
+                                }
+                                appDragController.edgeHoverDirection = newEdgeDir
+                                if (newEdgeDir != 0) {
+                                    if (newEdgeDir != activeEdgeDir) {
+                                        activeEdgeDir = newEdgeDir
+                                        edgeHoverStartMs = nowMs
+                                    } else if (nowMs - edgeHoverStartMs >= 400L && nowMs - lastPageSwitchMs >= 640L) {
+                                        val nextPage = (activePage + newEdgeDir).coerceIn(0, totalAppPagesCount - 1)
+                                        val nextBaseItems = currentAppChunks.getOrElse(nextPage) { emptyList() }
+                                        val entryCol = if (newEdgeDir < 0) curCols - 1 else 0
+                                        val entryRow = if (curGridRect != null && curGridRect.height > 1f) {
+                                            (((finger.y - curGridRect.top).coerceIn(0f, curGridRect.height - 1f) /
+                                                curGridRect.height) * curRows).toInt().coerceIn(0, curRows - 1)
+                                        } else {
+                                            0
+                                        }
+                                        val maxIdxOnNext = if (nextPage == originAppPage) {
+                                            (nextBaseItems.size - 1).coerceAtLeast(0)
+                                        } else {
+                                            nextBaseItems.size.coerceAtMost((curCols * curRows - 1).coerceAtLeast(0))
+                                        }
+                                        val landingIdx = (entryRow * curCols + entryCol).coerceIn(0, maxIdxOnNext)
+
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        appDragController.activeAppPageIndex = nextPage
+                                        appDragController.reorderTargetIdx = landingIdx
+                                        appDragController.mergeTargetSlotId = null
+                                        mergeCandidateId = null
+                                        pendingReorderIdx = -1
+                                        edgeHoverStartMs = nowMs
+                                        lastPageSwitchMs = nowMs
+
+                                        val targetPagerIdx = (startAppsPage + nextPage)
+                                            .coerceIn(startAppsPage, currentTotalPages - 1)
+                                        scope.launch {
+                                            pagerState.animateScrollToPage(
+                                                page = targetPagerIdx,
+                                                animationSpec = tween(durationMillis = 360, easing = FastOutSlowInEasing)
+                                            )
+                                        }
+                                        continue
+                                    }
+                                } else {
+                                    activeEdgeDir = 0
+                                }
+
+                                // Pause merge/reorder briefly while new page is sliding in smoothly
+                                if (nowMs - lastPageSwitchMs < 320L) {
+                                    continue
+                                }
+
+                                val curBaseItems = currentAppChunks.getOrElse(activePage) { emptyList() }
+                                val activeDisplay = buildAppDrawerPreviewItems(
+                                    pageItems = curBaseItems,
+                                    appPageIndex = activePage,
+                                    maxPerPage = curCols * curRows,
+                                    dragController = appDragController
+                                )
+
+                                // 3. Merge Hitbox on activePage (works seamlessly across pages)
+                                var hoveringCandidate: ResolvedAppDrawerItem? = null
+                                if (picked is ResolvedAppDrawerItem.SingleApp && curGridRect != null &&
+                                    curGridRect.width > 1f && curGridRect.height > 1f
+                                ) {
+                                    val gapPx = with(density) { 6.dp.toPx() }
+                                    val cellW = ((curGridRect.width - gapPx * (curCols - 1).coerceAtLeast(0)) / curCols)
+                                        .coerceAtLeast(1f)
+                                    val cellH = ((curGridRect.height - gapPx * (curRows - 1).coerceAtLeast(0)) / curRows)
+                                        .coerceAtLeast(1f)
+                                    val iconCenterOffsetY = with(density) { 9.dp.toPx() }
+                                    val halfW = maxOf(iconPx * 0.60f, cellW * 0.34f)
+                                    val halfH = maxOf(iconPx * 0.60f, cellH * 0.34f)
+
+                                    for (idx in activeDisplay.indices) {
+                                        val candidate = activeDisplay[idx]
+                                        if (candidate.id == picked.id) continue
+                                        val col = idx % curCols
+                                        val row = idx / curCols
+                                        val centerX = curGridRect.left + col * (cellW + gapPx) + cellW / 2f
+                                        val centerY = curGridRect.top + row * (cellH + gapPx) + cellH / 2f - iconCenterOffsetY
+                                        if (abs(finger.x - centerX) <= halfW && abs(finger.y - centerY) <= halfH) {
+                                            hoveringCandidate = candidate
+                                            break
+                                        }
+                                    }
+                                }
+
+                                if (hoveringCandidate != null) {
+                                    pendingReorderIdx = -1
+                                    if (mergeCandidateId != hoveringCandidate.id) {
+                                        mergeCandidateId = hoveringCandidate.id
+                                        mergeHoverStartMs = nowMs
+                                        appDragController.mergeTargetSlotId = null
+                                    } else if (nowMs - mergeHoverStartMs >= 90L) {
+                                        if (appDragController.mergeTargetSlotId != hoveringCandidate.id) {
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            appDragController.mergeTargetSlotId = hoveringCandidate.id
+                                        }
+                                    }
+                                } else {
+                                    mergeCandidateId = null
+                                    appDragController.mergeTargetSlotId = null
+
+                                    // 4. Far-Side Reorder on activePage with brief dwell
+                                    if (curGridRect != null && curGridRect.width > 1f && curGridRect.height > 1f &&
+                                        activeDisplay.isNotEmpty()
+                                    ) {
+                                        val relX = (finger.x - curGridRect.left).coerceIn(0f, curGridRect.width - 1f)
+                                        val relY = (finger.y - curGridRect.top).coerceIn(0f, curGridRect.height - 1f)
+                                        val hoverCol = ((relX / curGridRect.width) * curCols).toInt().coerceIn(0, curCols - 1)
+                                        val hoverRow = ((relY / curGridRect.height) * curRows).toInt().coerceIn(0, curRows - 1)
+                                        val maxSlotIdx = (activeDisplay.size - 1).coerceAtLeast(0)
+                                        val rawIdx = (hoverRow * curCols + hoverCol).coerceIn(0, maxSlotIdx)
+                                        val currentReorderIdx = appDragController.reorderTargetIdx
+
+                                        if (rawIdx != currentReorderIdx) {
+                                            val shouldReorder = if (picked is ResolvedAppDrawerItem.Folder || currentReorderIdx < 0) {
+                                                true
+                                            } else {
+                                                val cellW = curGridRect.width / curCols
+                                                val cellH = curGridRect.height / curRows
+                                                val cellCenterX = curGridRect.left + (hoverCol + 0.5f) * cellW
+                                                val cellCenterY = curGridRect.top + (hoverRow + 0.5f) * cellH
+                                                val curRow = currentReorderIdx / curCols
+
+                                                if (rawIdx > currentReorderIdx) {
+                                                    if (hoverRow == curRow) {
+                                                        rawIdx > currentReorderIdx + 1 || finger.x > cellCenterX + iconPx * 0.36f
+                                                    } else {
+                                                        hoverRow > curRow + 1 ||
+                                                            finger.y > cellCenterY + iconPx * 0.36f ||
+                                                            abs(finger.x - cellCenterX) > iconPx * 0.58f
+                                                    }
+                                                } else {
+                                                    if (hoverRow == curRow) {
+                                                        rawIdx < currentReorderIdx - 1 || finger.x < cellCenterX - iconPx * 0.36f
+                                                    } else {
+                                                        hoverRow < curRow - 1 ||
+                                                            finger.y < cellCenterY - iconPx * 0.36f ||
+                                                            abs(finger.x - cellCenterX) > iconPx * 0.58f
+                                                    }
+                                                }
+                                            }
+
+                                            if (shouldReorder) {
+                                                if (pendingReorderIdx != rawIdx) {
+                                                    pendingReorderIdx = rawIdx
+                                                    pendingReorderStartMs = nowMs
+                                                } else if (nowMs - pendingReorderStartMs >= 120L) {
+                                                    appDragController.reorderTargetIdx = rawIdx
+                                                    pendingReorderIdx = -1
+                                                }
+                                            } else {
+                                                pendingReorderIdx = -1
+                                            }
+                                        } else {
+                                            pendingReorderIdx = -1
+                                        }
+                                    }
+                                }
+                            }
+
+                            val finalPinHover = appDragController.isHoveringPinZone
+                            val finalMergeTarget = appDragController.mergeTargetSlotId
+                            val finalPage = appDragController.activeAppPageIndex
+                            val finalLocalIdx = appDragController.reorderTargetIdx
+                            when {
+                                finalPinHover && picked is ResolvedAppDrawerItem.SingleApp -> {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    val pinnedNow = repository.togglePinnedDockApp(picked.app.packageName)
+                                    pinFeedback = if (pinnedNow) {
+                                        s.pinnedToDockFeedback(picked.app.label)
+                                    } else {
+                                        s.unpinnedFromDockFeedback(picked.app.label)
+                                    }
+                                }
+                                finalMergeTarget != null && picked is ResolvedAppDrawerItem.SingleApp -> {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    repository.mergeAppIntoSlot(
+                                        picked.app.packageName,
+                                        finalMergeTarget,
+                                        currentDefaultFolderName
+                                    )
+                                }
+                                (finalPage != originAppPage || finalLocalIdx != hitItemIndex) && finalLocalIdx >= 0 -> {
+                                    val targetGlobalIdx = finalPage * currentAppsPerPage + finalLocalIdx
+                                    repository.moveAppDrawerSlot(picked.id, targetGlobalIdx)
+                                }
+                            }
+                        } finally {
+                            appDragController.reset()
+                        }
+                    }
+                }
         ) {
             HorizontalPager(
                 state = pagerState,
@@ -433,6 +806,7 @@ fun RioSenseDashboardScreen(
             ) { page ->
             when {
                 page < homePageIndex -> {
+                    val isIdLangWidget = LocalAppLanguage.current == AppLanguage.ID
                     val widgetPageIdx = (homePageIndex - 1 - page).coerceIn(0, widgetPageCount - 1)
                     val pageItems = remember(widgetWorkspace.items, widgetPageIdx) {
                         widgetWorkspace.items.filter { it.pageIndex == widgetPageIdx }
@@ -452,6 +826,39 @@ fun RioSenseDashboardScreen(
                         onOpenWidgetPicker = { showWidgetPicker = true },
                         onCommitPageLayout = { updatedItems ->
                             repository.replaceWidgetPageItems(widgetPageIdx, updatedItems)
+                        },
+                        onMoveWidgetToPage = { widgetId, targetWidgetPage, preferredRow ->
+                            val oldPageCount = widgetWorkspace.pageCount.coerceIn(1, MAX_WIDGET_PAGES)
+                            val landedPage = repository.moveWidgetToPage(
+                                widgetId = widgetId,
+                                targetPageIndex = targetWidgetPage,
+                                gridCols = widgetGridCols,
+                                gridRows = widgetGridRows,
+                                preferredRow = preferredRow
+                            )
+                            if (landedPage != null) {
+                                val newPageCount = repository.widgetWorkspace.value.pageCount.coerceIn(1, MAX_WIDGET_PAGES)
+                                if (newPageCount != oldPageCount) {
+                                    pendingTargetWidgetPage = landedPage
+                                } else {
+                                    val targetPagerIdx = (homePageIndex - 1 - landedPage)
+                                        .coerceIn(0, (homePageIndex - 1).coerceAtLeast(0))
+                                    scope.launch {
+                                        pagerState.animateScrollToPage(
+                                            page = targetPagerIdx,
+                                            animationSpec = tween(durationMillis = 360, easing = FastOutSlowInEasing)
+                                        )
+                                    }
+                                }
+                                true
+                            } else {
+                                pinFeedback = if (isIdLangWidget) {
+                                    "Halaman widget tujuan penuh"
+                                } else {
+                                    "Target widget page is full"
+                                }
+                                false
+                            }
                         },
                         onRemoveItem = { id ->
                             val hadMultiplePages = widgetPageCount > 1
@@ -591,40 +998,13 @@ fun RioSenseDashboardScreen(
                     val appPageIdx = (page - appsStartPageIndex).coerceIn(0, appChunks.lastIndex)
                     LauncherAppDrawerPage(
                         pageItems = appChunks[appPageIdx],
-                        pageOffset = appPageIdx * appsPerPage,
-                        currentAppPageIndex = appPageIdx,
-                        totalAppPages = appChunks.size,
+                        appPageIndex = appPageIdx,
+                        isCurrentPage = pagerState.currentPage == page,
                         columns = appGridCols,
                         rows = appGridRows,
                         iconSize = launcherSettings.appIconSize,
                         pinnedPackages = launcherSettings.pinnedPackages,
-                        onOpenFolder = { folderId -> openFolderId = folderId },
-                        onMoveSlot = { slotId, targetGlobalIdx ->
-                            repository.moveAppDrawerSlot(slotId, targetGlobalIdx)
-                        },
-                        onMergeIntoSlot = { sourcePkg, targetSlotId ->
-                            repository.mergeAppIntoSlot(sourcePkg, targetSlotId, s.defaultFolderName)
-                        },
-                        onTogglePinApp = { app ->
-                            val pinnedNow = repository.togglePinnedDockApp(app.packageName)
-                            pinFeedback = if (pinnedNow) {
-                                s.pinnedToDockFeedback(app.label)
-                            } else {
-                                s.unpinnedFromDockFeedback(app.label)
-                            }
-                        },
-                        onDragStateChanged = { isAppDragging = it },
-                        onRequestSwitchAppPage = { targetAppPage ->
-                            scope.launch {
-                                val target = (appsStartPageIndex + targetAppPage)
-                                    .coerceIn(appsStartPageIndex, totalPages - 1)
-                                pagerState.animateScrollToPage(target)
-                            }
-                        },
-                        onOpenBackgroundPicker = {
-                            backgroundPickerTarget = BackgroundTarget.APPS
-                            showBackgroundPicker = true
-                        }
+                        dragController = appDragController
                     )
                 }
             }
@@ -663,6 +1043,7 @@ fun RioSenseDashboardScreen(
         }
 
         // Dynamic bottom page indicator inside shifted workspace (Widgets · Home · Apps 1..N)
+            val isBottomAlwaysDock = reserveDockSpace && launcherSettings.dockPosition == DockPosition.BOTTOM
             LiquidMagneticPageIndicator(
                 totalPages = totalPages,
                 currentPagePosition = absolutePage,
@@ -671,7 +1052,16 @@ fun RioSenseDashboardScreen(
                 },
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
-                    .padding(bottom = 6.dp)
+                    .padding(bottom = if (isBottomAlwaysDock) 0.dp else 6.dp)
+                    .then(if (isBottomAlwaysDock) Modifier.offset(y = 3.dp) else Modifier)
+            )
+
+            // Floating drag overlay above HorizontalPager for continuous cross-page App Drawer dragging
+            AppDrawerDragOverlay(
+                dragController = appDragController,
+                totalAppPages = appChunks.size,
+                iconSize = launcherSettings.appIconSize,
+                pinnedPackages = launcherSettings.pinnedPackages
             )
         }
 
@@ -692,6 +1082,9 @@ fun RioSenseDashboardScreen(
                         val label = installedApps.firstOrNull { it.packageName == pkg }?.label ?: pkg
                         pinFeedback = s.unpinnedFromDockFeedback(label)
                     }
+                },
+                onReorderPinnedApp = { pkg, targetIdx ->
+                    repository.reorderPinnedDockApp(pkg, targetIdx)
                 }
             )
         }

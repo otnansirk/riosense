@@ -6,6 +6,7 @@ import android.os.SystemClock
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.EaseInOutSine
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -85,10 +86,12 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -106,6 +109,7 @@ import id.bangsadigital.riosense.launcher.RioSenseAppWidgetController
 import id.bangsadigital.riosense.launcher.WeatherCondition
 import id.bangsadigital.riosense.launcher.WeatherRepository
 import id.bangsadigital.riosense.model.BuiltInWidgetType
+import id.bangsadigital.riosense.model.MAX_WIDGET_PAGES
 import id.bangsadigital.riosense.model.MaintenanceState
 import id.bangsadigital.riosense.model.PlacedWidgetItem
 import id.bangsadigital.riosense.model.VehicleTelemetry
@@ -164,12 +168,14 @@ fun CustomizableWidgetGridPage(
     onToggleEditMode: (Boolean) -> Unit,
     onOpenWidgetPicker: () -> Unit,
     onCommitPageLayout: (List<PlacedWidgetItem>) -> Unit,
+    onMoveWidgetToPage: (widgetId: String, targetWidgetPage: Int, preferredRow: Int) -> Boolean = { _, _, _ -> false },
     onRemoveItem: (id: String) -> Unit,
     onOpenControlsTab: (ControlsTab) -> Unit,
     onBackToHome: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
     val s = appStrings()
     val isId = LocalAppLanguage.current == AppLanguage.ID
@@ -250,7 +256,33 @@ fun CustomizableWidgetGridPage(
     var activeResizeId by remember(pageIndex, isEditMode) { mutableStateOf<String?>(null) }
     var dragStartItem by remember { mutableStateOf<PlacedWidgetItem?>(null) }
     var dragDeltaPx by remember { mutableStateOf(Offset.Zero) }
+    var dragStartPointerLocalX by remember { mutableStateOf(0f) }
+    var edgeHoverDir by remember(pageIndex, isEditMode) { mutableIntStateOf(0) }
     var previewRect by remember { mutableStateOf<GridCellRect?>(null) }
+
+    val currentPageIndex by rememberUpdatedState(pageIndex)
+    val currentOnMoveWidgetToPage by rememberUpdatedState(onMoveWidgetToPage)
+
+    LaunchedEffect(activeDragId, edgeHoverDir) {
+        val movingId = activeDragId
+        val dir = edgeHoverDir
+        if (movingId != null && dir != 0) {
+            delay(460L)
+            if (activeDragId == movingId && edgeHoverDir == dir) {
+                val targetWidgetPage = if (dir < 0) currentPageIndex + 1 else currentPageIndex - 1
+                val prefRow = previewRect?.row ?: dragStartItem?.row ?: 0
+                val moved = currentOnMoveWidgetToPage(movingId, targetWidgetPage, prefRow)
+                if (moved) {
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    activeDragId = null
+                    dragStartItem = null
+                    dragDeltaPx = Offset.Zero
+                    previewRect = null
+                    edgeHoverDir = 0
+                }
+            }
+        }
+    }
 
     LaunchedEffect(items, activeDragId, activeResizeId) {
         if (activeDragId == null && activeResizeId == null) {
@@ -392,6 +424,10 @@ fun CustomizableWidgetGridPage(
             val cellH = ((totalH - gapPx * (gridRows - 1)) / gridRows).coerceAtLeast(24f)
             val stepX = cellW + gapPx
             val stepY = cellH + gapPx
+            val edgeThresholdPx = with(density) { 28.dp.toPx() }
+            val canMoveLeft = (pageIndex + 1 < totalWidgetPages) ||
+                (totalWidgetPages < MAX_WIDGET_PAGES && livePageItems.size > 1)
+            val canMoveRight = pageIndex > 0
 
             // Minimal obsidian alignment dots in Edit Mode (no grey grid boxes)
             if (isEditMode) {
@@ -454,6 +490,54 @@ fun CustomizableWidgetGridPage(
                             .shadow(18.dp, shape, ambientColor = Color.Black, spotColor = Color.Black)
                             .clip(shape)
                             .background(Color(0x8C0A0C10))
+                    )
+                }
+
+                // Sleek monochrome left/right edge slide indicators while dragging a widget
+                if (canMoveLeft) {
+                    val leftGlowColor by animateColorAsState(
+                        targetValue = if (edgeHoverDir < 0) ObsidianColors.PureSilver.copy(alpha = 0.88f)
+                        else ObsidianColors.PureSilver.copy(alpha = 0.24f),
+                        animationSpec = tween(140),
+                        label = "widgetLeftEdgeGlow"
+                    )
+                    val leftGlowWidth by animateFloatAsState(
+                        targetValue = if (edgeHoverDir < 0) 7f else 4f,
+                        animationSpec = spring(stiffness = 440f, dampingRatio = 0.82f),
+                        label = "widgetLeftEdgeWidth"
+                    )
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.CenterStart)
+                            .offset(x = (-14).dp)
+                            .width(leftGlowWidth.dp)
+                            .height(120.dp)
+                            .zIndex(12f)
+                            .clip(CircleShape)
+                            .background(leftGlowColor)
+                    )
+                }
+                if (canMoveRight) {
+                    val rightGlowColor by animateColorAsState(
+                        targetValue = if (edgeHoverDir > 0) ObsidianColors.PureSilver.copy(alpha = 0.88f)
+                        else ObsidianColors.PureSilver.copy(alpha = 0.24f),
+                        animationSpec = tween(140),
+                        label = "widgetRightEdgeGlow"
+                    )
+                    val rightGlowWidth by animateFloatAsState(
+                        targetValue = if (edgeHoverDir > 0) 7f else 4f,
+                        animationSpec = spring(stiffness = 440f, dampingRatio = 0.82f),
+                        label = "widgetRightEdgeWidth"
+                    )
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.CenterEnd)
+                            .offset(x = 14.dp)
+                            .width(rightGlowWidth.dp)
+                            .height(120.dp)
+                            .zIndex(12f)
+                            .clip(CircleShape)
+                            .background(rightGlowColor)
                     )
                 }
             }
@@ -659,43 +743,63 @@ fun CustomizableWidgetGridPage(
                                             onTap = { selectedItemId = latestItem.id }
                                         )
                                     }
-                                    .pointerInput(item.id, gridCols, gridRows, stepX, stepY) {
+                                    .pointerInput(item.id, gridCols, gridRows, stepX, stepY, canMoveLeft, canMoveRight) {
                                         var sessionStartItem: PlacedWidgetItem? = null
                                         var sessionBaseItems: List<PlacedWidgetItem> = emptyList()
                                         var lastResolved: List<PlacedWidgetItem>? = null
 
                                         detectDragGestures(
-                                            onDragStart = {
+                                            onDragStart = { startOffset ->
                                                 val cur = latestItem
                                                 sessionStartItem = cur
                                                 sessionBaseItems = latestLiveItems
                                                 lastResolved = latestLiveItems
                                                 dragStartItem = cur
+                                                dragStartPointerLocalX = startOffset.x
+                                                edgeHoverDir = 0
                                                 selectedItemId = cur.id
                                                 activeDragId = cur.id
                                                 dragDeltaPx = Offset.Zero
                                                 previewRect = GridCellRect(cur.col, cur.row, cur.colSpan, cur.rowSpan)
                                             },
                                             onDragCancel = {
+                                                if (activeDragId != sessionStartItem?.id) return@detectDragGestures
                                                 activeDragId = null
                                                 dragStartItem = null
                                                 dragDeltaPx = Offset.Zero
+                                                edgeHoverDir = 0
                                                 previewRect = null
                                                 livePageItems = latestPersistedItems
                                             },
                                             onDragEnd = {
+                                                if (activeDragId != sessionStartItem?.id) return@detectDragGestures
                                                 val finalLayout = lastResolved ?: latestLiveItems
                                                 activeDragId = null
                                                 dragStartItem = null
                                                 dragDeltaPx = Offset.Zero
+                                                edgeHoverDir = 0
                                                 previewRect = null
                                                 livePageItems = finalLayout
                                                 onCommitPageLayout(finalLayout)
                                             }
                                         ) { change, dragAmount ->
                                             change.consume()
-                                            dragDeltaPx += dragAmount
                                             val start = sessionStartItem ?: return@detectDragGestures
+                                            if (activeDragId != start.id) return@detectDragGestures
+                                            dragDeltaPx += dragAmount
+
+                                            val draggedLeftPx = start.col * stepX + dragDeltaPx.x
+                                            val widgetWidthPx = start.colSpan * cellW + (start.colSpan - 1) * gapPx
+                                            val draggedRightPx = draggedLeftPx + widgetWidthPx
+                                            val pointerGridX = start.col * stepX + dragStartPointerLocalX + dragDeltaPx.x
+                                            edgeHoverDir = when {
+                                                canMoveLeft && (pointerGridX <= edgeThresholdPx ||
+                                                    draggedLeftPx <= -edgeThresholdPx * 0.5f) -> -1
+                                                canMoveRight && (pointerGridX >= totalW - edgeThresholdPx ||
+                                                    draggedRightPx >= totalW + edgeThresholdPx * 0.5f) -> 1
+                                                else -> 0
+                                            }
+
                                             val rawColFloat = start.col + dragDeltaPx.x / stepX
                                             val rawRowFloat = start.row + dragDeltaPx.y / stepY
                                             // Directional 0.38-cell nudge threshold makes neighbor swapping feel immediate

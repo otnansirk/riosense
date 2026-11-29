@@ -529,11 +529,15 @@ class GlobalDockOverlayService : Service() {
                     InstalledAppsRepository.launchApp(this, pkg)
                     if (autoHideOnAction) hideTransientDock()
                 }
-                attachDragOutToUnpin(
+                attachDockIconDrag(
                     iconView = iconView,
                     dockContainer = outerRow,
+                    pinnedStrip = pinnedStrip,
+                    isHorizontal = isHorizontal,
+                    originIdx = idx,
                     bitmap = bmp,
                     packageName = pkg,
+                    visiblePinned = pinned,
                     autoHideOnAction = autoHideOnAction
                 )
                 pinnedStrip.addView(iconView)
@@ -585,11 +589,15 @@ class GlobalDockOverlayService : Service() {
         return outerRow
     }
 
-    private fun attachDragOutToUnpin(
+    private fun attachDockIconDrag(
         iconView: ImageView,
         dockContainer: LinearLayout,
+        pinnedStrip: LinearLayout,
+        isHorizontal: Boolean,
+        originIdx: Int,
         bitmap: Bitmap,
         packageName: String,
+        visiblePinned: List<String>,
         autoHideOnAction: Boolean
     ) {
         val touchSlop = ViewConfiguration.get(this).scaledTouchSlop
@@ -604,7 +612,29 @@ class GlobalDockOverlayService : Service() {
         var isDragging = false
         var handedToScroll = false
         var ghostParams: WindowManager.LayoutParams? = null
+        var initialAxisCenters = FloatArray(0)
+        var currentVisualIdx = originIdx
         val dockScreenRect = Rect()
+
+        fun refreshStripMargins() {
+            val count = pinnedStrip.childCount
+            for (i in 0 until count) {
+                val child = pinnedStrip.getChildAt(i)
+                val lp = child.layoutParams as? LinearLayout.LayoutParams ?: continue
+                val trailing = if (i < count - 1) dp(4) else 0
+                if (isHorizontal) {
+                    if (lp.marginEnd != trailing) {
+                        lp.marginEnd = trailing
+                        child.layoutParams = lp
+                    }
+                } else {
+                    if (lp.bottomMargin != trailing) {
+                        lp.bottomMargin = trailing
+                        child.layoutParams = lp
+                    }
+                }
+            }
+        }
 
         fun removeGhost() {
             activeDragGhostView?.let { g ->
@@ -634,6 +664,21 @@ class GlobalDockOverlayService : Service() {
             iconView.parent?.requestDisallowInterceptTouchEvent(true)
             iconView.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
             iconView.alpha = 0.16f
+
+            // Snapshot initial centers along dock axis for stable reorder hit-testing
+            val childCount = pinnedStrip.childCount
+            initialAxisCenters = FloatArray(childCount)
+            val childLoc = IntArray(2)
+            for (i in 0 until childCount) {
+                val child = pinnedStrip.getChildAt(i)
+                child.getLocationOnScreen(childLoc)
+                initialAxisCenters[i] = if (isHorizontal) {
+                    childLoc[0] + child.width / 2f
+                } else {
+                    childLoc[1] + child.height / 2f
+                }
+            }
+            currentVisualIdx = pinnedStrip.indexOfChild(iconView).takeIf { it >= 0 } ?: originIdx
 
             val ghostBg = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
@@ -710,6 +755,24 @@ class GlobalDockOverlayService : Service() {
                             val dockScale = if (outside) 0.96f else 1f
                             dockContainer.scaleX = dockScale
                             dockContainer.scaleY = dockScale
+
+                            if (!outside && initialAxisCenters.isNotEmpty()) {
+                                val axisPos = if (isHorizontal) lastRawX else lastRawY
+                                var targetIdx = 0
+                                for (i in initialAxisCenters.indices) {
+                                    if (i != originIdx && initialAxisCenters[i] < axisPos) {
+                                        targetIdx++
+                                    }
+                                }
+                                val clampedTarget = targetIdx.coerceIn(0, (pinnedStrip.childCount - 1).coerceAtLeast(0))
+                                if (clampedTarget != currentVisualIdx) {
+                                    pinnedStrip.removeView(iconView)
+                                    pinnedStrip.addView(iconView, clampedTarget)
+                                    refreshStripMargins()
+                                    currentVisualIdx = clampedTarget
+                                    iconView.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                }
+                            }
                         }
                         true
                     }
@@ -719,6 +782,7 @@ class GlobalDockOverlayService : Service() {
                     iconView.isPressed = false
                     if (isDragging) {
                         val droppedOutside = isOutsideDock(event.rawX, event.rawY)
+                        val finalIdx = currentVisualIdx
                         removeGhost()
                         isDragging = false
                         if (droppedOutside) {
@@ -729,6 +793,20 @@ class GlobalDockOverlayService : Service() {
                             if (autoHideOnAction) {
                                 hideTransientDock()
                             } else {
+                                rebuildOverlays()
+                            }
+                        } else if (finalIdx != originIdx && finalIdx in visiblePinned.indices) {
+                            val targetPkgAtSlot = visiblePinned[finalIdx]
+                            val mutableAll = currentSettings.pinnedPackages.toMutableList()
+                            val fromAll = mutableAll.indexOf(packageName)
+                            val toAll = mutableAll.indexOf(targetPkgAtSlot)
+                            if (fromAll >= 0 && toAll >= 0 && fromAll != toAll) {
+                                mutableAll.removeAt(fromAll)
+                                mutableAll.add(toAll.coerceIn(0, mutableAll.size), packageName)
+                                currentSettings = currentSettings.copy(pinnedPackages = mutableAll)
+                                RioSensePreferences(this).savePinnedPackagesOnly(mutableAll)
+                            }
+                            if (!autoHideOnAction) {
                                 rebuildOverlays()
                             }
                         }

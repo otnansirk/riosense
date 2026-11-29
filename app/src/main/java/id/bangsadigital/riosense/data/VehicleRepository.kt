@@ -32,7 +32,9 @@ import id.bangsadigital.riosense.model.VoiceButtonStyle
 import id.bangsadigital.riosense.model.VoiceSttMode
 import id.bangsadigital.riosense.model.WelcomeSoundMode
 import id.bangsadigital.riosense.model.WidgetWorkspaceState
+import id.bangsadigital.riosense.model.canPlaceWidget
 import id.bangsadigital.riosense.model.defaultWidgetWorkspace
+import id.bangsadigital.riosense.model.findFirstFreeSlot
 import id.bangsadigital.riosense.model.reconcileAppDrawerSlots
 import id.bangsadigital.riosense.ui.i18n.AppLanguage
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -1606,6 +1608,17 @@ class VehicleRepository(context: Context? = null) {
         }
     }
 
+    fun reorderPinnedDockApp(packageName: String, targetIndex: Int) {
+        updateLauncherSettings { current ->
+            val fromIdx = current.pinnedPackages.indexOf(packageName)
+            if (fromIdx < 0) return@updateLauncherSettings current
+            val mutable = current.pinnedPackages.toMutableList()
+            mutable.removeAt(fromIdx)
+            mutable.add(targetIndex.coerceIn(0, mutable.size), packageName)
+            current.copy(pinnedPackages = mutable)
+        }
+    }
+
     private fun updateWidgetWorkspace(transform: (WidgetWorkspaceState) -> WidgetWorkspaceState) {
         _widgetWorkspace.update { current ->
             val next = transform(current)
@@ -1685,6 +1698,53 @@ class VehicleRepository(context: Context? = null) {
             current.copy(pageCount = nextCount)
         }
         return createdPage
+    }
+
+    fun moveWidgetToPage(
+        widgetId: String,
+        targetPageIndex: Int,
+        gridCols: Int,
+        gridRows: Int,
+        preferredRow: Int = 0
+    ): Int? {
+        val current = _widgetWorkspace.value
+        val moving = current.items.firstOrNull { it.id == widgetId } ?: return null
+        val safeTarget = targetPageIndex.coerceIn(0, MAX_WIDGET_PAGES - 1)
+        if (safeTarget == moving.pageIndex) return safeTarget
+
+        val safeW = moving.colSpan.coerceIn(1, gridCols)
+        val safeH = moving.rowSpan.coerceIn(1, gridRows)
+        val otherItems = current.items.filterNot { it.id == widgetId }
+
+        val clampedPrefRow = preferredRow.coerceIn(0, (gridRows - safeH).coerceAtLeast(0))
+        var targetSlot: Pair<Int, Int>? = null
+        for (c in 0..(gridCols - safeW)) {
+            if (canPlaceWidget(otherItems, safeTarget, null, c, clampedPrefRow, safeW, safeH, gridCols, gridRows)) {
+                targetSlot = c to clampedPrefRow
+                break
+            }
+        }
+        if (targetSlot == null) {
+            targetSlot = findFirstFreeSlot(otherItems, safeTarget, safeW, safeH, gridCols, gridRows)
+        }
+        val placedSlot = targetSlot ?: return null
+
+        val updatedMoving = moving.copy(
+            pageIndex = safeTarget,
+            col = placedSlot.first,
+            row = placedSlot.second,
+            colSpan = safeW,
+            rowSpan = safeH
+        )
+        var finalPage = safeTarget
+        updateWidgetWorkspace { cur ->
+            val compacted = compactWidgetWorkspace(
+                cur.copy(items = cur.items.filterNot { it.id == widgetId } + updatedMoving)
+            )
+            finalPage = compacted.items.firstOrNull { it.id == widgetId }?.pageIndex ?: safeTarget
+            compacted
+        }
+        return finalPage
     }
 
     fun resetWidgetWorkspace(gridCols: Int): List<Int> {
