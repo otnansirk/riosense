@@ -55,6 +55,7 @@ import androidx.compose.ui.unit.sp
 import id.bangsadigital.riosense.model.MaintenanceItem
 import id.bangsadigital.riosense.model.MaintenanceState
 import id.bangsadigital.riosense.model.MaintenanceStatus
+import id.bangsadigital.riosense.model.OdometerSource
 import id.bangsadigital.riosense.model.ServiceRecord
 import id.bangsadigital.riosense.model.formatIdr
 import id.bangsadigital.riosense.ui.i18n.AppLanguage
@@ -86,6 +87,8 @@ fun MaintenanceServiceTabContent(
     onShowRecordFormChange: (Boolean) -> Unit,
     onSelectItem: (String?) -> Unit,
     onUpdateOdometer: (Int) -> Unit,
+    onUseObdOdometer: () -> Unit = {},
+    onKeepGpsOdometer: () -> Unit = {},
     onRemindDaysChange: (Int) -> Unit,
     onRemindKmChange: (Int) -> Unit,
     onLogServiceRecord: (itemId: String, dateMs: Long, odometerKm: Int, costIdr: Long, note: String) -> Unit,
@@ -144,6 +147,8 @@ fun MaintenanceServiceTabContent(
                 maintenance = maintenance,
                 onSelectItem = { onSelectItem(it.id) },
                 onUpdateOdometer = onUpdateOdometer,
+                onUseObdOdometer = onUseObdOdometer,
+                onKeepGpsOdometer = onKeepGpsOdometer,
                 onRemindDaysChange = onRemindDaysChange,
                 onRemindKmChange = onRemindKmChange,
                 onOpenAddForm = { onShowAddFormChange(true) },
@@ -158,6 +163,8 @@ private fun MaintenanceListView(
     maintenance: MaintenanceState,
     onSelectItem: (MaintenanceItem) -> Unit,
     onUpdateOdometer: (Int) -> Unit,
+    onUseObdOdometer: () -> Unit,
+    onKeepGpsOdometer: () -> Unit,
     onRemindDaysChange: (Int) -> Unit,
     onRemindKmChange: (Int) -> Unit,
     onOpenAddForm: () -> Unit,
@@ -166,8 +173,8 @@ private fun MaintenanceListView(
     val s = appStrings()
     val nowMs = System.currentTimeMillis()
     var editingOdometer by remember { mutableStateOf(false) }
-    var odometerInput by remember(maintenance.currentOdometerKm) {
-        mutableStateOf(maintenance.currentOdometerKm.toString())
+    var odometerInput by remember(maintenance.currentOdometerKm, maintenance.odometerSynced) {
+        mutableStateOf(if (maintenance.odometerSynced) maintenance.currentOdometerKm.toString() else "")
     }
 
     val sortedItems = remember(maintenance) {
@@ -234,7 +241,7 @@ private fun MaintenanceListView(
                         editingOdometer = false
                     }
                     CompactActionChip(label = s.cancel) {
-                        odometerInput = maintenance.currentOdometerKm.toString()
+                        odometerInput = if (maintenance.odometerSynced) maintenance.currentOdometerKm.toString() else ""
                         editingOdometer = false
                     }
                 }
@@ -242,7 +249,7 @@ private fun MaintenanceListView(
                 Column(
                     verticalArrangement = Arrangement.spacedBy(1.dp),
                     modifier = Modifier.clickable {
-                        odometerInput = maintenance.currentOdometerKm.toString()
+                        odometerInput = if (maintenance.odometerSynced) maintenance.currentOdometerKm.toString() else ""
                         editingOdometer = true
                     }
                 ) {
@@ -258,6 +265,23 @@ private fun MaintenanceListView(
                             letterSpacing = 0.5.sp,
                             style = compactLabelStyle
                         )
+                        if (!maintenance.odometerSynced) {
+                            Text(
+                                text = s.odoNeedSync,
+                                color = ObsidianColors.AmberCaution,
+                                fontSize = 8.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                style = compactLabelStyle
+                            )
+                        } else {
+                            Text(
+                                text = if (maintenance.odometerSource == OdometerSource.OBD) s.odoSourceObd else s.odoSourceGps,
+                                color = if (maintenance.odometerSource == OdometerSource.OBD) ObsidianColors.EmeraldNominal else ObsidianColors.CobaltAccent,
+                                fontSize = 8.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                style = compactLabelStyle
+                            )
+                        }
                         Text(
                             text = s.edit,
                             color = ObsidianColors.CobaltAccent,
@@ -296,6 +320,44 @@ private fun MaintenanceListView(
                         fontFamily = FontFamily.Monospace,
                         style = compactValueStyle
                     )
+                }
+            }
+        }
+
+        maintenance.pendingObdOdometerKm?.let { pendingObdKm ->
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 3.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(ObsidianColors.ObsidianSubPanel)
+                    .border(0.8.dp, ObsidianColors.ObsidianSubBorder, RoundedCornerShape(8.dp))
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = s.odoConflictTitle,
+                    color = ObsidianColors.PureSilver,
+                    fontSize = 9.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.weight(1f)
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    CompactActionChip(
+                        label = "${s.odoSourceObd} ${String.format("%,d", pendingObdKm)}",
+                        accent = ObsidianColors.EmeraldNominal,
+                        bg = Color(0xFF152820)
+                    ) {
+                        onUseObdOdometer()
+                    }
+                    CompactActionChip(
+                        label = "${s.odoSourceGps} ${String.format("%,d", maintenance.currentOdometerKm)}",
+                        accent = ObsidianColors.CobaltAccent,
+                        bg = ObsidianColors.CobaltSurface
+                    ) {
+                        onKeepGpsOdometer()
+                    }
                 }
             }
         }
@@ -375,8 +437,12 @@ private fun MaintenanceListView(
                         )
                         Spacer(modifier = Modifier.height(2.dp))
                         Text(
-                            text = item.quickSummary(nowMs, maintenance.currentOdometerKm),
-                            color = if (status == MaintenanceStatus.OK) ObsidianColors.DimSilver else statusColor,
+                            text = if (item.isRecorded) {
+                                item.quickSummary(nowMs, maintenance.currentOdometerKm)
+                            } else {
+                                s.serviceNotRecordedYet
+                            },
+                            color = if (!item.isRecorded || status == MaintenanceStatus.OK) ObsidianColors.DimSilver else statusColor,
                             fontSize = 10.sp,
                             fontFamily = FontFamily.Monospace
                         )
@@ -420,6 +486,7 @@ private fun MaintenanceItemDetailView(
     modifier: Modifier = Modifier
 ) {
     val s = appStrings()
+    val isId = LocalAppLanguage.current == AppLanguage.ID
     val nowMs = System.currentTimeMillis()
     val status = item.evaluateStatus(
         nowMs = nowMs,
@@ -427,7 +494,7 @@ private fun MaintenanceItemDetailView(
         remindDaysBefore = maintenance.remindDaysBefore,
         remindKmBefore = maintenance.remindKmBefore
     )
-    val accent = maintenanceStatusColor(status)
+    val accent = if (item.isRecorded) maintenanceStatusColor(status) else ObsidianColors.DimSilver
 
     Column(
         modifier = modifier
@@ -460,7 +527,7 @@ private fun MaintenanceItemDetailView(
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    text = status.label.uppercase(),
+                    text = if (item.isRecorded) status.label.uppercase() else s.serviceNotRecordedYet.uppercase(),
                     color = accent,
                     fontSize = 10.sp,
                     fontWeight = FontWeight.Bold,
@@ -468,8 +535,12 @@ private fun MaintenanceItemDetailView(
                 )
             }
             Text(
-                text = "${item.category} · ${item.quickSummary(nowMs, maintenance.currentOdometerKm)}",
-                color = if (status == MaintenanceStatus.OK) ObsidianColors.DimSilver else accent,
+                text = if (item.isRecorded) {
+                    "${item.category} · ${item.quickSummary(nowMs, maintenance.currentOdometerKm)}"
+                } else {
+                    "${item.category} · ${s.serviceNotRecordedYet}"
+                },
+                color = if (!item.isRecorded || status == MaintenanceStatus.OK) ObsidianColors.DimSilver else accent,
                 fontSize = 10.5.sp
             )
 
@@ -477,14 +548,27 @@ private fun MaintenanceItemDetailView(
             ServiceHairlineDivider()
             ServiceMetaRow(
                 s.lastService,
-                "${formatDateOnly(item.lastServiceDateMs)} · ${String.format("%,d", item.lastServiceOdometerKm)} km"
+                if (item.isRecorded) {
+                    "${formatDateOnly(item.lastServiceDateMs)} · ${String.format("%,d", item.lastServiceOdometerKm)} km"
+                } else {
+                    "—"
+                }
             )
             ServiceHairlineDivider()
             ServiceMetaRow(
                 s.nextDue,
-                buildString {
-                    append(item.nextDueDateMs()?.let { formatDateOnly(it) } ?: "-")
-                    item.nextDueOdometerKm()?.let { append(" · ${String.format("%,d", it)} km") }
+                if (item.isRecorded) {
+                    buildString {
+                        append(item.nextDueDateMs()?.let { formatDateOnly(it) } ?: "-")
+                        item.nextDueOdometerKm()?.let { append(" · ${String.format("%,d", it)} km") }
+                    }
+                } else {
+                    buildString {
+                        if (item.intervalMonths > 0) append("${item.intervalMonths} ${if (isId) "bln" else "m"}")
+                        if (item.intervalMonths > 0 && item.intervalKm > 0) append(" / ")
+                        if (item.intervalKm > 0) append("${String.format("%,d", item.intervalKm)} km")
+                        if (isEmpty()) append("-")
+                    }
                 }
             )
             ServiceHairlineDivider()

@@ -15,12 +15,12 @@ import id.bangsadigital.riosense.model.LauncherSettings
 import id.bangsadigital.riosense.model.MAX_WIDGET_PAGES
 import id.bangsadigital.riosense.model.MaintenanceItem
 import id.bangsadigital.riosense.model.MaintenanceState
+import id.bangsadigital.riosense.model.OdometerSource
 import id.bangsadigital.riosense.model.PlacedWidgetItem
 import id.bangsadigital.riosense.model.ServiceRecord
 import id.bangsadigital.riosense.model.TopBarBrandLogo
 import id.bangsadigital.riosense.model.TripRecord
 import id.bangsadigital.riosense.model.TripRoutePoint
-import id.bangsadigital.riosense.model.TripSampleSeeder
 import id.bangsadigital.riosense.model.VehicleTelemetry
 import id.bangsadigital.riosense.model.VoiceButtonStyle
 import id.bangsadigital.riosense.model.VoiceSttMode
@@ -59,11 +59,12 @@ class RioSensePreferences(context: Context) {
         private const val KEY_TRIP_RECORDING_ENABLED = "trip_recording_enabled"
         private const val KEY_TOP_BAR_BRAND_LOGO = "top_bar_brand_logo"
         private const val KEY_ROAD_EFFECT_ENABLED = "road_effect_enabled"
-        private const val KEY_TRIP_SEEDED_V2 = "trip_showcase_seeded_v2"
         private const val KEY_APP_LANGUAGE = "app_language"
 
         private const val KEY_ODOMETER_KM = "maintenance_odometer_km"
         private const val KEY_ODOMETER_FRACTION_KM = "maintenance_odometer_fraction_km"
+        private const val KEY_ODOMETER_SYNCED = "maintenance_odometer_synced"
+        private const val KEY_ODOMETER_SOURCE = "maintenance_odometer_source"
         private const val KEY_REMIND_DAYS = "maintenance_remind_days"
         private const val KEY_REMIND_KM = "maintenance_remind_km"
         private const val KEY_MAINTENANCE_ITEMS = "maintenance_items_json"
@@ -201,6 +202,17 @@ class RioSensePreferences(context: Context) {
 
     fun loadMaintenanceState(): MaintenanceState {
         val odometer = prefs.getInt(KEY_ODOMETER_KM, MaintenanceState.DEFAULT_ODOMETER_KM)
+        val odometerSynced = prefs.getBoolean(KEY_ODOMETER_SYNCED, odometer > 0)
+        val odometerSource = if (!odometerSynced) {
+            OdometerSource.UNSYNCED
+        } else {
+            runCatching {
+                OdometerSource.valueOf(
+                    prefs.getString(KEY_ODOMETER_SOURCE, OdometerSource.MANUAL_GPS.name)
+                        ?: OdometerSource.MANUAL_GPS.name
+                )
+            }.getOrDefault(OdometerSource.MANUAL_GPS)
+        }
         val remindDays = prefs.getInt(KEY_REMIND_DAYS, MaintenanceState.DEFAULT_REMIND_DAYS_BEFORE)
         val remindKm = prefs.getInt(KEY_REMIND_KM, MaintenanceState.DEFAULT_REMIND_KM_BEFORE)
         val rawJson = prefs.getString(KEY_MAINTENANCE_ITEMS, null)
@@ -209,6 +221,8 @@ class RioSensePreferences(context: Context) {
             val defaults = MaintenanceState.defaultKiaRioItems(baseOdometerKm = odometer)
             val initialState = MaintenanceState(
                 currentOdometerKm = odometer,
+                odometerSynced = odometerSynced,
+                odometerSource = odometerSource,
                 remindDaysBefore = remindDays,
                 remindKmBefore = remindKm,
                 items = defaults
@@ -238,6 +252,8 @@ class RioSensePreferences(context: Context) {
                 saveMaintenanceState(
                     MaintenanceState(
                         currentOdometerKm = odometer,
+                        odometerSynced = odometerSynced,
+                        odometerSource = odometerSource,
                         remindDaysBefore = remindDays,
                         remindKmBefore = remindKm,
                         items = upgraded
@@ -251,6 +267,8 @@ class RioSensePreferences(context: Context) {
 
         return MaintenanceState(
             currentOdometerKm = odometer,
+            odometerSynced = odometerSynced,
+            odometerSource = odometerSource,
             remindDaysBefore = remindDays,
             remindKmBefore = remindKm,
             items = items
@@ -285,6 +303,8 @@ class RioSensePreferences(context: Context) {
         }
         prefs.edit()
             .putInt(KEY_ODOMETER_KM, state.currentOdometerKm)
+            .putBoolean(KEY_ODOMETER_SYNCED, state.odometerSynced)
+            .putString(KEY_ODOMETER_SOURCE, state.odometerSource.name)
             .putInt(KEY_REMIND_DAYS, state.remindDaysBefore)
             .putInt(KEY_REMIND_KM, state.remindKmBefore)
             .putString(KEY_MAINTENANCE_ITEMS, arr.toString())
@@ -338,14 +358,10 @@ class RioSensePreferences(context: Context) {
 
     fun loadTripHistory(): List<TripRecord> {
         val file = tripHistoryFile
-        val alreadySeeded = prefs.getBoolean(KEY_TRIP_SEEDED_V2, false)
         if (!file.exists()) {
-            val defaults = TripSampleSeeder.defaultShowcaseTrips()
-            saveTripHistory(defaults)
-            prefs.edit().putBoolean(KEY_TRIP_SEEDED_V2, true).apply()
-            return defaults
+            return emptyList()
         }
-        val parsed = runCatching {
+        return runCatching {
             val raw = file.readText(Charsets.UTF_8)
             val arr = JSONArray(raw)
             buildList {
@@ -388,14 +404,6 @@ class RioSensePreferences(context: Context) {
                 }
             }.sortedByDescending { it.startTimeMs }
         }.getOrDefault(emptyList())
-
-        if (parsed.isEmpty() && !alreadySeeded) {
-            val defaults = TripSampleSeeder.defaultShowcaseTrips()
-            saveTripHistory(defaults)
-            prefs.edit().putBoolean(KEY_TRIP_SEEDED_V2, true).apply()
-            return defaults
-        }
-        return parsed
     }
 
     fun saveTripHistory(trips: List<TripRecord>) {

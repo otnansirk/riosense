@@ -104,8 +104,8 @@ class MainActivity : ComponentActivity() {
         voiceCommandController = VoiceCommandController(applicationContext) { transcript, usedOfflineStt ->
             handleVoiceTranscript(transcript, usedOfflineStt)
         }
-        tripGpsTracker = TripGpsTracker(applicationContext) { point ->
-            vehicleRepository.recordGpsRoutePoint(point)
+        tripGpsTracker = TripGpsTracker(applicationContext) { point, deltaKm ->
+            vehicleRepository.recordGpsUpdate(point, deltaKm)
         }
         appWidgetController = RioSenseAppWidgetController(this)
 
@@ -165,10 +165,13 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-            // Track offline GPS breadcrumbs automatically while a trip is active and enabled
+            // Track offline GPS breadcrumbs & GPS ODO accumulation automatically when needed
             val activeTrip by vehicleRepository.activeTrip.collectAsState()
-            LaunchedEffect(activeTrip != null, telemetry.tripRecordingEnabled) {
-                if (activeTrip != null && telemetry.tripRecordingEnabled) {
+            val maintenance by vehicleRepository.maintenance.collectAsState()
+            val needsGpsTracking = (activeTrip != null && telemetry.tripRecordingEnabled) ||
+                (!telemetry.obdConnected && maintenance.odometerSynced)
+            LaunchedEffect(needsGpsTracking) {
+                if (needsGpsTracking) {
                     tripGpsTracker.startTracking()
                 } else {
                     tripGpsTracker.stopTracking()

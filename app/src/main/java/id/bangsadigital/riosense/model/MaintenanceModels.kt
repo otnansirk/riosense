@@ -15,6 +15,15 @@ enum class MaintenanceStatus(val label: String) {
 }
 
 /**
+ * Tracks how the vehicle odometer is currently synchronized.
+ */
+enum class OdometerSource {
+    UNSYNCED,
+    MANUAL_GPS,
+    OBD
+}
+
+/**
  * A single permanent service history entry for a fast-moving part.
  */
 data class ServiceRecord(
@@ -39,6 +48,9 @@ data class MaintenanceItem(
     val isCustom: Boolean = false,
     val history: List<ServiceRecord> = emptyList()
 ) {
+    val isRecorded: Boolean
+        get() = lastServiceDateMs > 0L || history.isNotEmpty()
+
     val totalCostIdr: Long
         get() = history.sumOf { it.costIdr }
 
@@ -46,7 +58,7 @@ data class MaintenanceItem(
         get() = history.firstOrNull()?.note.orEmpty()
 
     fun nextDueDateMs(): Long? {
-        if (intervalMonths <= 0) return null
+        if (!isRecorded || intervalMonths <= 0) return null
         val cal = Calendar.getInstance()
         cal.timeInMillis = lastServiceDateMs
         cal.add(Calendar.MONTH, intervalMonths)
@@ -64,7 +76,7 @@ data class MaintenanceItem(
     }
 
     fun nextDueOdometerKm(): Int? =
-        if (intervalKm > 0) lastServiceOdometerKm + intervalKm else null
+        if (isRecorded && intervalKm > 0 && lastServiceOdometerKm > 0) lastServiceOdometerKm + intervalKm else null
 
     fun kmRemaining(currentOdometerKm: Int): Int? {
         val dueKm = nextDueOdometerKm() ?: return null
@@ -77,6 +89,7 @@ data class MaintenanceItem(
         remindDaysBefore: Int,
         remindKmBefore: Int
     ): MaintenanceStatus {
+        if (!isRecorded) return MaintenanceStatus.OK
         val daysLeft = daysRemaining(nowMs)
         val kmLeft = kmRemaining(currentOdometerKm)
 
@@ -92,6 +105,7 @@ data class MaintenanceItem(
     }
 
     fun quickSummary(nowMs: Long, currentOdometerKm: Int): String {
+        if (!isRecorded) return "Not recorded yet"
         val parts = buildList {
             daysRemaining(nowMs)?.let { d ->
                 when {
@@ -117,6 +131,9 @@ data class MaintenanceItem(
  */
 data class MaintenanceState(
     val currentOdometerKm: Int = DEFAULT_ODOMETER_KM,
+    val odometerSynced: Boolean = false,
+    val odometerSource: OdometerSource = OdometerSource.UNSYNCED,
+    val pendingObdOdometerKm: Int? = null,
     val remindDaysBefore: Int = DEFAULT_REMIND_DAYS_BEFORE,
     val remindKmBefore: Int = DEFAULT_REMIND_KM_BEFORE,
     val items: List<MaintenanceItem> = emptyList()
@@ -125,7 +142,7 @@ data class MaintenanceState(
         get() = items.sumOf { it.totalCostIdr }
 
     companion object {
-        const val DEFAULT_ODOMETER_KM = 85_000
+        const val DEFAULT_ODOMETER_KM = 0
         const val DEFAULT_REMIND_DAYS_BEFORE = 7
         const val DEFAULT_REMIND_KM_BEFORE = 500
 
@@ -148,151 +165,94 @@ data class MaintenanceState(
         }
 
         /**
-         * Recommended Kia Rio UB (2012–2016) fast-moving maintenance schedule.
+         * Recommended Kia Rio UB (2012–2016) fast-moving maintenance schedule templates.
+         * Initialized with empty service history and 0 cost for clean fresh installs.
          */
+        @Suppress("UNUSED_PARAMETER")
         fun defaultKiaRioItems(
             nowMs: Long = System.currentTimeMillis(),
             baseOdometerKm: Int = DEFAULT_ODOMETER_KM
         ): List<MaintenanceItem> {
-            fun monthsAgo(months: Int, extraDays: Int = 0): Long {
-                val cal = Calendar.getInstance()
-                cal.timeInMillis = nowMs
-                cal.add(Calendar.MONTH, -months)
-                cal.add(Calendar.DAY_OF_YEAR, -extraDays)
-                return cal.timeInMillis
-            }
-
-            fun buildItem(
+            fun templateItem(
                 id: String,
                 name: String,
                 category: String,
-                dateMs: Long,
-                odoKm: Int,
                 intervalMonths: Int,
-                intervalKm: Int,
-                sampleCostIdr: Long = 0L,
-                sampleNote: String = ""
-            ): MaintenanceItem {
-                val clampedOdo = odoKm.coerceAtLeast(0)
-                return MaintenanceItem(
-                    id = id,
-                    name = name,
-                    category = category,
-                    lastServiceDateMs = dateMs,
-                    lastServiceOdometerKm = clampedOdo,
-                    intervalMonths = intervalMonths,
-                    intervalKm = intervalKm,
-                    history = listOf(
-                        ServiceRecord(
-                            id = "${id}_init",
-                            dateMs = dateMs,
-                            odometerKm = clampedOdo,
-                            costIdr = sampleCostIdr,
-                            note = sampleNote
-                        )
-                    )
-                )
-            }
+                intervalKm: Int
+            ): MaintenanceItem = MaintenanceItem(
+                id = id,
+                name = name,
+                category = category,
+                lastServiceDateMs = 0L,
+                lastServiceOdometerKm = 0,
+                intervalMonths = intervalMonths,
+                intervalKm = intervalKm,
+                history = emptyList()
+            )
 
             return listOf(
-                buildItem(
+                templateItem(
                     id = "engine_oil",
                     name = "Engine Oil & Filter",
                     category = "Engine",
-                    dateMs = monthsAgo(5, 25),
-                    odoKm = baseOdometerKm - 9650,
                     intervalMonths = 6,
-                    intervalKm = 10000,
-                    sampleCostIdr = 550_000L,
-                    sampleNote = "Shell Helix HX7 10W-40 + OEM Oil Filter"
+                    intervalKm = 10000
                 ),
-                buildItem(
+                templateItem(
                     id = "air_cabin_filter",
                     name = "Air & Cabin Filter",
                     category = "Intake / AC",
-                    dateMs = monthsAgo(6),
-                    odoKm = baseOdometerKm - 5200,
                     intervalMonths = 12,
-                    intervalKm = 20000,
-                    sampleCostIdr = 220_000L,
-                    sampleNote = "OEM Air Filter + Carbon Cabin Filter"
+                    intervalKm = 20000
                 ),
-                buildItem(
+                templateItem(
                     id = "ac_service",
                     name = "AC Service & Flushing",
                     category = "AC",
-                    dateMs = monthsAgo(8),
-                    odoKm = baseOdometerKm - 7000,
                     intervalMonths = 12,
-                    intervalKm = 20000,
-                    sampleCostIdr = 450_000L,
-                    sampleNote = "Evaporator cleaning & Freon R134a top-up"
+                    intervalKm = 20000
                 ),
-                buildItem(
+                templateItem(
                     id = "coolant",
                     name = "Engine Coolant",
                     category = "Cooling",
-                    dateMs = monthsAgo(12),
-                    odoKm = baseOdometerKm - 12000,
                     intervalMonths = 24,
-                    intervalKm = 40000,
-                    sampleCostIdr = 180_000L,
-                    sampleNote = "Prestone Long-Life Coolant"
+                    intervalKm = 40000
                 ),
-                buildItem(
+                templateItem(
                     id = "battery",
                     name = "Battery / Accu",
                     category = "Electrical",
-                    dateMs = monthsAgo(14),
-                    odoKm = baseOdometerKm - 14000,
                     intervalMonths = 24,
-                    intervalKm = 0,
-                    sampleCostIdr = 950_000L,
-                    sampleNote = "GS Astra MF NS60L"
+                    intervalKm = 0
                 ),
-                buildItem(
+                templateItem(
                     id = "tire_rotation",
                     name = "Tire Rotation, Spooring & Balancing",
                     category = "Tires / Alignment",
-                    dateMs = monthsAgo(4, 10),
-                    odoKm = baseOdometerKm - 4200,
                     intervalMonths = 6,
-                    intervalKm = 10000,
-                    sampleCostIdr = 250_000L,
-                    sampleNote = "FWD cross rotation + 4-wheel balancing & 3D spooring"
+                    intervalKm = 10000
                 ),
-                buildItem(
+                templateItem(
                     id = "tires",
                     name = "Tires (Replacement)",
                     category = "Tires",
-                    dateMs = monthsAgo(18),
-                    odoKm = baseOdometerKm - 18000,
                     intervalMonths = 48,
-                    intervalKm = 50000,
-                    sampleCostIdr = 3_200_000L,
-                    sampleNote = "4x Bridgestone Turanza 195/55 R16"
+                    intervalKm = 50000
                 ),
-                buildItem(
+                templateItem(
                     id = "brake_pads",
                     name = "Brake Pads & Fluid",
                     category = "Brakes",
-                    dateMs = monthsAgo(10),
-                    odoKm = baseOdometerKm - 10000,
                     intervalMonths = 24,
-                    intervalKm = 40000,
-                    sampleCostIdr = 650_000L,
-                    sampleNote = "Bendix Front Pads + DOT 4 Brake Fluid"
+                    intervalKm = 40000
                 ),
-                buildItem(
+                templateItem(
                     id = "trans_oil_plugs",
                     name = "6MT Gear Oil & Spark Plugs",
                     category = "Drivetrain",
-                    dateMs = monthsAgo(12),
-                    odoKm = baseOdometerKm - 12000,
                     intervalMonths = 24,
-                    intervalKm = 40000,
-                    sampleCostIdr = 520_000L,
-                    sampleNote = "MTF 75W-85 + 4x NGK Iridium"
+                    intervalKm = 40000
                 )
             )
         }

@@ -168,13 +168,13 @@ data class VehicleTelemetry(
         get() = speedKmh > 3 && doors.anyDoorOpen
 
     val isCoolantOverheat: Boolean
-        get() = coolantTempC >= coolantOverheatThresholdC
+        get() = obdConnected && coolantTempC >= coolantOverheatThresholdC
 
     val isBatteryLow: Boolean
-        get() = batteryVoltage <= batteryLowThresholdV
+        get() = obdConnected && batteryVoltage > 0f && batteryVoltage <= batteryLowThresholdV
 
     val isBatteryHigh: Boolean
-        get() = batteryVoltage >= batteryHighThresholdV
+        get() = obdConnected && batteryVoltage >= batteryHighThresholdV
 
     val isBatteryAlert: Boolean
         get() = isBatteryLow || isBatteryHigh

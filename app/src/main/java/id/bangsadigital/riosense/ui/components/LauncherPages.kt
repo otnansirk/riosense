@@ -134,6 +134,7 @@ import id.bangsadigital.riosense.model.DockSize
 import id.bangsadigital.riosense.model.InstalledAppInfo
 import id.bangsadigital.riosense.model.LauncherSettings
 import id.bangsadigital.riosense.model.MaintenanceState
+import id.bangsadigital.riosense.model.OdometerSource
 import id.bangsadigital.riosense.model.ResolvedAppDrawerItem
 import id.bangsadigital.riosense.model.VehicleTelemetry
 import id.bangsadigital.riosense.ui.i18n.AppLanguage
@@ -325,6 +326,8 @@ fun LauncherWidgetsPage(
                     telemetry = telemetry,
                     dueCount = dueCount,
                     odoText = odoText,
+                    odometerSynced = maintenance.odometerSynced,
+                    odometerSource = maintenance.odometerSource,
                     s = s,
                     onOpenControlsTab = onOpenControlsTab,
                     modifier = Modifier
@@ -730,6 +733,8 @@ internal fun RioSenseVehicleWidgetCard(
     telemetry: VehicleTelemetry,
     dueCount: Int,
     odoText: String,
+    odometerSynced: Boolean = true,
+    odometerSource: OdometerSource = OdometerSource.OBD,
     s: AppStrings,
     onOpenControlsTab: (ControlsTab) -> Unit,
     modifier: Modifier = Modifier
@@ -758,7 +763,7 @@ internal fun RioSenseVehicleWidgetCard(
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             DotMatrixText(
-                                text = odoText,
+                                text = if (odometerSynced) odoText else "0",
                                 dotSize = if (showInlineMetrics) 2.4.dp else 2.0.dp,
                                 dotGap = 0.9.dp,
                                 charGap = 2.8.dp,
@@ -770,6 +775,21 @@ internal fun RioSenseVehicleWidgetCard(
                                 fontSize = 10.sp,
                                 fontWeight = FontWeight.Medium
                             )
+                            if (!odometerSynced) {
+                                Text(
+                                    text = s.odoNeedSync.uppercase(),
+                                    color = ObsidianColors.AmberCaution,
+                                    fontSize = 8.5.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            } else {
+                                Text(
+                                    text = if (odometerSource == OdometerSource.OBD) s.odoSourceObd else s.odoSourceGps,
+                                    color = if (odometerSource == OdometerSource.OBD) ObsidianColors.EmeraldNominal else ObsidianColors.CobaltAccent,
+                                    fontSize = 8.5.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
                         }
                     }
 
@@ -777,13 +797,13 @@ internal fun RioSenseVehicleWidgetCard(
                         Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                             BorderlessTelemetryMetric(
                                 label = s.coolant.uppercase(),
-                                value = "${telemetry.coolantTempC}°C",
-                                accent = if (telemetry.isCoolantOverheat) ObsidianColors.CrimsonAlert else ObsidianColors.EmeraldNominal
+                                value = if (telemetry.obdConnected) "${telemetry.coolantTempC}°C" else "--°C",
+                                accent = if (telemetry.isCoolantOverheat) ObsidianColors.CrimsonAlert else if (telemetry.obdConnected) ObsidianColors.EmeraldNominal else ObsidianColors.DimSilver
                             )
                             BorderlessTelemetryMetric(
                                 label = s.battery.uppercase(),
-                                value = String.format("%.1fV", telemetry.batteryVoltage),
-                                accent = if (telemetry.isBatteryAlert) ObsidianColors.CrimsonAlert else ObsidianColors.PureSilver
+                                value = if (telemetry.obdConnected) String.format("%.1fV", telemetry.batteryVoltage) else "--V",
+                                accent = if (telemetry.isBatteryAlert) ObsidianColors.CrimsonAlert else if (telemetry.obdConnected) ObsidianColors.PureSilver else ObsidianColors.DimSilver
                             )
                             BorderlessTelemetryMetric(
                                 label = s.serviceTitle.uppercase(),
@@ -802,12 +822,12 @@ internal fun RioSenseVehicleWidgetCard(
                     ) {
                         BorderlessTelemetryMetric(
                             label = s.coolant.uppercase(),
-                            value = "${telemetry.coolantTempC}°C",
-                            accent = if (telemetry.isCoolantOverheat) ObsidianColors.CrimsonAlert else ObsidianColors.EmeraldNominal
+                            value = if (telemetry.obdConnected) "${telemetry.coolantTempC}°C" else "--°C",
+                            accent = if (telemetry.isCoolantOverheat) ObsidianColors.CrimsonAlert else if (telemetry.obdConnected) ObsidianColors.EmeraldNominal else ObsidianColors.DimSilver
                         )
                         BorderlessTelemetryMetric(
                             label = s.battery.uppercase(),
-                            value = String.format("%.1fV", telemetry.batteryVoltage),
+                            value = if (telemetry.obdConnected) String.format("%.1fV", telemetry.batteryVoltage) else "--V",
                             accent = if (telemetry.isBatteryAlert) ObsidianColors.CrimsonAlert else ObsidianColors.PureSilver
                         )
                     }

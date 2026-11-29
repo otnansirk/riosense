@@ -375,7 +375,7 @@ fun RightEngineTelemetryPanel(
                     fontSize = 10.sp
                 )
                 Text(
-                    text = "${telemetry.coolantTempC}°C",
+                    text = if (telemetry.obdConnected) "${telemetry.coolantTempC}°C" else "--°C",
                     color = if (telemetry.isCoolantOverheat) ObsidianColors.CrimsonAlert else ObsidianColors.PureSilver,
                     fontSize = 11.sp,
                     fontWeight = FontWeight.SemiBold
@@ -387,7 +387,7 @@ fun RightEngineTelemetryPanel(
                     fontSize = 10.sp
                 )
                 Text(
-                    text = "${String.format("%.1f", telemetry.batteryVoltage)}V",
+                    text = if (telemetry.obdConnected) "${String.format("%.1f", telemetry.batteryVoltage)}V" else "--V",
                     color = if (telemetry.isBatteryAlert) ObsidianColors.CrimsonAlert else ObsidianColors.PureSilver,
                     fontSize = 11.sp,
                     fontWeight = FontWeight.SemiBold
@@ -395,7 +395,11 @@ fun RightEngineTelemetryPanel(
             }
 
             // Hairline Coolant Progress Bar
-            val progress = ((telemetry.coolantTempC - 40f) / 90f).coerceIn(0.05f, 1f)
+            val progress = if (telemetry.obdConnected) {
+                ((telemetry.coolantTempC - 40f) / 90f).coerceIn(0.05f, 1f)
+            } else {
+                0f
+            }
             Box(
                 modifier = Modifier
                     .fillMaxWidth()

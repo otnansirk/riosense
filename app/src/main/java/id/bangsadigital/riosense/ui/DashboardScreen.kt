@@ -78,6 +78,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
@@ -1774,6 +1775,7 @@ fun RioSenseDashboardScreen(
                     onApplyAlertPreset = { repository.applyAlertShowcasePreset() },
                     onSimulateEngineStart = { repository.simulateEngineStart() },
                     onSimulateEngineOff = { repository.simulateEngineOff() },
+                    onSimulateObdOdometer = { repository.simulateObdOdometerSignal() },
                     onInjectDtc = { code -> repository.injectSimulatedDtc(code) },
                     onClose = { showSimulatorDrawer = false },
                     modifier = Modifier.clickable(enabled = false) {}
@@ -1858,6 +1860,8 @@ fun RioSenseDashboardScreen(
                     onClearErrorLogs = { repository.clearErrorLogs() },
                     onClearActivityLogs = { repository.clearActivityLogs() },
                     onUpdateOdometer = { km -> repository.updateOdometerKm(km) },
+                    onUseObdOdometer = { repository.resolveOdometerConflictUseObd() },
+                    onKeepGpsOdometer = { repository.resolveOdometerConflictKeepGps() },
                     onRemindDaysChange = { days -> repository.setMaintenanceRemindDays(days) },
                     onRemindKmChange = { km -> repository.setMaintenanceRemindKm(km) },
                     onLogServiceRecord = { id, dateMs, odoKm, costIdr, note ->
@@ -1885,6 +1889,103 @@ fun RioSenseDashboardScreen(
                     onClose = { showControlsDrawer = false },
                     modifier = Modifier.clickable(enabled = false) {}
                 )
+            }
+        }
+
+        // 6. OBD-II vs GPS ODOMETER ACCURACY PICKER MODAL (Shown when both sources differ)
+        maintenance.pendingObdOdometerKm?.let { obdOdoKm ->
+            val modalShape = RoundedCornerShape(18.dp)
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.72f))
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null
+                    ) {}
+                    .padding(
+                        start = dockInsetStart,
+                        top = dockInsetTop,
+                        end = dockInsetEnd,
+                        bottom = dockInsetBottom
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth(0.56f)
+                        .clip(modalShape)
+                        .background(Color(0xF711141C))
+                        .border(1.dp, ObsidianColors.ObsidianSubBorder, modalShape)
+                        .padding(20.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Text(
+                        text = s.odoConflictTitle,
+                        color = ObsidianColors.PureSilver,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        text = s.odoConflictSubtitle,
+                        color = ObsidianColors.MutedSilver,
+                        fontSize = 11.5.sp
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(Color(0xFF152820))
+                                .border(1.dp, ObsidianColors.EmeraldNominal.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
+                                .clickable { repository.resolveOdometerConflictUseObd() }
+                                .padding(horizontal = 12.dp, vertical = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = s.odoUseObdBtn,
+                                color = ObsidianColors.EmeraldNominal,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = "${String.format("%,d", obdOdoKm)} km",
+                                color = ObsidianColors.PureSilver,
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.Bold,
+                                fontFamily = FontFamily.Monospace
+                            )
+                        }
+
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(ObsidianColors.CobaltSurface)
+                                .border(1.dp, ObsidianColors.CobaltAccent.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
+                                .clickable { repository.resolveOdometerConflictKeepGps() }
+                                .padding(horizontal = 12.dp, vertical = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = s.odoKeepGpsBtn,
+                                color = ObsidianColors.CobaltAccent,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = "${String.format("%,d", maintenance.currentOdometerKm)} km",
+                                color = ObsidianColors.PureSilver,
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.Bold,
+                                fontFamily = FontFamily.Monospace
+                            )
+                        }
+                    }
+                }
             }
         }
     }

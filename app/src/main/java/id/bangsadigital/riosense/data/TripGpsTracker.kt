@@ -19,7 +19,7 @@ import kotlin.math.roundToInt
  */
 class TripGpsTracker(
     private val context: Context,
-    private val onPointCaptured: (TripRoutePoint) -> Unit
+    private val onPointCaptured: (TripRoutePoint, Float) -> Unit
 ) {
     private val locationManager =
         context.applicationContext.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
@@ -33,6 +33,12 @@ class TripGpsTracker(
             val prev = lastLocation
             if (prev != null && prev.distanceTo(location) < 18f) return
 
+            val deltaKm = if (prev != null) {
+                val km = prev.distanceTo(location) / 1000f
+                if (km in 0.01f..2.0f) km else 0f
+            } else {
+                0f
+            }
             lastLocation = location
             val speedKmh = if (location.hasSpeed()) {
                 (location.speed * 3.6f).roundToInt().coerceIn(0, 220)
@@ -42,7 +48,8 @@ class TripGpsTracker(
                     lat = location.latitude,
                     lng = location.longitude,
                     speedKmh = speedKmh
-                )
+                ),
+                deltaKm
             )
         }
 

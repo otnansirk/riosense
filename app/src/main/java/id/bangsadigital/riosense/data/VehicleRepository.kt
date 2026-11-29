@@ -22,6 +22,7 @@ import id.bangsadigital.riosense.model.ObdActivityEntry
 import id.bangsadigital.riosense.model.ObdDirection
 import id.bangsadigital.riosense.model.ObdErrorEntry
 import id.bangsadigital.riosense.model.ObdErrorSeverity
+import id.bangsadigital.riosense.model.OdometerSource
 import id.bangsadigital.riosense.model.PlacedWidgetItem
 import id.bangsadigital.riosense.model.TireInfo
 import id.bangsadigital.riosense.model.TpmsState
@@ -46,6 +47,7 @@ import kotlinx.coroutines.flow.update
 import java.util.UUID
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
+import kotlin.math.abs
 
 class VehicleRepository(context: Context? = null) {
 
@@ -58,25 +60,21 @@ class VehicleRepository(context: Context? = null) {
     private val idSeq = AtomicLong(1L)
     private var pollingCycleIndex = 0
     private var accumulatedTripKm = prefs?.loadOdometerFractionKm() ?: 0.0
+    private var dismissedConflictObdKm: Int? = null
 
-    // Initial showcase state merged with persisted user settings & paint finish
+    // Clean fresh-install standby state (0 km/h, 0 RPM, no fake alerts until OBD or Simulator connects)
     private val _telemetry = MutableStateFlow(
         VehicleTelemetry(
-            speedKmh = 45,
-            rpm = 2400,
-            coolantTempC = 88,
-            batteryVoltage = 14.2f,
-            gear = "3",
-            centralLocked = false,
-            doors = DoorState(rearRightOpen = true),
-            tpms = TpmsState(
-                frontLeft = TireInfo("FL", "Front Left", 32.0f, 34),
-                frontRight = TireInfo("FR", "Front Right", 32.0f, 35),
-                rearLeft = TireInfo("RL", "Rear Left", 22.0f, 41),
-                rearRight = TireInfo("RR", "Rear Right", 31.0f, 34)
-            ),
+            speedKmh = 0,
+            rpm = 0,
+            coolantTempC = 0,
+            batteryVoltage = 0f,
+            gear = "N",
+            centralLocked = true,
+            doors = DoorState(),
+            tpmsSignalAvailable = false,
             paintColor = KiaRioPaintColor.SNOW_WHITE_PEARL,
-            obdConnected = true,
+            obdConnected = false,
             simulatorMode = true
         ).let { base ->
             prefs?.loadPersistedTelemetryOverrides(base) ?: base
@@ -117,7 +115,7 @@ class VehicleRepository(context: Context? = null) {
     val engineStartEventTick: StateFlow<Long> = _engineStartEventTick.asStateFlow()
 
     private val _tripHistory = MutableStateFlow<List<TripRecord>>(
-        prefs?.loadTripHistory() ?: TripSampleSeeder.defaultShowcaseTrips()
+        prefs?.loadTripHistory() ?: emptyList()
     )
     val tripHistory: StateFlow<List<TripRecord>> = _tripHistory.asStateFlow()
 
@@ -145,7 +143,6 @@ class VehicleRepository(context: Context? = null) {
     private var pinnedPackagesPrefListener: SharedPreferences.OnSharedPreferenceChangeListener? = null
 
     init {
-        seedInitialObdLogs()
         pinnedPackagesPrefListener = prefs?.registerPinnedPackagesListener { latestPinned ->
             _launcherSettings.update { current ->
                 if (current.pinnedPackages == latestPinned) current
@@ -168,113 +165,6 @@ class VehicleRepository(context: Context? = null) {
 
     private fun currentSourceLabel(state: VehicleTelemetry = _telemetry.value): String =
         if (state.simulatorMode) "Simulator" else "USB OBD-II"
-
-    private fun seedInitialObdLogs() {
-        val now = System.currentTimeMillis()
-        val src = currentSourceLabel()
-
-        // Seed initial ELM327 / CAN-Bus handshake & first telemetry poll
-        val initEntries = listOf(
-            ObdActivityEntry(
-                id = idSeq.getAndIncrement(),
-                timestampMs = now - 4200L,
-                direction = ObdDirection.TX,
-                pid = "ATSP6",
-                parameterName = "Select CAN Protocol",
-                quickValue = "ISO 15765-4 (500 kbps)",
-                ecuHeader = "ELM327",
-                rawFrame = "ATSP6",
-                decodedDetail = "Configure adapter for Kia Rio UB C-CAN 11-bit 500 kbaud bus.",
-                formula = "AT Command -> OK",
-                source = src
-            ),
-            ObdActivityEntry(
-                id = idSeq.getAndIncrement(),
-                timestampMs = now - 4120L,
-                direction = ObdDirection.RX,
-                pid = "ATSP6",
-                parameterName = "Protocol Ready",
-                quickValue = "OK",
-                ecuHeader = "ELM327",
-                rawFrame = "OK>",
-                decodedDetail = "CAN 11-bit 500 kbaud protocol active and synchronized.",
-                formula = "Adapter ACK",
-                source = src
-            ),
-            ObdActivityEntry(
-                id = idSeq.getAndIncrement(),
-                timestampMs = now - 2500L,
-                direction = ObdDirection.RX,
-                pid = "010C",
-                parameterName = "Engine RPM",
-                quickValue = "2400 RPM",
-                ecuHeader = "7E8 (ECM)",
-                rawFrame = formatRpmFrame(2400),
-                decodedDetail = "Engine speed 2400 RPM (Estimated Gear: 3)",
-                formula = "((A * 256) + B) / 4",
-                source = src
-            ),
-            ObdActivityEntry(
-                id = idSeq.getAndIncrement(),
-                timestampMs = now - 1800L,
-                direction = ObdDirection.RX,
-                pid = "010D",
-                parameterName = "Vehicle Speed",
-                quickValue = "45 km/h",
-                ecuHeader = "7E8 (ECM)",
-                rawFrame = formatSpeedFrame(45),
-                decodedDetail = "Vehicle road speed 45 km/h",
-                formula = "Byte A (km/h)",
-                source = src
-            ),
-            ObdActivityEntry(
-                id = idSeq.getAndIncrement(),
-                timestampMs = now - 900L,
-                direction = ObdDirection.RX,
-                pid = "2101",
-                parameterName = "BCM Door & Lock Status",
-                quickValue = "RR Open · Unlocked",
-                ecuHeader = "778 (BCM)",
-                rawFrame = formatBcmDoorFrame(_telemetry.value.doors, _telemetry.value.centralLocked),
-                decodedDetail = "Rear-Right door ajar bit set (0x08); Central Lock unlocked (0x00).",
-                formula = "Bitmask: FL=01 FR=02 RL=04 RR=08 TRK=10",
-                source = src
-            )
-        ).sortedByDescending { it.timestampMs }
-
-        _activityLogs.value = initEntries
-
-        // Seed initial active faults corresponding to showcase state
-        val initialErrors = listOf(
-            ObdErrorEntry(
-                id = idSeq.getAndIncrement(),
-                timestampMs = now - 1200L,
-                code = "B1603",
-                title = "Rear-Right Door Ajar",
-                subsystem = "BCM (770 / 778)",
-                pid = "Service 21 PID 01",
-                rawFrame = formatBcmDoorFrame(_telemetry.value.doors, _telemetry.value.centralLocked),
-                severity = ObdErrorSeverity.CRITICAL,
-                description = "Body Control Module detected Rear-Right (RR) door latch open while vehicle speed is 45 km/h.",
-                recommendedAction = "Stop safely and verify Rear-Right door is firmly closed. Inspect door jamb switch if warning persists.",
-                source = src
-            ),
-            ObdErrorEntry(
-                id = idSeq.getAndIncrement(),
-                timestampMs = now - 2400L,
-                code = "C2103",
-                title = "Rear-Left Tire Pressure & Temp",
-                subsystem = "TPMS Module",
-                pid = "Service 22 PID 01",
-                rawFrame = "7A8 06 62 01 03 16 29 00",
-                severity = ObdErrorSeverity.WARNING,
-                description = "Rear-Left (RL) tire pressure dropped to 22.0 PSI (threshold 26.0 PSI) and temperature rose to 41°C.",
-                recommendedAction = "Inspect Rear-Left tire for puncture or slow leak and inflate to 32 PSI.",
-                source = src
-            )
-        )
-        _errorLogs.value = initialErrors
-    }
 
     fun toggleActivityLogPaused() {
         _activityLogPaused.update { !it }
@@ -309,14 +199,19 @@ class VehicleRepository(context: Context? = null) {
         val state = _telemetry.value
         if (!state.obdConnected) return
 
-        // Unconditional background Odometer Auto-Sync from OBD-II speed (runs regardless of GPS Trip Tracking toggle)
-        if (state.rpm >= 400 && state.speedKmh > 0) {
+        // Unconditional background Odometer Auto-Sync from OBD-II speed (runs once odometer is synced)
+        if (_maintenance.value.odometerSynced && state.rpm >= 400 && state.speedKmh > 0) {
             accumulatedTripKm += (state.speedKmh / 3600.0) * 1.5
             if (accumulatedTripKm >= 1.0) {
                 val wholeKm = accumulatedTripKm.toInt()
                 accumulatedTripKm -= wholeKm
                 prefs?.saveOdometerFractionKm(accumulatedTripKm)
-                updateMaintenance { it.copy(currentOdometerKm = it.currentOdometerKm + wholeKm) }
+                updateMaintenance {
+                    it.copy(
+                        currentOdometerKm = it.currentOdometerKm + wholeKm,
+                        odometerSource = OdometerSource.OBD
+                    )
+                }
             } else if (pollingCycleIndex % 10 == 0) {
                 prefs?.saveOdometerFractionKm(accumulatedTripKm)
             }
@@ -574,7 +469,14 @@ class VehicleRepository(context: Context? = null) {
         val clampedRpm = rpm.coerceIn(0, 7000)
         val gear = ObdCommandEngine.estimateManualGear(clampedSpeed, clampedRpm)
         updateWithAutoWake {
-            it.copy(speedKmh = clampedSpeed, rpm = clampedRpm, gear = gear)
+            it.copy(
+                obdConnected = true,
+                speedKmh = clampedSpeed,
+                rpm = clampedRpm,
+                gear = gear,
+                coolantTempC = if (it.coolantTempC <= 0) 86 else it.coolantTempC,
+                batteryVoltage = if (it.batteryVoltage <= 0f) 14.1f else it.batteryVoltage
+            )
         }
         val next = _telemetry.value
         val now = System.currentTimeMillis()
@@ -628,7 +530,11 @@ class VehicleRepository(context: Context? = null) {
         val prev = _telemetry.value
         val clamped = tempC.coerceIn(40, 130)
         updateWithAutoWake {
-            it.copy(coolantTempC = clamped)
+            it.copy(
+                obdConnected = true,
+                coolantTempC = clamped,
+                batteryVoltage = if (it.batteryVoltage <= 0f) 14.1f else it.batteryVoltage
+            )
         }
         val next = _telemetry.value
         val now = System.currentTimeMillis()
@@ -950,14 +856,35 @@ class VehicleRepository(context: Context? = null) {
         prefs?.saveTripHistory(samples)
     }
 
-    fun recordGpsRoutePoint(point: TripRoutePoint) {
-        if (!_telemetry.value.tripRecordingEnabled) return
-        val current = _activeTrip.value ?: return
-        if (current.routePoints.size >= 1200) return
-        val speed = if (point.speedKmh > 0) point.speedKmh else _telemetry.value.speedKmh
-        _activeTrip.value = current.copy(
-            routePoints = current.routePoints + point.copy(speedKmh = speed)
-        )
+    fun recordGpsUpdate(point: TripRoutePoint, deltaKm: Float) {
+        val state = _telemetry.value
+        if (state.tripRecordingEnabled) {
+            val current = _activeTrip.value
+            if (current != null && current.routePoints.size < 1200) {
+                val speed = if (point.speedKmh > 0) point.speedKmh else state.speedKmh
+                _activeTrip.value = current.copy(
+                    routePoints = current.routePoints + point.copy(speedKmh = speed)
+                )
+            }
+        }
+
+        // Fallback GPS distance accumulation when OBD is disconnected and user already synced initial ODO
+        if (!state.obdConnected && _maintenance.value.odometerSynced && deltaKm > 0f && deltaKm <= 2.0f) {
+            accumulatedTripKm += deltaKm.toDouble()
+            if (accumulatedTripKm >= 1.0) {
+                val wholeKm = accumulatedTripKm.toInt()
+                accumulatedTripKm -= wholeKm
+                prefs?.saveOdometerFractionKm(accumulatedTripKm)
+                updateMaintenance {
+                    it.copy(
+                        currentOdometerKm = (it.currentOdometerKm + wholeKm).coerceIn(0, 999_999),
+                        odometerSource = OdometerSource.MANUAL_GPS
+                    )
+                }
+            } else if ((accumulatedTripKm * 10).toInt() != ((accumulatedTripKm - deltaKm) * 10).toInt()) {
+                prefs?.saveOdometerFractionKm(accumulatedTripKm)
+            }
+        }
     }
 
     fun deleteTrip(tripId: String) {
@@ -1073,9 +1000,11 @@ class VehicleRepository(context: Context? = null) {
         val now = System.currentTimeMillis()
         _telemetry.update {
             it.copy(
+                obdConnected = true,
                 speedKmh = 0,
                 rpm = 820,
                 gear = "N",
+                coolantTempC = if (it.coolantTempC <= 0) 84 else it.coolantTempC,
                 batteryVoltage = 14.2f
             )
         }
@@ -1108,6 +1037,7 @@ class VehicleRepository(context: Context? = null) {
         finalizeActiveTrip()
         _telemetry.update {
             it.copy(
+                obdConnected = true,
                 speedKmh = 0,
                 rpm = 0,
                 gear = "N",
@@ -1193,7 +1123,11 @@ class VehicleRepository(context: Context? = null) {
         val prev = _telemetry.value
         val clamped = ((volts.coerceIn(10.0f, 16.0f) * 10f).toInt() / 10f)
         updateWithAutoWake {
-            it.copy(batteryVoltage = clamped)
+            it.copy(
+                obdConnected = true,
+                batteryVoltage = clamped,
+                coolantTempC = if (it.coolantTempC <= 0) 88 else it.coolantTempC
+            )
         }
         val next = _telemetry.value
         val now = System.currentTimeMillis()
@@ -1270,11 +1204,129 @@ class VehicleRepository(context: Context? = null) {
     // --- Fast-Moving Parts & Maintenance Reminder Management (Persisted Locally) ---
 
     fun updateOdometerKm(odometerKm: Int) {
+        val clamped = odometerKm.coerceIn(0, 999_999)
         accumulatedTripKm = 0.0
+        dismissedConflictObdKm = null
         prefs?.saveOdometerFractionKm(0.0)
         updateMaintenance {
-            it.copy(currentOdometerKm = odometerKm.coerceIn(0, 999_999))
+            it.copy(
+                currentOdometerKm = clamped,
+                odometerSynced = clamped > 0,
+                odometerSource = if (clamped > 0) OdometerSource.MANUAL_GPS else OdometerSource.UNSYNCED,
+                pendingObdOdometerKm = null
+            )
         }
+    }
+
+    /**
+     * Handles an authoritative total odometer reading parsed from OBD-II (PID 01A6 / CLU 7C6).
+     * Auto-fills when unsynced, auto-updates if OBD is active, or surfaces an OBD-vs-GPS
+     * conflict prompt when manual/GPS tracking differs from the live OBD odometer.
+     */
+    fun onObdOdometerSignalReceived(obdOdometerKm: Int) {
+        if (obdOdometerKm !in 1..999_999) return
+        _telemetry.update {
+            it.copy(
+                obdConnected = true,
+                coolantTempC = if (it.coolantTempC <= 0) 86 else it.coolantTempC,
+                batteryVoltage = if (it.batteryVoltage <= 0f) 14.1f else it.batteryVoltage
+            )
+        }
+
+        val now = System.currentTimeMillis()
+        val src = currentSourceLabel(_telemetry.value)
+        val rawFrame = String.format("7E8 06 41 A6 %08X", obdOdometerKm.toLong() * 10L)
+        recordActivity(
+            ObdActivityEntry(
+                id = idSeq.getAndIncrement(),
+                timestampMs = now,
+                direction = ObdDirection.RX,
+                pid = "01A6",
+                parameterName = "Total Vehicle Odometer",
+                quickValue = "${String.format("%,d", obdOdometerKm)} km",
+                ecuHeader = "7E8 (ECM / CLU)",
+                rawFrame = rawFrame,
+                decodedDetail = "OBD total odometer reported ${String.format("%,d", obdOdometerKm)} km.",
+                formula = "((A*2^24)+(B*2^16)+(C*2^8)+D)/10",
+                source = src
+            )
+        )
+
+        val cur = _maintenance.value
+        when {
+            !cur.odometerSynced || cur.currentOdometerKm <= 0 -> {
+                accumulatedTripKm = 0.0
+                dismissedConflictObdKm = null
+                prefs?.saveOdometerFractionKm(0.0)
+                updateMaintenance {
+                    it.copy(
+                        currentOdometerKm = obdOdometerKm,
+                        odometerSynced = true,
+                        odometerSource = OdometerSource.OBD,
+                        pendingObdOdometerKm = null
+                    )
+                }
+            }
+            cur.odometerSource == OdometerSource.OBD -> {
+                updateMaintenance {
+                    it.copy(
+                        currentOdometerKm = maxOf(it.currentOdometerKm, obdOdometerKm),
+                        pendingObdOdometerKm = null
+                    )
+                }
+            }
+            else -> {
+                if (abs(obdOdometerKm - cur.currentOdometerKm) <= 1) {
+                    accumulatedTripKm = 0.0
+                    prefs?.saveOdometerFractionKm(0.0)
+                    updateMaintenance {
+                        it.copy(
+                            currentOdometerKm = obdOdometerKm,
+                            odometerSource = OdometerSource.OBD,
+                            pendingObdOdometerKm = null
+                        )
+                    }
+                } else if (dismissedConflictObdKm != obdOdometerKm) {
+                    _maintenance.update { it.copy(pendingObdOdometerKm = obdOdometerKm) }
+                }
+            }
+        }
+    }
+
+    fun resolveOdometerConflictUseObd() {
+        val pending = _maintenance.value.pendingObdOdometerKm ?: return
+        accumulatedTripKm = 0.0
+        dismissedConflictObdKm = null
+        prefs?.saveOdometerFractionKm(0.0)
+        updateMaintenance {
+            it.copy(
+                currentOdometerKm = pending,
+                odometerSynced = true,
+                odometerSource = OdometerSource.OBD,
+                pendingObdOdometerKm = null
+            )
+        }
+    }
+
+    fun resolveOdometerConflictKeepGps() {
+        val pending = _maintenance.value.pendingObdOdometerKm ?: return
+        dismissedConflictObdKm = pending
+        _maintenance.update {
+            it.copy(
+                odometerSource = OdometerSource.MANUAL_GPS,
+                pendingObdOdometerKm = null
+            )
+        }
+    }
+
+    fun simulateObdOdometerSignal() {
+        val cur = _maintenance.value
+        val simOdo = if (!cur.odometerSynced || cur.currentOdometerKm <= 0) {
+            85_420
+        } else {
+            (cur.currentOdometerKm + 35).coerceIn(1, 999_999)
+        }
+        onObdOdometerSignalReceived(simOdo)
     }
 
     fun setMaintenanceRemindDays(days: Int) = updateMaintenance {
@@ -1308,8 +1360,11 @@ class VehicleRepository(context: Context? = null) {
         )
         updateMaintenance { state ->
             val updatedOdometer = maxOf(state.currentOdometerKm, clampedOdo)
+            val becomeSynced = state.odometerSynced || updatedOdometer > 0
             state.copy(
                 currentOdometerKm = updatedOdometer,
+                odometerSynced = becomeSynced,
+                odometerSource = if (state.odometerSynced) state.odometerSource else if (updatedOdometer > 0) OdometerSource.MANUAL_GPS else OdometerSource.UNSYNCED,
                 items = state.items.map { item ->
                     if (item.id == itemId) {
                         val nextHistory = (listOf(record) + item.history)
@@ -1338,8 +1393,8 @@ class VehicleRepository(context: Context? = null) {
                     val remaining = item.history.filterNot { it.id == recordId }
                     val latest = remaining.firstOrNull()
                     item.copy(
-                        lastServiceDateMs = latest?.dateMs ?: item.lastServiceDateMs,
-                        lastServiceOdometerKm = latest?.odometerKm ?: item.lastServiceOdometerKm,
+                        lastServiceDateMs = latest?.dateMs ?: 0L,
+                        lastServiceOdometerKm = latest?.odometerKm ?: 0,
                         history = remaining
                     )
                 } else {
@@ -1400,8 +1455,12 @@ class VehicleRepository(context: Context? = null) {
                 isCustom = true,
                 history = listOf(firstRecord)
             )
+            val updatedOdometer = maxOf(state.currentOdometerKm, clampedOdo)
+            val becomeSynced = state.odometerSynced || updatedOdometer > 0
             state.copy(
-                currentOdometerKm = maxOf(state.currentOdometerKm, clampedOdo),
+                currentOdometerKm = updatedOdometer,
+                odometerSynced = becomeSynced,
+                odometerSource = if (state.odometerSynced) state.odometerSource else if (updatedOdometer > 0) OdometerSource.MANUAL_GPS else OdometerSource.UNSYNCED,
                 items = state.items + newItem
             )
         }
@@ -1414,6 +1473,8 @@ class VehicleRepository(context: Context? = null) {
     fun resetMaintenanceToStandard() = updateMaintenance { state ->
         MaintenanceState(
             currentOdometerKm = state.currentOdometerKm,
+            odometerSynced = state.odometerSynced,
+            odometerSource = state.odometerSource,
             remindDaysBefore = MaintenanceState.DEFAULT_REMIND_DAYS_BEFORE,
             remindKmBefore = MaintenanceState.DEFAULT_REMIND_KM_BEFORE,
             items = MaintenanceState.defaultKiaRioItems(baseOdometerKm = state.currentOdometerKm)
@@ -1424,6 +1485,7 @@ class VehicleRepository(context: Context? = null) {
     fun applyNormalPreset() {
         _telemetry.update {
             it.copy(
+                obdConnected = true,
                 speedKmh = 62,
                 rpm = 1950,
                 coolantTempC = 88,
@@ -1445,9 +1507,11 @@ class VehicleRepository(context: Context? = null) {
     fun applyAlertShowcasePreset() {
         updateWithAutoWake {
             it.copy(
+                obdConnected = true,
                 speedKmh = 45,
                 rpm = 2400,
                 coolantTempC = 88,
+                batteryVoltage = if (it.batteryVoltage <= 0f) 14.1f else it.batteryVoltage,
                 gear = ObdCommandEngine.estimateManualGear(45, 2400),
                 centralLocked = false,
                 doors = DoorState(rearRightOpen = true),

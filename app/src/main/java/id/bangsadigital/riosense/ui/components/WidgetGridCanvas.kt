@@ -113,6 +113,7 @@ import id.bangsadigital.riosense.launcher.WeatherRepository
 import id.bangsadigital.riosense.launcher.WeatherSnapshot
 import id.bangsadigital.riosense.model.BuiltInWidgetType
 import id.bangsadigital.riosense.model.MaintenanceState
+import id.bangsadigital.riosense.model.OdometerSource
 import id.bangsadigital.riosense.model.PlacedWidgetItem
 import id.bangsadigital.riosense.model.VehicleTelemetry
 import id.bangsadigital.riosense.model.WidgetItemKind
@@ -656,6 +657,8 @@ fun CustomizableWidgetGridPage(
                                 telemetry = telemetry,
                                 dueCount = dueCount,
                                 odoText = odoText,
+                                odometerSynced = maintenance.odometerSynced,
+                                odometerSource = maintenance.odometerSource,
                                 isId = isId,
                                 isEditMode = isEditMode,
                                 s = s,
@@ -800,6 +803,8 @@ internal fun WidgetCardContent(
     telemetry: VehicleTelemetry,
     dueCount: Int,
     odoText: String,
+    odometerSynced: Boolean,
+    odometerSource: OdometerSource,
     isId: Boolean,
     isEditMode: Boolean,
     s: AppStrings,
@@ -849,6 +854,8 @@ internal fun WidgetCardContent(
                         telemetry = telemetry,
                         dueCount = dueCount,
                         odoText = odoText,
+                        odometerSynced = odometerSynced,
+                        odometerSource = odometerSource,
                         s = s,
                         onOpenControlsTab = { tab ->
                             if (!isEditMode) onOpenControlsTab(tab)
@@ -960,6 +967,8 @@ fun BoxScope.WidgetDragOverlay(
             telemetry = telemetry,
             dueCount = dueCount,
             odoText = odoText,
+            odometerSynced = maintenance.odometerSynced,
+            odometerSource = maintenance.odometerSource,
             isId = isId,
             isEditMode = true,
             s = s,

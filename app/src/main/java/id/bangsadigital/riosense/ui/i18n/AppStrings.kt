@@ -258,7 +258,17 @@ data class AppStrings(
     val dropToUnpinHint: String,
     val dropToGroupBadge: String,
     val folderItemCount: (Int) -> String,
-    val removedFromFolderFeedback: (String) -> String
+    val removedFromFolderFeedback: (String) -> String,
+
+    // Hybrid ODO & Fresh-Install Maintenance
+    val odoNeedSync: String,
+    val odoSourceObd: String,
+    val odoSourceGps: String,
+    val odoConflictTitle: String,
+    val odoConflictSubtitle: String,
+    val odoUseObdBtn: String,
+    val odoKeepGpsBtn: String,
+    val serviceNotRecordedYet: String
 )
 
 fun stringsFor(lang: AppLanguage): AppStrings = when (lang) {
@@ -498,7 +508,16 @@ private val EnglishStrings = AppStrings(
     dropToUnpinHint = "Drop to Unpin from Dock",
     dropToGroupBadge = "Group",
     folderItemCount = { n -> "$n apps" },
-    removedFromFolderFeedback = { name -> "$name removed from group" }
+    removedFromFolderFeedback = { name -> "$name removed from group" },
+
+    odoNeedSync = "Need Sync",
+    odoSourceObd = "OBD",
+    odoSourceGps = "GPS",
+    odoConflictTitle = "Sync Odometer Source",
+    odoConflictSubtitle = "OBD-II odometer signal detected. Choose which reading is more accurate:",
+    odoUseObdBtn = "Use OBD-II",
+    odoKeepGpsBtn = "Keep GPS",
+    serviceNotRecordedYet = "Not recorded yet"
 )
 
 private val IndonesianStrings = AppStrings(
@@ -733,5 +752,14 @@ private val IndonesianStrings = AppStrings(
     dropToUnpinHint = "Lepas untuk Lepas Pin",
     dropToGroupBadge = "Gabung",
     folderItemCount = { n -> "$n aplikasi" },
-    removedFromFolderFeedback = { name -> "$name dikeluarkan dari grup" }
+    removedFromFolderFeedback = { name -> "$name dikeluarkan dari grup" },
+
+    odoNeedSync = "Perlu Sinkron",
+    odoSourceObd = "OBD",
+    odoSourceGps = "GPS",
+    odoConflictTitle = "Pilih Odometer Akurat",
+    odoConflictSubtitle = "Sinyal odometer OBD-II terdeteksi. Pilih angka yang lebih akurat:",
+    odoUseObdBtn = "Gunakan OBD-II",
+    odoKeepGpsBtn = "Pertahankan GPS",
+    serviceNotRecordedYet = "Belum dicatat"
 )

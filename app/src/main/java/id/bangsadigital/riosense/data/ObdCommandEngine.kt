@@ -50,6 +50,31 @@ object ObdCommandEngine {
     }
 
     /**
+     * Parses SAE J1979 Mode 01 PID A6 total vehicle odometer in km:
+     * `((A * 2^24) + (B * 2^16) + (C * 2^8) + D) / 10`.
+     */
+    fun parseOdometer01A6(hexResponse: String): Int? {
+        val clean = hexResponse.replace(" ", "").uppercase()
+        val idx = clean.indexOf("41A6")
+        if (idx == -1 || clean.length < idx + 12) return null
+        val rawTenths = clean.substring(idx + 4, idx + 12).toLongOrNull(16) ?: return null
+        val km = (rawTenths / 10L).toInt()
+        return km.takeIf { it in 1..999_999 }
+    }
+
+    /**
+     * Parses Kia/Hyundai Instrument Cluster (CLU 7C6 -> 7CE) UDS Mode 22 odometer response
+     * (`62 <DID_HI> <DID_LO> <B2> <B1> <B0>` big-endian 24-bit km value).
+     */
+    fun parseKiaClusterOdometer(hexResponse: String): Int? {
+        val clean = hexResponse.replace(" ", "").uppercase()
+        val idx = clean.indexOf("62")
+        if (idx == -1 || clean.length < idx + 12) return null
+        val km = clean.substring(idx + 6, idx + 12).toIntOrNull(16) ?: return null
+        return km.takeIf { it in 1..999_999 }
+    }
+
+    /**
      * Decodes Kia Rio UB BCM bitmasks for per-door open states & Central Lock status.
      */
     fun parseKiaRioBcmDoors(doorByte: Int, lockByte: Int): Pair<DoorState, Boolean> {
