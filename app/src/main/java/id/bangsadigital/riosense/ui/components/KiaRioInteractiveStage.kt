@@ -30,6 +30,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -492,6 +493,12 @@ fun KiaRioInteractiveStage(
                     )
                 }
         ) {
+        // Car stage content (turntable + door/tailgate swing animations) nudged up slightly
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .offset(y = (-12).dp)
+        ) {
         when {
             // CASE 1: Multiple Panels Open Simultaneously (Left + Right doors or Doors + Tailgate)
             activePanelsCount >= 2 -> {
@@ -697,6 +704,7 @@ fun KiaRioInteractiveStage(
                 }
             }
         }
+        }
 
         // BORDERLESS MINIMALIST TPMS READOUTS (AUTO-HIDE WHEN NO TPMS SIGNAL) & SLEEK DOOR MICRO-TRIGGERS
         Column(
@@ -783,7 +791,11 @@ fun KiaRioInteractiveStage(
                     )
                 }
 
-                Box(modifier = Modifier.align(Alignment.BottomCenter)) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .offset(y = 6.dp)
+                ) {
                     DoorMicroControl(
                         label = "Trunk",
                         isOpen = d.trunkOpen,

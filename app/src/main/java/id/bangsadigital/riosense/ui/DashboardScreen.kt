@@ -42,6 +42,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
@@ -1543,21 +1544,22 @@ fun RioSenseDashboardScreen(
                                         modifier = Modifier.weight(0.26f)
                                     )
                                 }
-
-                                Spacer(modifier = Modifier.height(6.dp))
-
-                                // 3. BORDERLESS MINIMALIST STATUS FOOTER (Live Alerts > Service Reminders > Nominal)
-                                BottomAlertBanner(
-                                    telemetry = telemetry,
-                                    maintenance = maintenance,
-                                    onAcknowledgeOrFix = { repository.applyNormalPreset() },
-                                    onOpenServiceReminders = {
-                                        showSimulatorDrawer = false
-                                        controlsInitialTab = ControlsTab.SERVICE
-                                        showControlsDrawer = true
-                                    }
-                                )
                             }
+
+                            // 3. FLOATING TRANSLUCENT STATUS TOAST OVERLAY (Live Alerts > Service Reminders)
+                            BottomAlertBanner(
+                                telemetry = telemetry,
+                                maintenance = maintenance,
+                                onAcknowledgeOrFix = { repository.applyNormalPreset() },
+                                onOpenServiceReminders = {
+                                    showSimulatorDrawer = false
+                                    controlsInitialTab = ControlsTab.SERVICE
+                                    showControlsDrawer = true
+                                },
+                                modifier = Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .padding(bottom = 2.dp)
+                            )
 
                             // 3b. FLOATING OBSIDIAN VOICE COMMAND OVERLAY
                             if (voiceUiState.isListening || voiceUiState.feedbackCard != null) {
@@ -2487,7 +2489,8 @@ private fun BottomAlertBanner(
     telemetry: VehicleTelemetry,
     maintenance: MaintenanceState,
     onAcknowledgeOrFix: () -> Unit,
-    onOpenServiceReminders: () -> Unit
+    onOpenServiceReminders: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     val s = appStrings()
     val alerts = telemetry.activeAlerts
@@ -2506,7 +2509,7 @@ private fun BottomAlertBanner(
         ) == MaintenanceStatus.OVERDUE
     }
 
-    val bg = if (hasAlert) ObsidianColors.AlertSurface else Color(0xFF17140E)
+    val bg = if (hasAlert) Color(0xFF3A161A) else Color(0xE617140E)
 
     val dotColor = when {
         hasAlert -> ObsidianColors.CrimsonAlert
@@ -2514,26 +2517,38 @@ private fun BottomAlertBanner(
         else -> ObsidianColors.AmberCaution
     }
 
+    val dotBlink = rememberInfiniteTransition(label = "alertDotBlink")
+    val dotAlpha by dotBlink.animateFloat(
+        initialValue = 1f,
+        targetValue = 0.15f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 650, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "alertDotAlpha"
+    )
+
     Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(10.dp))
+        modifier = modifier
+            .widthIn(max = 520.dp)
+            .clip(RoundedCornerShape(14.dp))
             .background(bg)
             .then(
                 if (hasServiceReminder) Modifier.clickable { onOpenServiceReminders() }
                 else Modifier
             )
             .padding(horizontal = 14.dp, vertical = 8.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.weight(1f)
+            modifier = Modifier.weight(1f, fill = false)
         ) {
             Box(
                 modifier = Modifier
                     .size(6.dp)
+                    .graphicsLayer { alpha = dotAlpha }
                     .clip(CircleShape)
                     .background(dotColor)
             )
@@ -2557,23 +2572,17 @@ private fun BottomAlertBanner(
         }
 
         if (hasAlert) {
-            Spacer(modifier = Modifier.width(10.dp))
-            Box(
+            CloseVectorIcon(
+                tint = ObsidianColors.MutedSilver,
                 modifier = Modifier
-                    .clip(RoundedCornerShape(6.dp))
-                    .background(Color(0xFF281A1D))
-                    .clickable { onAcknowledgeOrFix() }
-                    .padding(horizontal = 10.dp, vertical = 4.dp)
-            ) {
-                Text(
-                    text = s.dismiss,
-                    color = ObsidianColors.PureSilver,
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.Medium
-                )
-            }
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null
+                    ) { onAcknowledgeOrFix() }
+                    .padding(4.dp)
+                    .size(12.dp)
+            )
         } else if (hasServiceReminder) {
-            Spacer(modifier = Modifier.width(10.dp))
             Box(
                 modifier = Modifier
                     .clip(RoundedCornerShape(6.dp))
@@ -2589,6 +2598,32 @@ private fun BottomAlertBanner(
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun CloseVectorIcon(
+    tint: Color,
+    modifier: Modifier = Modifier
+) {
+    Canvas(modifier = modifier) {
+        val stroke = 1.6.dp.toPx()
+        val p0 = size.width * 0.15f
+        val p1 = size.width * 0.85f
+        drawLine(
+            color = tint,
+            start = Offset(p0, size.height * 0.15f),
+            end = Offset(p1, size.height * 0.85f),
+            strokeWidth = stroke,
+            cap = StrokeCap.Round
+        )
+        drawLine(
+            color = tint,
+            start = Offset(p1, size.height * 0.15f),
+            end = Offset(p0, size.height * 0.85f),
+            strokeWidth = stroke,
+            cap = StrokeCap.Round
+        )
     }
 }
 
