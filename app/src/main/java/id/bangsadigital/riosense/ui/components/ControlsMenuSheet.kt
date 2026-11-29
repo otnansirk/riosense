@@ -42,6 +42,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -53,6 +54,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontFamily
@@ -82,9 +85,12 @@ import id.bangsadigital.riosense.model.WelcomeSoundMode
 import id.bangsadigital.riosense.ui.i18n.AppLanguage
 import id.bangsadigital.riosense.ui.i18n.appStrings
 import id.bangsadigital.riosense.ui.theme.ObsidianColors
+import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.math.abs
+import kotlin.math.roundToInt
 
 enum class ControlsTab(val label: String, val subtitle: String) {
     ERROR_LOG("Error Log", "OBD-II detected faults & DTC history"),
@@ -148,6 +154,7 @@ fun ControlsMenuSheet(
     onBatteryLowChange: (Float) -> Unit,
     onBatteryHighChange: (Float) -> Unit,
     onResetSettingsToStandard: () -> Unit,
+    onReplayAppTour: () -> Unit = {},
     onClose: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -158,6 +165,16 @@ fun ControlsMenuSheet(
     var selectedServiceId by remember { mutableStateOf<String?>(null) }
     var showAddServiceForm by remember { mutableStateOf(false) }
     var showRecordServiceForm by remember { mutableStateOf(false) }
+
+    LaunchedEffect(initialTab) {
+        activeSection = initialTab
+        selectedError = null
+        selectedActivity = null
+        selectedTrip = null
+        selectedServiceId = null
+        showAddServiceForm = false
+        showRecordServiceForm = false
+    }
 
     LaunchedEffect(autoEditOdometerTrigger) {
         if (autoEditOdometerTrigger > 0L) {
@@ -494,6 +511,7 @@ fun ControlsMenuSheet(
                     onBatteryLowChange = onBatteryLowChange,
                     onBatteryHighChange = onBatteryHighChange,
                     onResetToStandard = onResetSettingsToStandard,
+                    onReplayAppTour = onReplayAppTour,
                     modifier = Modifier.weight(1f)
                 )
             }
@@ -1375,6 +1393,7 @@ private fun AlarmSettingsView(
     onBatteryLowChange: (Float) -> Unit,
     onBatteryHighChange: (Float) -> Unit,
     onResetToStandard: () -> Unit,
+    onReplayAppTour: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val s = appStrings()
@@ -1393,6 +1412,9 @@ private fun AlarmSettingsView(
     }
     var offlinePackReady by remember { mutableStateOf(false) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
+    val scrollState = rememberScrollState()
+    val tourRegistry = LocalAppTourRegistry.current
+    var dockSectionY by remember { mutableIntStateOf(0) }
 
     LaunchedEffect(currentLanguage) {
         checkOnDeviceOfflinePacks(context, isIdLang) { statusText, allReady ->
@@ -1401,10 +1423,24 @@ private fun AlarmSettingsView(
         }
     }
 
+    LaunchedEffect(tourRegistry?.activeStep, dockSectionY, scrollState.maxValue) {
+        if (tourRegistry?.activeStep == AppTourStep.SETTINGS_DOCK &&
+            dockSectionY > 0 &&
+            scrollState.maxValue in 1 until Int.MAX_VALUE
+        ) {
+            val targetScroll = (dockSectionY - 12).coerceIn(0, scrollState.maxValue)
+            if (abs(scrollState.value - targetScroll) > 6) {
+                scrollState.animateScrollTo(targetScroll)
+            }
+            delay(32L)
+            tourRegistry.refreshTarget(AppTourTarget.SETTINGS_DOCK)
+        }
+    }
+
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .verticalScroll(rememberScrollState()),
+            .verticalScroll(scrollState),
         verticalArrangement = Arrangement.spacedBy(0.dp)
     ) {
         // 1. Language (flat row, no box, no redundant title)
@@ -1871,6 +1907,8 @@ private fun AlarmSettingsView(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .onGloballyPositioned { dockSectionY = it.positionInParent().y.roundToInt() }
+                .tourTarget(AppTourTarget.SETTINGS_DOCK)
                 .clip(RoundedCornerShape(12.dp))
                 .background(ObsidianColors.ObsidianPanel)
                 .border(1.dp, ObsidianColors.ObsidianBorder, RoundedCornerShape(12.dp))
@@ -2362,6 +2400,57 @@ private fun AlarmSettingsView(
                     valueRange = 14.4f..16.0f,
                     onValueChange = onBatteryHighChange,
                     sliderColors = sliderColors
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(10.dp))
+
+        // Replay App Tour Entry
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .background(ObsidianColors.ObsidianPanel)
+                .border(1.dp, ObsidianColors.ObsidianBorder, RoundedCornerShape(12.dp))
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(end = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Text(
+                    text = if (isIdLang) "Panduan Pengaturan Awal" else "App Setup Tour",
+                    color = ObsidianColors.PureSilver,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Medium
+                )
+                Text(
+                    text = if (isIdLang) {
+                        "Putar ulang pengenalan fitur & langkah setup"
+                    } else {
+                        "Replay the interactive feature walkthrough"
+                    },
+                    color = ObsidianColors.DimSilver,
+                    fontSize = 9.5.sp
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(7.dp))
+                    .background(Color(0xFF1D2430))
+                    .clickable { onReplayAppTour() }
+                    .padding(horizontal = 12.dp, vertical = 6.dp)
+            ) {
+                Text(
+                    text = if (isIdLang) "Ulangi" else "Replay",
+                    color = ObsidianColors.PureSilver,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.SemiBold
                 )
             }
         }

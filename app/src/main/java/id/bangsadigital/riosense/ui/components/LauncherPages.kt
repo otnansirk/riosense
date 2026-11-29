@@ -1117,6 +1117,7 @@ fun LauncherAppDrawerHeader(
 
         // Top-Right Borderless OEM Icons: Search + Settings Gear + Home
         Row(
+            modifier = Modifier.tourTarget(AppTourTarget.APPS_ACTIONS),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {

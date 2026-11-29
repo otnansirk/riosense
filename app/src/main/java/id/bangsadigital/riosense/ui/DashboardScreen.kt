@@ -43,9 +43,12 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -131,6 +134,10 @@ import id.bangsadigital.riosense.ui.components.AppDrawerDragController
 import id.bangsadigital.riosense.ui.components.AppDrawerDragOverlay
 import id.bangsadigital.riosense.ui.components.AppFolderModalOverlay
 import id.bangsadigital.riosense.ui.components.AppSpotlightSearchOverlay
+import id.bangsadigital.riosense.ui.components.AppTourOverlay
+import id.bangsadigital.riosense.ui.components.AppTourRegistry
+import id.bangsadigital.riosense.ui.components.AppTourStep
+import id.bangsadigital.riosense.ui.components.AppTourTarget
 import id.bangsadigital.riosense.ui.components.ControlsMenuSheet
 import id.bangsadigital.riosense.ui.components.ControlsTab
 import id.bangsadigital.riosense.ui.components.CustomizableWidgetGridPage
@@ -143,6 +150,7 @@ import id.bangsadigital.riosense.ui.components.LauncherAppDrawerPage
 import id.bangsadigital.riosense.ui.components.LauncherWidgetsHeader
 import id.bangsadigital.riosense.ui.components.LeftSpeedAndSecurityPanel
 import id.bangsadigital.riosense.ui.components.LiquidMagneticPageIndicator
+import id.bangsadigital.riosense.ui.components.LocalAppTourRegistry
 import id.bangsadigital.riosense.ui.components.MinimizedFloatingPillView
 import id.bangsadigital.riosense.ui.components.RightEngineTelemetryPanel
 import id.bangsadigital.riosense.ui.components.RoadMotionBackdrop
@@ -153,6 +161,7 @@ import id.bangsadigital.riosense.ui.components.WidgetDragController
 import id.bangsadigital.riosense.ui.components.WidgetDragOverlay
 import id.bangsadigital.riosense.ui.components.WidgetPickerOverlay
 import id.bangsadigital.riosense.ui.components.buildAppDrawerPreviewItems
+import id.bangsadigital.riosense.ui.components.tourTarget
 import id.bangsadigital.riosense.ui.i18n.AppLanguage
 import id.bangsadigital.riosense.ui.i18n.LocalAppLanguage
 import id.bangsadigital.riosense.ui.i18n.appStrings
@@ -223,6 +232,54 @@ fun RioSenseDashboardScreen(
     val launcherSettings by repository.launcherSettings.collectAsState()
     val widgetWorkspace by repository.widgetWorkspace.collectAsState()
     val appDrawerPages by repository.appDrawerPages.collectAsState()
+    val hasCompletedAppTour by repository.hasCompletedAppTour.collectAsState()
+    val tourRegistry = remember { AppTourRegistry() }
+    var activeTourStep by remember { mutableStateOf<AppTourStep?>(null) }
+    var initialTourEvaluated by remember { mutableStateOf(false) }
+    SideEffect {
+        tourRegistry.activeStep = activeTourStep
+    }
+    fun navigateToTourStep(nextStep: AppTourStep?) {
+        activeTourStep = nextStep
+        tourRegistry.activeStep = nextStep
+        when (nextStep) {
+            AppTourStep.SERVICE_ODO -> {
+                showSimulatorDrawer = false
+                autoEditOdometerTrigger = 0L
+                controlsInitialTab = ControlsTab.SERVICE
+                showControlsDrawer = true
+            }
+
+            AppTourStep.SETTINGS_DOCK -> {
+                showSimulatorDrawer = false
+                autoEditOdometerTrigger = 0L
+                controlsInitialTab = ControlsTab.SETTINGS
+                showControlsDrawer = true
+            }
+
+            AppTourStep.WELCOME,
+            AppTourStep.CONTROLS_MENU,
+            AppTourStep.HOME_VOICE,
+            AppTourStep.WIDGETS_PAGE,
+            AppTourStep.APPS_PAGE -> {
+                showSimulatorDrawer = false
+                showControlsDrawer = false
+            }
+
+            null -> {
+                showControlsDrawer = false
+            }
+        }
+    }
+    LaunchedEffect(hasCompletedAppTour) {
+        if (!initialTourEvaluated) {
+            initialTourEvaluated = true
+            if (!hasCompletedAppTour) {
+                delay(450L)
+                navigateToTourStep(AppTourStep.WELCOME)
+            }
+        }
+    }
     val dueServiceItems = remember(maintenance) { maintenance.dueOrOverdueItems() }
     var isWidgetEditMode by remember { mutableStateOf(false) }
     var showWidgetPicker by remember { mutableStateOf(false) }
@@ -259,11 +316,13 @@ fun RioSenseDashboardScreen(
         return
     }
 
-    BoxWithConstraints(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(ObsidianColors.DeepObsidian)
-    ) {
+    CompositionLocalProvider(LocalAppTourRegistry provides tourRegistry) {
+        BoxWithConstraints(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(ObsidianColors.DeepObsidian)
+                .onGloballyPositioned { tourRegistry.rootCoords = it }
+        ) {
         // Reserve non-overlapping macOS-style workspace margin when Always-Visible Dock is active
         val reserveDockSpace = launcherSettings.dockEnabled &&
             launcherSettings.dockDisplayMode == DockDisplayMode.ALWAYS_VISIBLE
@@ -334,6 +393,58 @@ fun RioSenseDashboardScreen(
             initialPage = homePageIndex,
             pageCount = { totalPages }
         )
+
+        LaunchedEffect(activeTourStep, homePageIndex, appsStartPageIndex) {
+            when (activeTourStep) {
+                AppTourStep.WELCOME -> {
+                    showWidgetPicker = false
+                    openFolderId = null
+                    showSpotlightSearch = false
+                    showBackgroundPicker = false
+                    showSimulatorDrawer = false
+                    showControlsDrawer = false
+                    pagerState.animateScrollToPage(homePageIndex)
+                }
+
+                AppTourStep.CONTROLS_MENU -> {
+                    showSimulatorDrawer = false
+                    showControlsDrawer = false
+                    pagerState.animateScrollToPage(homePageIndex)
+                }
+
+                AppTourStep.SERVICE_ODO -> {
+                    showSimulatorDrawer = false
+                    autoEditOdometerTrigger = 0L
+                    controlsInitialTab = ControlsTab.SERVICE
+                    showControlsDrawer = true
+                }
+
+                AppTourStep.SETTINGS_DOCK -> {
+                    showSimulatorDrawer = false
+                    autoEditOdometerTrigger = 0L
+                    controlsInitialTab = ControlsTab.SETTINGS
+                    showControlsDrawer = true
+                }
+
+                AppTourStep.HOME_VOICE -> {
+                    showControlsDrawer = false
+                    pagerState.animateScrollToPage(homePageIndex)
+                }
+
+                AppTourStep.WIDGETS_PAGE -> {
+                    showControlsDrawer = false
+                    isWidgetEditMode = false
+                    pagerState.animateScrollToPage((homePageIndex - 1).coerceAtLeast(0))
+                }
+
+                AppTourStep.APPS_PAGE -> {
+                    showControlsDrawer = false
+                    pagerState.animateScrollToPage(appsStartPageIndex)
+                }
+
+                null -> Unit
+            }
+        }
 
         var prevWidgetPageCount by remember { mutableIntStateOf(widgetPageCount) }
         LaunchedEffect(widgetPageCount) {
@@ -412,9 +523,19 @@ fun RioSenseDashboardScreen(
         }
 
         BackHandler(
-            enabled = showWidgetPicker || isWidgetEditMode || openFolderId != null || showSpotlightSearch || showBackgroundPicker || showSimulatorDrawer || showControlsDrawer || pagerState.currentPage != homePageIndex
+            enabled = activeTourStep != null || showWidgetPicker || isWidgetEditMode || openFolderId != null || showSpotlightSearch || showBackgroundPicker || showSimulatorDrawer || showControlsDrawer || pagerState.currentPage != homePageIndex
         ) {
             when {
+                activeTourStep != null -> {
+                    val current = activeTourStep!!
+                    if (current == AppTourStep.WELCOME) {
+                        navigateToTourStep(null)
+                        repository.markAppTourCompleted()
+                    } else {
+                        val prevOrdinal = (current.ordinal - 1).coerceAtLeast(0)
+                        navigateToTourStep(AppTourStep.entries[prevOrdinal])
+                    }
+                }
                 showWidgetPicker -> showWidgetPicker = false
                 isWidgetEditMode -> isWidgetEditMode = false
                 openFolderId != null -> openFolderId = null
@@ -1254,7 +1375,7 @@ fun RioSenseDashboardScreen(
         ) {
             HorizontalPager(
                 state = pagerState,
-                userScrollEnabled = !isCarDragging && !isAppDragging && !isWidgetDragging && !widgetDragController.isResizing && openFolderId == null && !showWidgetPicker && !showControlsDrawer && !showSimulatorDrawer && !showBackgroundPicker && !showSpotlightSearch,
+                userScrollEnabled = activeTourStep == null && !isCarDragging && !isAppDragging && !isWidgetDragging && !widgetDragController.isResizing && openFolderId == null && !showWidgetPicker && !showControlsDrawer && !showSimulatorDrawer && !showBackgroundPicker && !showSpotlightSearch,
                 modifier = Modifier.fillMaxSize()
             ) { page ->
             when {
@@ -1817,6 +1938,7 @@ fun RioSenseDashboardScreen(
                     ),
                 contentAlignment = Alignment.CenterEnd
             ) {
+                key(if (activeTourStep != null) controlsInitialTab else null) {
                 ControlsMenuSheet(
                     telemetry = telemetry,
                     maintenance = maintenance,
@@ -1906,6 +2028,10 @@ fun RioSenseDashboardScreen(
                     onBatteryLowChange = { volts -> repository.setBatteryLowThreshold(volts) },
                     onBatteryHighChange = { volts -> repository.setBatteryHighThreshold(volts) },
                     onResetSettingsToStandard = { repository.resetAlertSettingsToStandard() },
+                    onReplayAppTour = {
+                        autoEditOdometerTrigger = 0L
+                        navigateToTourStep(AppTourStep.WELCOME)
+                    },
                     onClose = {
                         showControlsDrawer = false
                         autoEditOdometerTrigger = 0L
@@ -1915,6 +2041,7 @@ fun RioSenseDashboardScreen(
                         indication = null
                     ) {}
                 )
+                }
             }
         }
 
@@ -2013,6 +2140,41 @@ fun RioSenseDashboardScreen(
                     }
                 }
             }
+        }
+
+        // 7. FIRST-INSTALL INTERACTIVE SPOTLIGHT APP TOUR (Welcome Language Picker + 6 Guided Steps)
+        activeTourStep?.let { step ->
+            AppTourOverlay(
+                activeStep = step,
+                registry = tourRegistry,
+                currentLanguage = LocalAppLanguage.current,
+                onLanguageChange = { lang -> repository.setAppLanguage(lang) },
+                onNext = {
+                    val nextOrd = step.ordinal + 1
+                    if (nextOrd < AppTourStep.entries.size) {
+                        navigateToTourStep(AppTourStep.entries[nextOrd])
+                    } else {
+                        navigateToTourStep(null)
+                        repository.markAppTourCompleted()
+                        scope.launch { pagerState.animateScrollToPage(homePageIndex) }
+                    }
+                },
+                onBack = {
+                    val prevOrd = (step.ordinal - 1).coerceAtLeast(0)
+                    navigateToTourStep(AppTourStep.entries[prevOrd])
+                },
+                onSkip = {
+                    navigateToTourStep(null)
+                    repository.markAppTourCompleted()
+                    scope.launch { pagerState.animateScrollToPage(homePageIndex) }
+                },
+                onFinish = {
+                    navigateToTourStep(null)
+                    repository.markAppTourCompleted()
+                    scope.launch { pagerState.animateScrollToPage(homePageIndex) }
+                }
+            )
+        }
         }
     }
 }
@@ -2146,6 +2308,7 @@ private fun TopObsidianBar(
             if (telemetry.voiceButtonStyle == VoiceButtonStyle.TOP_BAR) {
                 Box(
                     modifier = Modifier
+                        .tourTarget(AppTourTarget.HOME_VOICE_AREA)
                         .clip(RoundedCornerShape(8.dp))
                         .then(
                             if (isVoiceListening) {
@@ -2215,6 +2378,7 @@ private fun TopObsidianBar(
             // 2A. Borderless Controls Sliders Icon (+ small Amber dot at top-right if service is due)
             Box(
                 modifier = Modifier
+                    .tourTarget(AppTourTarget.CONTROLS_BTN)
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null
@@ -2802,6 +2966,7 @@ private fun FloatingGlassMicButton(
             modifier = Modifier
                 .offset { IntOffset(displayX.roundToInt(), resolvedY.roundToInt()) }
                 .size(buttonSizeDp)
+                .tourTarget(AppTourTarget.HOME_VOICE_AREA)
                 .clip(shape)
                 .background(glassBgBrush)
                 .border(width = 1.dp, brush = glassRimBrush, shape = shape)

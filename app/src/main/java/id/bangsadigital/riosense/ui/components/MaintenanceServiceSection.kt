@@ -312,10 +312,12 @@ private fun MaintenanceListView(
             } else {
                 Column(
                     verticalArrangement = Arrangement.spacedBy(1.dp),
-                    modifier = Modifier.clickable {
-                        odometerInput = if (maintenance.odometerSynced) maintenance.currentOdometerKm.toString() else ""
-                        editingOdometer = true
-                    }
+                    modifier = Modifier
+                        .tourTarget(AppTourTarget.SERVICE_ODO_ROW)
+                        .clickable {
+                            odometerInput = if (maintenance.odometerSynced) maintenance.currentOdometerKm.toString() else ""
+                            editingOdometer = true
+                        }
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,

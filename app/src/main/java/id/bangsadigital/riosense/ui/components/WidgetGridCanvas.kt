@@ -276,6 +276,7 @@ fun LauncherWidgetsHeader(
             HeaderPlusIconButton(onClick = onOpenWidgetPicker)
         } else {
             Row(
+                modifier = Modifier.tourTarget(AppTourTarget.WIDGETS_ACTIONS),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {

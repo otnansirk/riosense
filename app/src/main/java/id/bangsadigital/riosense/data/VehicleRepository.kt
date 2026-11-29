@@ -44,6 +44,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
@@ -90,13 +91,24 @@ class VehicleRepository(context: Context? = null) {
     val maintenance: StateFlow<MaintenanceState> = _maintenance.asStateFlow()
 
     private val _appLanguage = MutableStateFlow(
-        prefs?.loadAppLanguage() ?: AppLanguage.EN
+        prefs?.loadAppLanguage() ?: run {
+            val lang = Locale.getDefault().language.lowercase(Locale.ROOT)
+            if (lang == "id" || lang == "in") AppLanguage.ID else AppLanguage.EN
+        }
     )
     val appLanguage: StateFlow<AppLanguage> = _appLanguage.asStateFlow()
 
     fun setAppLanguage(language: AppLanguage) {
         _appLanguage.value = language
         prefs?.saveAppLanguage(language)
+    }
+
+    private val _hasCompletedAppTour = MutableStateFlow(prefs?.isAppTourCompleted() ?: false)
+    val hasCompletedAppTour: StateFlow<Boolean> = _hasCompletedAppTour.asStateFlow()
+
+    fun markAppTourCompleted() {
+        _hasCompletedAppTour.value = true
+        prefs?.setAppTourCompleted(true)
     }
 
     private val _errorLogs = MutableStateFlow<List<ObdErrorEntry>>(emptyList())

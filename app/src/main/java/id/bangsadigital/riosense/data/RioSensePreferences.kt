@@ -31,6 +31,7 @@ import id.bangsadigital.riosense.ui.i18n.AppLanguage
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.util.Locale
 
 /**
  * Lightweight local persistence layer backed by Android SharedPreferences.
@@ -60,6 +61,7 @@ class RioSensePreferences(context: Context) {
         private const val KEY_TOP_BAR_BRAND_LOGO = "top_bar_brand_logo"
         private const val KEY_ROAD_EFFECT_ENABLED = "road_effect_enabled"
         private const val KEY_APP_LANGUAGE = "app_language"
+        private const val KEY_APP_TOUR_COMPLETED = "app_tour_completed"
 
         private const val KEY_ODOMETER_KM = "maintenance_odometer_km"
         private const val KEY_ODOMETER_FRACTION_KM = "maintenance_odometer_fraction_km"
@@ -183,14 +185,24 @@ class RioSensePreferences(context: Context) {
             .apply()
     }
 
+    private fun detectSystemLanguage(): AppLanguage {
+        val lang = Locale.getDefault().language.lowercase(Locale.ROOT)
+        return if (lang == "id" || lang == "in") AppLanguage.ID else AppLanguage.EN
+    }
+
     fun loadAppLanguage(): AppLanguage {
-        val saved = prefs.getString(KEY_APP_LANGUAGE, AppLanguage.EN.name)
-        return runCatching { AppLanguage.valueOf(saved ?: AppLanguage.EN.name) }
-            .getOrDefault(AppLanguage.EN)
+        val saved = prefs.getString(KEY_APP_LANGUAGE, null) ?: return detectSystemLanguage()
+        return runCatching { AppLanguage.valueOf(saved) }.getOrDefault(detectSystemLanguage())
     }
 
     fun saveAppLanguage(language: AppLanguage) {
         prefs.edit().putString(KEY_APP_LANGUAGE, language.name).apply()
+    }
+
+    fun isAppTourCompleted(): Boolean = prefs.getBoolean(KEY_APP_TOUR_COMPLETED, false)
+
+    fun setAppTourCompleted(completed: Boolean) {
+        prefs.edit().putBoolean(KEY_APP_TOUR_COMPLETED, completed).apply()
     }
 
     fun loadOdometerFractionKm(): Double =
