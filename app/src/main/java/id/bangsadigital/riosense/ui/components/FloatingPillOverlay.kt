@@ -21,15 +21,17 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import id.bangsadigital.riosense.model.VehicleTelemetry
+import id.bangsadigital.riosense.ui.i18n.AppLanguage
+import id.bangsadigital.riosense.ui.i18n.LocalAppLanguage
 import id.bangsadigital.riosense.ui.theme.ObsidianColors
 
 @Composable
 fun MinimizedFloatingPillView(
     telemetry: VehicleTelemetry,
     onExpandDashboard: () -> Unit,
-    onTriggerSimulatedDoorAlarm: () -> Unit,
     onEnterNativePip: () -> Unit
 ) {
+    val isId = LocalAppLanguage.current == AppLanguage.ID
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -62,7 +64,7 @@ fun MinimizedFloatingPillView(
             )
 
             Text(
-                text = "${telemetry.coolantTempC}°C",
+                text = if (telemetry.obdConnected) "${telemetry.coolantTempC}°C" else "--°C",
                 color = ObsidianColors.DimSilver,
                 fontSize = 13.sp
             )
@@ -78,7 +80,12 @@ fun MinimizedFloatingPillView(
                     .padding(horizontal = 8.dp, vertical = 3.dp)
             ) {
                 Text(
-                    text = if (telemetry.hasAnyCriticalAlert) "Warning · Expand" else "Expand",
+                    text = when {
+                        telemetry.hasAnyCriticalAlert && isId -> "Peringatan · Buka"
+                        telemetry.hasAnyCriticalAlert -> "Warning · Expand"
+                        isId -> "Buka"
+                        else -> "Expand"
+                    },
                     color = ObsidianColors.PureSilver,
                     fontSize = 10.sp,
                     fontWeight = FontWeight.Medium
@@ -96,33 +103,22 @@ fun MinimizedFloatingPillView(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Text(
-                text = "Compact Overlay Mode",
+                text = if (isId) "Mode Overlay Ringkas" else "Compact Overlay Mode",
                 color = ObsidianColors.PureSilver,
                 fontSize = 15.sp,
                 fontWeight = FontWeight.Medium
             )
             Text(
-                text = "Automatically expands when a door opens, lock warning triggers, or tire pressure drops.",
+                text = if (isId) {
+                    "Otomatis melebar saat pintu terbuka, alarm kunci aktif, atau tekanan ban turun."
+                } else {
+                    "Automatically expands when a door opens, lock warning triggers, or tire pressure drops."
+                },
                 color = ObsidianColors.DimSilver,
                 fontSize = 12.sp
             )
 
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(ObsidianColors.AlertSurface)
-                        .clickable { onTriggerSimulatedDoorAlarm() }
-                        .padding(horizontal = 14.dp, vertical = 9.dp)
-                ) {
-                    Text(
-                        text = "Simulate Door Alert",
-                        color = ObsidianColors.PureSilver,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Medium
-                    )
-                }
-
                 Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(8.dp))
@@ -146,7 +142,7 @@ fun MinimizedFloatingPillView(
                         .padding(horizontal = 14.dp, vertical = 9.dp)
                 ) {
                     Text(
-                        text = "Full View",
+                        text = if (isId) "Tampilan Penuh" else "Full View",
                         color = ObsidianColors.MutedSilver,
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Medium

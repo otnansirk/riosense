@@ -81,7 +81,7 @@ object WeatherRepository {
 
         withContext(Dispatchers.IO) {
             runCatching {
-                val (lat, lon) = resolveBestCoordinates(appCtx)
+                val (lat, lon) = resolveBestCoordinates(appCtx) ?: return@withContext
                 val endpoint =
                     "https://api.open-meteo.com/v1/forecast?latitude=$lat&longitude=$lon" +
                         "&current=temperature_2m,weather_code" +
@@ -154,15 +154,15 @@ object WeatherRepository {
         }
     }
 
-    private fun resolveBestCoordinates(context: Context): Pair<Double, Double> {
+    private fun resolveBestCoordinates(context: Context): Pair<Double, Double>? {
         val hasFine = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) ==
             PackageManager.PERMISSION_GRANTED
         val hasCoarse = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) ==
             PackageManager.PERMISSION_GRANTED
-        if (!hasFine && !hasCoarse) return -6.2088 to 106.8456
+        if (!hasFine && !hasCoarse) return null
 
         val lm = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
-            ?: return -6.2088 to 106.8456
+            ?: return null
 
         val providers = runCatching { lm.getProviders(true) }.getOrDefault(emptyList())
         var best: Location? = null
@@ -172,7 +172,7 @@ object WeatherRepository {
                 best = loc
             }
         }
-        return if (best != null) best.latitude to best.longitude else (-6.2088 to 106.8456)
+        return best?.let { it.latitude to it.longitude }
     }
 
     @Suppress("DEPRECATION")
@@ -184,7 +184,7 @@ object WeatherRepository {
         return addr?.locality?.takeIf { it.isNotBlank() }
             ?: addr?.subAdminArea?.takeIf { it.isNotBlank() }
             ?: addr?.adminArea?.takeIf { it.isNotBlank() }
-            ?: "Jakarta"
+            ?: ""
     }
 
     private fun mapWmoCode(code: Int): Triple<WeatherCondition, String, String> = when (code) {
@@ -258,20 +258,14 @@ object WeatherRepository {
     }.getOrNull()
 
     private fun defaultOfflinePlaceholder(): WeatherSnapshot = WeatherSnapshot(
-        tempC = 29,
-        highC = 32,
-        lowC = 25,
+        tempC = 0,
+        highC = 0,
+        lowC = 0,
         condition = WeatherCondition.PARTLY_CLOUDY,
-        conditionLabelEn = "Partly Cloudy",
-        conditionLabelId = "Cerah Berawan",
-        locationName = "Jakarta",
-        daily = listOf(
-            DailyForecast("THU", WeatherCondition.PARTLY_CLOUDY, 32, 25),
-            DailyForecast("FRI", WeatherCondition.RAIN, 30, 24),
-            DailyForecast("SAT", WeatherCondition.SUNNY, 33, 25),
-            DailyForecast("SUN", WeatherCondition.CLOUDY, 31, 25),
-            DailyForecast("MON", WeatherCondition.PARTLY_CLOUDY, 32, 25)
-        ),
+        conditionLabelEn = "",
+        conditionLabelId = "",
+        locationName = "",
+        daily = emptyList(),
         updatedAtMs = 0L,
         isLiveFetched = false
     )

@@ -1,6 +1,11 @@
 package id.bangsadigital.riosense.ui
 
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.os.SystemClock
+import androidx.core.content.ContextCompat
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
@@ -44,6 +49,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
@@ -216,6 +222,35 @@ fun RioSenseDashboardScreen(
         }
     }
 
+    DisposableEffect(context) {
+        val pkgFilter = IntentFilter().apply {
+            addAction(Intent.ACTION_PACKAGE_ADDED)
+            addAction(Intent.ACTION_PACKAGE_REMOVED)
+            addAction(Intent.ACTION_PACKAGE_CHANGED)
+            addAction(Intent.ACTION_PACKAGE_REPLACED)
+            addDataScheme("package")
+        }
+        val pkgReceiver = object : BroadcastReceiver() {
+            override fun onReceive(ctx: Context?, intent: Intent?) {
+                InstalledAppsRepository.clearIconCache()
+                scope.launch {
+                    installedApps = withContext(Dispatchers.IO) {
+                        InstalledAppsRepository.loadInstalledApps(context)
+                    }
+                }
+            }
+        }
+        ContextCompat.registerReceiver(
+            context,
+            pkgReceiver,
+            pkgFilter,
+            ContextCompat.RECEIVER_EXPORTED
+        )
+        onDispose {
+            runCatching { context.unregisterReceiver(pkgReceiver) }
+        }
+    }
+
     LaunchedEffect(pinFeedback) {
         if (pinFeedback != null) {
             delay(2600L)
@@ -306,11 +341,6 @@ fun RioSenseDashboardScreen(
         MinimizedFloatingPillView(
             telemetry = telemetry,
             onExpandDashboard = { repository.setMinimized(false) },
-            onTriggerSimulatedDoorAlarm = {
-                repository.applyNormalPreset()
-                repository.setMinimized(true)
-                repository.toggleDoor("RR")
-            },
             onEnterNativePip = onEnterPipMode
         )
         return

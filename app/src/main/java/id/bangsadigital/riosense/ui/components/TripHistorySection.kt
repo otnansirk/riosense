@@ -94,7 +94,7 @@ import kotlin.math.sin
 fun TripHistoryListView(
     trips: List<TripRecord>,
     onSelectTrip: (TripRecord) -> Unit,
-    onLoadSampleTrips: () -> Unit,
+    onLoadSampleTrips: () -> Unit = {},
     onClearAll: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -154,21 +154,16 @@ fun TripHistoryListView(
                     color = ObsidianColors.DimSilver,
                     fontSize = 11.sp
                 )
-                Spacer(modifier = Modifier.height(10.dp))
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(Color(0xFF161B24))
-                        .clickable { onLoadSampleTrips() }
-                        .padding(horizontal = 12.dp, vertical = 6.dp)
-                ) {
-                    Text(
-                        text = s.tripLoadSamplesBtn,
-                        color = ObsidianColors.CobaltAccent,
-                        fontSize = 10.5.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                }
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = if (isId) {
+                        "Aktifkan perekaman rute untuk mencatat perjalanan otomatis."
+                    } else {
+                        "Enable trip recording to log drives automatically."
+                    },
+                    color = ObsidianColors.DimSilver.copy(alpha = 0.72f),
+                    fontSize = 10.sp
+                )
             }
         } else {
             LazyColumn(

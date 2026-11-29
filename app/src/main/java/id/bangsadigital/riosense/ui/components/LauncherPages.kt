@@ -612,7 +612,7 @@ internal fun RioSenseWeatherWidgetCard(
                                 modifier = Modifier.size(38.dp)
                             )
                             DotMatrixText(
-                                text = "${weather.tempC}°",
+                                text = if (weather.isLiveFetched) "${weather.tempC}°" else "--°",
                                 dotSize = 3.5.dp,
                                 dotGap = 1.4.dp,
                                 charGap = 4.5.dp,
@@ -620,13 +620,13 @@ internal fun RioSenseWeatherWidgetCard(
                             )
                             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                 Text(
-                                    text = "H ${weather.highC}°",
+                                    text = if (weather.isLiveFetched) "H ${weather.highC}°" else "H --°",
                                     color = ObsidianColors.MutedSilver,
                                     fontSize = 10.sp,
                                     fontFamily = FontFamily.Monospace
                                 )
                                 Text(
-                                    text = "L ${weather.lowC}°",
+                                    text = if (weather.isLiveFetched) "L ${weather.lowC}°" else "L --°",
                                     color = ObsidianColors.DimSilver,
                                     fontSize = 10.sp,
                                     fontFamily = FontFamily.Monospace
@@ -637,7 +637,11 @@ internal fun RioSenseWeatherWidgetCard(
                         if (showLocationRight) {
                             Column(horizontalAlignment = Alignment.End) {
                                 Text(
-                                    text = weather.locationName,
+                                    text = if (weather.isLiveFetched) {
+                                        weather.locationName.ifBlank { if (isId) "Lokasi Anda" else "Current Location" }
+                                    } else {
+                                        if (isId) "Menunggu GPS" else "Waiting for GPS"
+                                    },
                                     color = ObsidianColors.PureSilver,
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.SemiBold,
@@ -645,7 +649,11 @@ internal fun RioSenseWeatherWidgetCard(
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
-                                    text = if (isId) weather.conditionLabelId else weather.conditionLabelEn,
+                                    text = if (weather.isLiveFetched) {
+                                        if (isId) weather.conditionLabelId else weather.conditionLabelEn
+                                    } else {
+                                        if (isId) "Ketuk untuk muat cuaca" else "Tap to fetch weather"
+                                    },
                                     color = ObsidianColors.MutedSilver,
                                     fontSize = 10.5.sp,
                                     maxLines = 1,
@@ -655,40 +663,59 @@ internal fun RioSenseWeatherWidgetCard(
                         }
                     }
 
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        weather.daily.take(5).forEach { day ->
-                            Column(
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                Text(
-                                    text = day.dayLabel,
-                                    color = ObsidianColors.DimSilver,
-                                    fontSize = 9.5.sp,
-                                    fontWeight = FontWeight.Medium
-                                )
-                                DotMatrixWeatherIcon(
-                                    condition = day.condition,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Text(
-                                    text = "${day.highC}°",
-                                    color = ObsidianColors.PureSilver,
-                                    fontSize = 10.5.sp,
-                                    fontFamily = FontFamily.Monospace,
-                                    fontWeight = FontWeight.Medium
-                                )
-                                Text(
-                                    text = "${day.lowC}°",
-                                    color = ObsidianColors.DimSilver,
-                                    fontSize = 9.5.sp,
-                                    fontFamily = FontFamily.Monospace
-                                )
+                    if (weather.isLiveFetched && weather.daily.isNotEmpty()) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            weather.daily.take(5).forEach { day ->
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Text(
+                                        text = day.dayLabel,
+                                        color = ObsidianColors.DimSilver,
+                                        fontSize = 9.5.sp,
+                                        fontWeight = FontWeight.Medium
+                                    )
+                                    DotMatrixWeatherIcon(
+                                        condition = day.condition,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Text(
+                                        text = "${day.highC}°",
+                                        color = ObsidianColors.PureSilver,
+                                        fontSize = 10.5.sp,
+                                        fontFamily = FontFamily.Monospace,
+                                        fontWeight = FontWeight.Medium
+                                    )
+                                    Text(
+                                        text = "${day.lowC}°",
+                                        color = ObsidianColors.DimSilver,
+                                        fontSize = 9.5.sp,
+                                        fontFamily = FontFamily.Monospace
+                                    )
+                                }
                             }
+                        }
+                    } else {
+                        Box(
+                            modifier = Modifier.fillMaxWidth(),
+                            contentAlignment = Alignment.CenterStart
+                        ) {
+                            Text(
+                                text = if (isId) {
+                                    "Aktifkan GPS & internet lalu ketuk untuk memuat prakiraan cuaca"
+                                } else {
+                                    "Enable GPS & internet, then tap to load weather forecast"
+                                },
+                                color = ObsidianColors.DimSilver,
+                                fontSize = 10.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
                     }
                 }
@@ -707,7 +734,7 @@ internal fun RioSenseWeatherWidgetCard(
                             modifier = Modifier.size(34.dp)
                         )
                         DotMatrixText(
-                            text = "${weather.tempC}°",
+                            text = if (weather.isLiveFetched) "${weather.tempC}°" else "--°",
                             dotSize = 3.4.dp,
                             dotGap = 1.3.dp,
                             charGap = 4.2.dp,
@@ -716,7 +743,12 @@ internal fun RioSenseWeatherWidgetCard(
                     }
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
-                        text = "${weather.locationName} · H ${weather.highC}° / L ${weather.lowC}°",
+                        text = if (weather.isLiveFetched) {
+                            val cityLabel = weather.locationName.ifBlank { if (isId) "Lokasi" else "Location" }
+                            "$cityLabel · H ${weather.highC}° / L ${weather.lowC}°"
+                        } else {
+                            if (isId) "Ketuk untuk muat cuaca" else "Tap to fetch weather"
+                        },
                         color = ObsidianColors.MutedSilver,
                         fontSize = 10.5.sp,
                         maxLines = 1,

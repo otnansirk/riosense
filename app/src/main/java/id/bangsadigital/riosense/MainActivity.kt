@@ -32,6 +32,7 @@ import id.bangsadigital.riosense.launcher.GlobalDockOverlayService
 import id.bangsadigital.riosense.launcher.InstalledAppsRepository
 import id.bangsadigital.riosense.launcher.MediaSessionBridge
 import id.bangsadigital.riosense.launcher.RioSenseAppWidgetController
+import id.bangsadigital.riosense.launcher.WeatherRepository
 import id.bangsadigital.riosense.ui.RioSenseDashboardScreen
 import id.bangsadigital.riosense.ui.components.ControlsTab
 import id.bangsadigital.riosense.ui.i18n.AppLanguage
@@ -66,9 +67,37 @@ class MainActivity : ComponentActivity() {
     private var voiceNavState by mutableStateOf<VoiceDashboardNavigation?>(null)
     private var requestedLauncherPage by mutableStateOf<Pair<Int, Long>?>(null)
     private var hasOverlayPermission by mutableStateOf(false)
+    private var hasLocationPermission by mutableStateOf(false)
+    private var hasPromptedLocationThisSession by mutableStateOf(false)
 
     companion object {
         const val EXTRA_LAUNCHER_PAGE = "extra_launcher_page"
+    }
+
+    private fun checkLocationPermission(): Boolean {
+        val hasFine = ContextCompat.checkSelfPermission(
+            this,
+            Manifest.permission.ACCESS_FINE_LOCATION
+        ) == PackageManager.PERMISSION_GRANTED
+        val hasCoarse = ContextCompat.checkSelfPermission(
+            this,
+            Manifest.permission.ACCESS_COARSE_LOCATION
+        ) == PackageManager.PERMISSION_GRANTED
+        return hasFine || hasCoarse
+    }
+
+    private val locationPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { results ->
+        val granted = results[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
+            results[Manifest.permission.ACCESS_COARSE_LOCATION] == true ||
+            checkLocationPermission()
+        hasLocationPermission = granted
+        if (granted) {
+            lifecycleScope.launch {
+                WeatherRepository.refreshIfStale(applicationContext, force = true)
+            }
+        }
     }
 
     private val micPermissionLauncher = registerForActivityResult(
@@ -112,6 +141,7 @@ class MainActivity : ComponentActivity() {
         // Keep the Head Unit screen awake while the ignition/app is active
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         hasOverlayPermission = Settings.canDrawOverlays(this)
+        hasLocationPermission = checkLocationPermission()
         handleLauncherPageIntent(intent)
 
         setContent {
@@ -168,10 +198,22 @@ class MainActivity : ComponentActivity() {
             // Track offline GPS breadcrumbs & GPS ODO accumulation automatically when needed
             val activeTrip by vehicleRepository.activeTrip.collectAsState()
             val maintenance by vehicleRepository.maintenance.collectAsState()
+            val hasCompletedAppTour by vehicleRepository.hasCompletedAppTour.collectAsState()
             val needsGpsTracking = (activeTrip != null && telemetry.tripRecordingEnabled) ||
                 (!telemetry.obdConnected && maintenance.odometerSynced)
-            LaunchedEffect(needsGpsTracking) {
-                if (needsGpsTracking) {
+            LaunchedEffect(hasCompletedAppTour, needsGpsTracking, hasLocationPermission) {
+                if (hasCompletedAppTour && !hasLocationPermission && !hasPromptedLocationThisSession) {
+                    hasPromptedLocationThisSession = true
+                    locationPermissionLauncher.launch(
+                        arrayOf(
+                            Manifest.permission.ACCESS_FINE_LOCATION,
+                            Manifest.permission.ACCESS_COARSE_LOCATION
+                        )
+                    )
+                }
+            }
+            LaunchedEffect(needsGpsTracking, hasLocationPermission) {
+                if (needsGpsTracking && hasLocationPermission) {
                     tripGpsTracker.startTracking()
                 } else {
                     tripGpsTracker.stopTracking()
@@ -241,6 +283,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         hasOverlayPermission = Settings.canDrawOverlays(this)
+        hasLocationPermission = checkLocationPermission()
         GlobalDockOverlayService.sync(this, vehicleRepository.launcherSettings.value)
         MediaSessionBridge.refresh(this)
     }

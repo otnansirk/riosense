@@ -1,3 +1,10 @@
-# Keep RioSense Model & OBD Parser classes
+# Keep RioSense Model, Data, Launcher, Voice & Receiver classes
 -keep class id.bangsadigital.riosense.model.** { *; }
 -keep class id.bangsadigital.riosense.data.** { *; }
+-keep class id.bangsadigital.riosense.launcher.** { *; }
+-keep class id.bangsadigital.riosense.voice.** { *; }
+-keep class id.bangsadigital.riosense.receiver.** { *; }
+
+# Keep ONNX Runtime Android JNI classes for offline voice NLU
+-keep class ai.onnxruntime.** { *; }
+-dontwarn ai.onnxruntime.**
