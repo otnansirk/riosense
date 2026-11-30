@@ -5,6 +5,7 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
@@ -87,7 +88,12 @@ private val IslandBlack = Color(0xFF000000)
 @Composable
 fun MusicIsland(
     modifier: Modifier = Modifier,
-    enabled: Boolean = true
+    enabled: Boolean = true,
+    /**
+     * Overlay window mode: reserve the expanded footprint for the whole expand/collapse animation so the
+     * WindowManager window is resized only twice (before expanding, after collapsing) instead of every frame.
+     */
+    reserveExpandedSpace: Boolean = false
 ) {
     val context = LocalContext.current
     val nowPlaying by MediaSessionBridge.nowPlaying.collectAsState()
@@ -119,11 +125,49 @@ fun MusicIsland(
         }
     }
 
+    // Corner radius morphs smoothly with the size (pill 17dp -> card 26dp) instead of snapping
+    val cornerRadius by animateDpAsState(
+        targetValue = if (expanded) 26.dp else 17.dp,
+        animationSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow),
+        label = "islandCorner"
+    )
+    // Overlay mode keeps a constant window WIDTH while music is shown: a horizontal window resize makes
+    // WindowManager re-center the window one frame after Compose relayouts, which looks like a jump to the left.
+    var reserveWidth by remember { mutableStateOf(false) }
+    LaunchedEffect(hasMusic, reserveExpandedSpace) {
+        if (reserveExpandedSpace && hasMusic) {
+            reserveWidth = true
+        } else {
+            if (reserveWidth) delay(260L) // let the exit animation finish first
+            reserveWidth = false
+        }
+    }
+    var reserveSpace by remember { mutableStateOf(false) }
+    LaunchedEffect(expanded, reserveExpandedSpace) {
+        if (!reserveExpandedSpace) {
+            reserveSpace = false
+        } else if (expanded) {
+            reserveSpace = true
+        } else {
+            delay(520L) // let the collapse spring finish before the window shrinks back
+            reserveSpace = false
+        }
+    }
+
+    Box(
+        modifier = modifier.then(
+            when {
+                reserveSpace -> Modifier.size(width = 360.dp, height = 210.dp) // only the height changes
+                reserveWidth -> Modifier.width(360.dp)
+                else -> Modifier
+            }
+        ),
+        contentAlignment = Alignment.TopCenter
+    ) {
     AnimatedVisibility(
         visible = hasMusic,
         enter = fadeIn(tween(220)) + scaleIn(initialScale = 0.6f, animationSpec = spring(dampingRatio = 0.7f)),
-        exit = fadeOut(tween(160)) + scaleOut(targetScale = 0.6f),
-        modifier = modifier
+        exit = fadeOut(tween(160)) + scaleOut(targetScale = 0.6f)
     ) {
         AnimatedContent(
             targetState = expanded,
@@ -135,8 +179,8 @@ fun MusicIsland(
             },
             label = "musicIslandMorph",
             modifier = Modifier
-                .shadow(18.dp, RoundedCornerShape(if (expanded) 26.dp else 50.dp), ambientColor = Color.Black, spotColor = Color.Black)
-                .clip(RoundedCornerShape(if (expanded) 26.dp else 50.dp))
+                .shadow(18.dp, RoundedCornerShape(cornerRadius), ambientColor = Color.Black, spotColor = Color.Black)
+                .clip(RoundedCornerShape(cornerRadius))
                 .background(IslandBlack)
                 .combinedClickable(
                     interactionSource = remember { MutableInteractionSource() },
@@ -161,6 +205,7 @@ fun MusicIsland(
                 CompactIsland(state = nowPlaying)
             }
         }
+    }
     }
 }
 

@@ -23,6 +23,7 @@ import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -106,6 +107,10 @@ private enum class CarViewMode(val label: String, val targetFrame: Float?) {
     BACK("Back", 164f),
     BACK_45("45° Back", 176f)
 }
+
+/** TPMS readout vertical insets as a fraction of the car stage height (tuned after door buttons were removed). */
+private const val TPMS_TOP_INSET_FRAC = 0.12f
+private const val TPMS_BOTTOM_INSET_FRAC = 0.22f
 
 @Composable
 fun KiaRioInteractiveStage(
@@ -707,63 +712,58 @@ fun KiaRioInteractiveStage(
         }
 
         // BORDERLESS MINIMALIST TPMS READOUTS (AUTO-HIDE WHEN NO TPMS SIGNAL); door state is shown by the car animation itself
-        Column(
+        Text(
+            text = "Double-tap Reset",
+            color = Color(0xFF3E4452),
+            fontSize = 9.sp,
+            fontWeight = FontWeight.Medium,
             modifier = Modifier
-                .fillMaxSize()
-                .padding(vertical = 4.dp),
-            verticalArrangement = Arrangement.SpaceBetween
-        ) {
-            Box(modifier = Modifier.fillMaxWidth()) {
-                if (telemetry.tpmsSignalAvailable) {
-                    TpmsMinimalReadout(
-                        tire = telemetry.tpms.frontLeft,
-                        telemetry = telemetry,
-                        blinkAlpha = pulseAlpha,
-                        alignRight = false,
-                        modifier = Modifier.align(Alignment.TopStart)
-                    )
-                }
+                .align(Alignment.TopCenter)
+                .padding(top = 6.dp)
+        )
 
-                Text(
-                    text = "Double-tap Reset",
-                    color = Color(0xFF3E4452),
-                    fontSize = 9.sp,
-                    fontWeight = FontWeight.Medium,
+        if (telemetry.tpmsSignalAvailable) {
+            // Readouts hug the car body: front pair a bit below the top, rear pair kept above the
+            // showroom horizon line (which sits ~80% down this stage), instead of the stage corners.
+            BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                Column(
                     modifier = Modifier
-                        .align(Alignment.TopCenter)
-                        .padding(top = 2.dp)
-                )
-
-                if (telemetry.tpmsSignalAvailable) {
-                    TpmsMinimalReadout(
-                        tire = telemetry.tpms.frontRight,
-                        telemetry = telemetry,
-                        blinkAlpha = pulseAlpha,
-                        alignRight = true,
-                        modifier = Modifier.align(Alignment.TopEnd)
-                    )
-                }
-            }
-
-            Box(modifier = Modifier.fillMaxWidth()) {
-                if (telemetry.tpmsSignalAvailable) {
-                    TpmsMinimalReadout(
-                        tire = telemetry.tpms.rearLeft,
-                        telemetry = telemetry,
-                        blinkAlpha = pulseAlpha,
-                        alignRight = false,
-                        modifier = Modifier.align(Alignment.BottomStart)
-                    )
-                }
-
-                if (telemetry.tpmsSignalAvailable) {
-                    TpmsMinimalReadout(
-                        tire = telemetry.tpms.rearRight,
-                        telemetry = telemetry,
-                        blinkAlpha = pulseAlpha,
-                        alignRight = true,
-                        modifier = Modifier.align(Alignment.BottomEnd)
-                    )
+                        .fillMaxSize()
+                        .padding(top = maxHeight * TPMS_TOP_INSET_FRAC, bottom = maxHeight * TPMS_BOTTOM_INSET_FRAC),
+                    verticalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Box(modifier = Modifier.fillMaxWidth()) {
+                        TpmsMinimalReadout(
+                            tire = telemetry.tpms.frontLeft,
+                            telemetry = telemetry,
+                            blinkAlpha = pulseAlpha,
+                            alignRight = false,
+                            modifier = Modifier.align(Alignment.TopStart)
+                        )
+                        TpmsMinimalReadout(
+                            tire = telemetry.tpms.frontRight,
+                            telemetry = telemetry,
+                            blinkAlpha = pulseAlpha,
+                            alignRight = true,
+                            modifier = Modifier.align(Alignment.TopEnd)
+                        )
+                    }
+                    Box(modifier = Modifier.fillMaxWidth()) {
+                        TpmsMinimalReadout(
+                            tire = telemetry.tpms.rearLeft,
+                            telemetry = telemetry,
+                            blinkAlpha = pulseAlpha,
+                            alignRight = false,
+                            modifier = Modifier.align(Alignment.BottomStart)
+                        )
+                        TpmsMinimalReadout(
+                            tire = telemetry.tpms.rearRight,
+                            telemetry = telemetry,
+                            blinkAlpha = pulseAlpha,
+                            alignRight = true,
+                            modifier = Modifier.align(Alignment.BottomEnd)
+                        )
+                    }
                 }
             }
         }

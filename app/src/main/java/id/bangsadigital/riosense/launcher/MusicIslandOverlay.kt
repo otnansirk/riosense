@@ -8,7 +8,10 @@ import android.view.Gravity
 import android.view.WindowManager
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.foundation.layout.padding
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
@@ -61,7 +64,12 @@ class MusicIslandOverlay(
             setContent {
                 val rioSenseVisible by RioSenseVisibility.isVisible.collectAsState()
                 RioSenseObsidianTheme {
-                    MusicIsland(enabled = !rioSenseVisible)
+                    // Padding gives the island shadow room inside the window
+                    MusicIsland(
+                        enabled = !rioSenseVisible,
+                        reserveExpandedSpace = true,
+                        modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 20.dp)
+                    )
                 }
             }
         }
@@ -75,7 +83,10 @@ class MusicIslandOverlay(
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.WRAP_CONTENT,
             type,
+            // LAYOUT_IN_SCREEN: y is measured from the very top of the screen (not below other apps'
+            // status bar), so the island sits at the same height as inside full-screen RioSense
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
                 WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
             PixelFormat.TRANSLUCENT
         ).apply {
