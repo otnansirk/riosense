@@ -202,6 +202,13 @@ class RioSensePreferences(context: Context) {
 
     fun isAppTourCompleted(): Boolean = prefs.getBoolean(KEY_APP_TOUR_COMPLETED, false)
 
+    /** First-install smart auto-organize of the app drawer has already run. */
+    fun isAppDrawerAutoOrganized(): Boolean = prefs.getBoolean("app_drawer_auto_organized", false)
+
+    fun setAppDrawerAutoOrganized() {
+        prefs.edit().putBoolean("app_drawer_auto_organized", true).apply()
+    }
+
     fun setAppTourCompleted(completed: Boolean) {
         prefs.edit().putBoolean(KEY_APP_TOUR_COMPLETED, completed).apply()
     }

@@ -2204,6 +2204,58 @@ class VehicleRepository(context: Context? = null) {
         }
     }
 
+    /** Layout before the last auto-organize, for "Undo". */
+    private var pagesBeforeAutoOrganize: List<List<AppDrawerSlot>>? = null
+
+    /** Drawer layout already existed when RioSense started = not a fresh install. */
+    private val hadSavedAppDrawerLayout: Boolean = _appDrawerPages.value.isNotEmpty()
+
+    /**
+     * First-install auto-organize must never surprise existing users: if a drawer layout was already saved
+     * (RioSense used before this feature), treat it as done and leave their layout alone.
+     */
+    fun isAppDrawerAutoOrganized(): Boolean {
+        val p = prefs ?: return true
+        if (p.isAppDrawerAutoOrganized()) return true
+        if (hadSavedAppDrawerLayout) {
+            p.setAppDrawerAutoOrganized()
+            return true
+        }
+        return false
+    }
+
+    /**
+     * Groups loose apps into category folders (see [AppAutoOrganizer]); user folders are untouched.
+     * Returns true when something changed. Call off the main thread (reads PackageManager).
+     */
+    fun autoOrganizeAppDrawer(
+        context: android.content.Context,
+        installedApps: List<InstalledAppInfo>,
+        maxPerPage: Int,
+        isId: Boolean
+    ): Boolean {
+        prefs?.setAppDrawerAutoOrganized()
+        val before = _appDrawerPages.value
+        // Re-pack in order so every page is full again: grouping frees slots on earlier pages, and the normal
+        // page sync deliberately never pulls items backwards (to respect manual layouts), which left gaps.
+        val limit = maxPerPage.coerceAtLeast(1)
+        val organized = id.bangsadigital.riosense.launcher.AppAutoOrganizer.organize(
+            context, before, installedApps, _launcherSettings.value.pinnedPackages, isId
+        ).flatten().chunked(limit)
+        if (organized == before) return false
+        pagesBeforeAutoOrganize = before
+        _appDrawerPages.value = organized
+        prefs?.saveAppDrawerPages(organized)
+        return true
+    }
+
+    fun undoAutoOrganize() {
+        val previous = pagesBeforeAutoOrganize ?: return
+        pagesBeforeAutoOrganize = null
+        _appDrawerPages.value = previous
+        prefs?.saveAppDrawerPages(previous)
+    }
+
     fun syncAppDrawerWithInstalled(installedApps: List<InstalledAppInfo>, maxPerPage: Int) {
         if (installedApps.isEmpty()) return
         updateAppDrawerPages { current ->

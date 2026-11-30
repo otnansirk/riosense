@@ -47,6 +47,7 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -146,6 +147,7 @@ import id.bangsadigital.riosense.ui.components.AppFolderModalOverlay
 import id.bangsadigital.riosense.ui.components.AppSpotlightSearchOverlay
 import id.bangsadigital.riosense.ui.components.AppTourOverlay
 import id.bangsadigital.riosense.ui.components.DynamicIsland
+import id.bangsadigital.riosense.ui.components.ObsidianTextAction
 import id.bangsadigital.riosense.ui.components.OdometerSetupCard
 import id.bangsadigital.riosense.ui.components.AppTourRegistry
 import id.bangsadigital.riosense.ui.components.AppTourStep
@@ -427,6 +429,19 @@ fun RioSenseDashboardScreen(
                 repository.syncAppDrawerWithInstalled(installedApps, appsPerPage)
             }
         }
+        // First install: smart auto-organize once, so the app list opens already grouped
+        val organizeIsId = LocalAppLanguage.current == AppLanguage.ID
+        LaunchedEffect(installedApps.isNotEmpty()) {
+            if (installedApps.isNotEmpty() && !repository.isAppDrawerAutoOrganized()) {
+                delay(300L) // let the drawer sync above settle first
+                withContext(Dispatchers.IO) {
+                    repository.autoOrganizeAppDrawer(context, installedApps, appsPerPage, organizeIsId)
+                }
+            }
+        }
+        var showAutoOrganizeConfirm by remember { mutableStateOf(false) }
+        var autoOrganizeUndoToken by remember { mutableLongStateOf(0L) }
+        var autoOrganizeNothingToken by remember { mutableLongStateOf(0L) }
 
         val appChunks = remember(appDrawerPages, installedApps, appsPerPage, s.defaultFolderName) {
             resolveAppDrawerPages(appDrawerPages, installedApps, appsPerPage, s.defaultFolderName)
@@ -1670,6 +1685,7 @@ fun RioSenseDashboardScreen(
                 appPageIndex = currentAppPageIdx,
                 totalAppPages = appChunks.size,
                 onOpenSearch = { showSpotlightSearch = true },
+                onAutoOrganize = { showAutoOrganizeConfirm = true },
                 onOpenSettings = {
                     showSimulatorDrawer = false
                     controlsInitialTab = ControlsTab.SETTINGS
@@ -1970,6 +1986,104 @@ fun RioSenseDashboardScreen(
                 .align(Alignment.TopCenter)
                 .padding(top = 8.dp + dockInsetTop)
         )
+
+        // 3d. SMART AUTO-ORGANIZE: confirmation + undo toast
+        if (showAutoOrganizeConfirm) {
+            val isIdOrg = LocalAppLanguage.current == AppLanguage.ID
+            AlertDialog(
+                onDismissRequest = { showAutoOrganizeConfirm = false },
+                containerColor = ObsidianColors.ObsidianPanel,
+                title = {
+                    Text(
+                        text = if (isIdOrg) "Rapikan aplikasi otomatis?" else "Auto-organize apps?",
+                        color = ObsidianColors.PureSilver,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                },
+                text = {
+                    Text(
+                        text = if (isIdOrg) {
+                            "Aplikasi yang belum dikelompokkan akan disusun ke grup (minimal 5 aplikasi per grup). " +
+                                "Folder buatanmu tidak diubah dan aplikasi utama tetap di luar. Bisa dibatalkan setelahnya."
+                        } else {
+                            "Ungrouped apps will be sorted into groups (at least 5 apps per group). " +
+                                "Your own folders are kept and main apps stay outside. You can undo afterwards."
+                        },
+                        color = ObsidianColors.MutedSilver,
+                        fontSize = 12.sp,
+                        lineHeight = 17.sp
+                    )
+                },
+                dismissButton = {
+                    ObsidianTextAction(
+                        text = if (isIdOrg) "Batal" else "Cancel",
+                        color = ObsidianColors.MutedSilver,
+                        onClick = { showAutoOrganizeConfirm = false }
+                    )
+                },
+                confirmButton = {
+                    ObsidianTextAction(
+                        text = if (isIdOrg) "Rapikan" else "Organize",
+                        onClick = {
+                            showAutoOrganizeConfirm = false
+                            scope.launch {
+                                val changed = withContext(Dispatchers.IO) {
+                                    repository.autoOrganizeAppDrawer(context, installedApps, appsPerPage, isIdOrg)
+                                }
+                                if (changed) autoOrganizeUndoToken = System.currentTimeMillis()
+                                else autoOrganizeNothingToken = System.currentTimeMillis()
+                            }
+                        }
+                    )
+                }
+            )
+        }
+        LaunchedEffect(autoOrganizeUndoToken) {
+            if (autoOrganizeUndoToken > 0L) {
+                delay(7_000L)
+                autoOrganizeUndoToken = 0L
+            }
+        }
+        LaunchedEffect(autoOrganizeNothingToken) {
+            if (autoOrganizeNothingToken > 0L) {
+                delay(3_000L)
+                autoOrganizeNothingToken = 0L
+            }
+        }
+        if (autoOrganizeUndoToken > 0L || autoOrganizeNothingToken > 0L) {
+            val isIdOrg = LocalAppLanguage.current == AppLanguage.ID
+            Row(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 46.dp + dockInsetBottom)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(Color(0xEB11141B))
+                    .padding(start = 18.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = when {
+                        autoOrganizeNothingToken > 0L -> if (isIdOrg) "Tidak ada yang perlu dirapikan" else "Nothing to organize"
+                        isIdOrg -> "Aplikasi dirapikan"
+                        else -> "Apps organized"
+                    },
+                    color = ObsidianColors.PureSilver,
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.Medium
+                )
+                if (autoOrganizeUndoToken > 0L) {
+                    ObsidianTextAction(
+                        text = if (isIdOrg) "Batalkan" else "Undo",
+                        onClick = {
+                            repository.undoAutoOrganize()
+                            autoOrganizeUndoToken = 0L
+                        }
+                    )
+                }
+            }
+        }
 
         // 4. SIMULATOR SHEET (Opened from top-left "Simulator" badge; easily hidden via SHOW_SIMULATOR_TOOLS)
         if (SHOW_SIMULATOR_TOOLS && showSimulatorDrawer) {

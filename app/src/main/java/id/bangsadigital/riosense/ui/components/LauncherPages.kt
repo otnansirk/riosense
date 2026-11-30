@@ -1115,7 +1115,8 @@ fun LauncherAppDrawerHeader(
     onOpenSearch: () -> Unit,
     onOpenSettings: () -> Unit,
     onBackToHome: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onAutoOrganize: () -> Unit = {}
 ) {
     val s = appStrings()
     Row(
@@ -1155,6 +1156,7 @@ fun LauncherAppDrawerHeader(
             verticalAlignment = Alignment.CenterVertically
         ) {
             LauncherSearchIconButton(onClick = onOpenSearch)
+            LauncherAutoOrganizeButton(onClick = onAutoOrganize)
             LauncherSettingsGearButton(onClick = onOpenSettings)
             LauncherHomeIconButton(onClick = onBackToHome)
         }
@@ -1978,6 +1980,39 @@ private fun LauncherSearchIconButton(
                 strokeWidth = stroke,
                 cap = StrokeCap.Round
             )
+        }
+    }
+}
+
+/** "Smart organize" glyph: a 2x2 grid with a small sparkle. */
+@Composable
+private fun LauncherAutoOrganizeButton(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Box(
+        modifier = modifier
+            .size(34.dp)
+            .clip(CircleShape)
+            .clickable { onClick() },
+        contentAlignment = Alignment.Center
+    ) {
+        Canvas(modifier = Modifier.size(17.dp)) {
+            val w = size.width
+            val stroke = 1.5.dp.toPx()
+            val tint = ObsidianColors.MutedSilver
+            val cell = w * 0.30f
+            val gap = w * 0.10f
+            val corner = androidx.compose.ui.geometry.CornerRadius(w * 0.07f)
+            listOf(Offset(0f, w - cell * 2 - gap), Offset(cell + gap, w - cell * 2 - gap), Offset(0f, w - cell), Offset(cell + gap, w - cell))
+                .forEach { tl ->
+                    drawRoundRect(color = tint, topLeft = tl, size = androidx.compose.ui.geometry.Size(cell, cell), cornerRadius = corner, style = Stroke(width = stroke))
+                }
+            // sparkle (top-right)
+            val c = Offset(w * 0.80f, w * 0.20f)
+            val r = w * 0.17f
+            drawLine(tint, Offset(c.x, c.y - r), Offset(c.x, c.y + r), stroke, StrokeCap.Round)
+            drawLine(tint, Offset(c.x - r, c.y), Offset(c.x + r, c.y), stroke, StrokeCap.Round)
         }
     }
 }
