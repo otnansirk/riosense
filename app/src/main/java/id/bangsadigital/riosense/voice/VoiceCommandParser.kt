@@ -5,7 +5,7 @@ import id.bangsadigital.riosense.ui.i18n.AppLanguage
 
 enum class MediaAction { NEXT, PREVIOUS, PLAY, PAUSE }
 enum class VolumeAction { UP, DOWN, MUTE }
-enum class StatusTopic { OVERVIEW, COOLANT, BATTERY, TIRES, SERVICE, ERRORS }
+enum class StatusTopic { OVERVIEW, COOLANT, BATTERY, TIRES, SERVICE, ERRORS, SPEED, DOORS, ENGINE, ODOMETER }
 enum class MusicAppPreference { AUTO, SPOTIFY, YOUTUBE_MUSIC, YOUTUBE }
 
 sealed interface VoiceCommand {
@@ -162,6 +162,24 @@ object VoiceCommandParser {
         if (containsAny(text, "cek kondisi mobil", "status mobil", "kondisi mobil", "cek mobil", "car status", "vehicle status", "check car")) {
             return VoiceCommand.QueryStatus(StatusTopic.OVERVIEW)
         }
+        // Flexible "check + topic" phrasing ("cek kondisi ban", "cek pintu", "cek speed", "periksa aki", ...).
+        // A specific part returns only that part; only general words (mobil, kendaraan, semua, ...) give the overview.
+        // Works even without the AI model.
+        if (containsAny(text, "cek", "check", "periksa", "lihat", "gimana", "bagaimana", "status", "kondisi", "keadaan", "berapa")) {
+            when {
+                containsAny(text, "ban", "tpms", "tire", "tyre", "tekanan") -> return VoiceCommand.QueryStatus(StatusTopic.TIRES)
+                containsAny(text, "aki", "baterai", "battery", "accu", "voltase", "voltage") -> return VoiceCommand.QueryStatus(StatusTopic.BATTERY)
+                containsAny(text, "coolant", "suhu", "temperatur", "radiator", "panas") -> return VoiceCommand.QueryStatus(StatusTopic.COOLANT)
+                containsAny(text, "servis", "service", "oli", "perawatan", "maintenance") -> return VoiceCommand.QueryStatus(StatusTopic.SERVICE)
+                containsAny(text, "error", "dtc", "fault", "kerusakan") -> return VoiceCommand.QueryStatus(StatusTopic.ERRORS)
+                containsAny(text, "pintu", "door", "kunci", "lock", "bagasi", "trunk", "tailgate") -> return VoiceCommand.QueryStatus(StatusTopic.DOORS)
+                containsAny(text, "speed", "kecepatan", "laju", "gigi", "gear", "transmisi") -> return VoiceCommand.QueryStatus(StatusTopic.SPEED)
+                containsAny(text, "odometer", "odo", "jarak tempuh", "kilometer", "mileage") -> return VoiceCommand.QueryStatus(StatusTopic.ODOMETER)
+                containsAny(text, "rpm", "mesin", "engine", "putaran") -> return VoiceCommand.QueryStatus(StatusTopic.ENGINE)
+                containsAny(text, "mobil", "kendaraan", "car", "vehicle", "kia", "sensor", "semua", "all") ->
+                    return VoiceCommand.QueryStatus(StatusTopic.OVERVIEW)
+            }
+        }
 
         // 8. RioSense UI navigation
         if (containsAny(text, "buka servis", "buka service", "open service", "open maintenance")) {
@@ -263,7 +281,8 @@ object VoiceCommandParser {
             "STATUS_BATTERY" -> VoiceCommand.QueryStatus(StatusTopic.BATTERY)
             "STATUS_SERVICE" -> VoiceCommand.QueryStatus(StatusTopic.SERVICE)
             "STATUS_ERRORS" -> VoiceCommand.QueryStatus(StatusTopic.ERRORS)
-            "STATUS_OVERVIEW" -> VoiceCommand.QueryStatus(StatusTopic.OVERVIEW)
+            // The AI model only knows a generic "overview" intent: narrow it to the part actually mentioned
+            "STATUS_OVERVIEW" -> VoiceCommand.QueryStatus(specificStatusTopic(rawLower) ?: StatusTopic.OVERVIEW)
             "OPEN_SERVICE" -> VoiceCommand.OpenControls(ControlsTab.SERVICE)
             "OPEN_SETTINGS" -> VoiceCommand.OpenControls(ControlsTab.SETTINGS)
             "OPEN_ERROR_LOG" -> VoiceCommand.OpenControls(ControlsTab.ERROR_LOG)
@@ -623,6 +642,17 @@ object VoiceCommandParser {
             waypoint = waypoint,
             avoidTolls = avoidTolls
         )
+    }
+
+    private fun specificStatusTopic(rawText: String): StatusTopic? {
+        val text = rawText.lowercase()
+        return when {
+            containsAny(text, "pintu", "door", "kunci", "lock", "bagasi", "trunk") -> StatusTopic.DOORS
+            containsAny(text, "speed", "kecepatan", "laju", "gigi", "gear") -> StatusTopic.SPEED
+            containsAny(text, "odometer", "odo", "jarak tempuh", "kilometer", "mileage") -> StatusTopic.ODOMETER
+            containsAny(text, "rpm", "mesin", "engine", "putaran") -> StatusTopic.ENGINE
+            else -> null
+        }
     }
 
     private fun containsAny(text: String, vararg phrases: String): Boolean =

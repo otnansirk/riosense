@@ -316,12 +316,14 @@ fun DynamicIsland(
     }
 
     val isExpanded = expandedActivity != null && !hasVoice
+    // A voice status report renders as a tall card: reserve the expanded window height for it too
+    val voiceReportShown = hasVoice && !voice.isListening && voice.feedbackCard?.detailLines?.isNotEmpty() == true
     // What the main pill shows: the tapped/peeked activity when expanded, else the top-priority one
     val mainActivity = if (hasVoice) IslandActivity.VOICE else expandedActivity ?: primary
     val isAlertFace = mainActivity == IslandActivity.ALERT
 
     val cornerRadius by animateDpAsState(
-        targetValue = if (isExpanded) 26.dp else 17.dp,
+        targetValue = if (isExpanded || voiceReportShown) 26.dp else 17.dp,
         animationSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow),
         label = "islandCorner"
     )
@@ -343,10 +345,10 @@ fun DynamicIsland(
         }
     }
     var reserveHeight by remember { mutableStateOf(false) }
-    LaunchedEffect(isExpanded, reserveExpandedSpace) {
+    LaunchedEffect(isExpanded, voiceReportShown, reserveExpandedSpace) {
         if (!reserveExpandedSpace) {
             reserveHeight = false
-        } else if (isExpanded) {
+        } else if (isExpanded || voiceReportShown) {
             reserveHeight = true
         } else {
             delay(520L)
@@ -893,6 +895,10 @@ private fun ServiceBubble(overdue: Boolean, onClick: () -> Unit) {
 @Composable
 private fun VoiceIsland(voice: VoiceUiState, isId: Boolean) {
     val card = voice.feedbackCard
+    if (!voice.isListening && card != null && card.detailLines.isNotEmpty()) {
+        VoiceReportCard(card = card)
+        return
+    }
     Row(
         modifier = Modifier
             .height(40.dp)
@@ -939,6 +945,56 @@ private fun VoiceIsland(voice: VoiceUiState, isId: Boolean) {
                     )
                 }
             }
+        }
+    }
+}
+
+/** Voice status report (e.g. "cek ban"): title, subtitle and the data lines, island card style. */
+@Composable
+private fun VoiceReportCard(card: id.bangsadigital.riosense.voice.VoiceFeedbackCard) {
+    Column(
+        modifier = Modifier
+            .width(360.dp)
+            .padding(horizontal = 18.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(9.dp)
+        ) {
+            ResultGlyph(isError = card.isError)
+            Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                Text(
+                    text = card.title,
+                    color = if (card.isError) ObsidianColors.CrimsonAlert else ObsidianColors.EmeraldNominal,
+                    fontSize = 11.sp,
+                    lineHeight = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (card.subtitle.isNotBlank()) {
+                    Text(
+                        text = card.subtitle,
+                        color = ObsidianColors.PureSilver,
+                        fontSize = 12.sp,
+                        lineHeight = 13.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+        card.detailLines.take(5).forEach { line ->
+            Text(
+                text = line,
+                color = ObsidianColors.ChampagneAccent,
+                fontSize = 11.sp,
+                lineHeight = 13.sp,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
         }
     }
 }

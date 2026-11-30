@@ -347,6 +347,68 @@ class VoiceActionExecutor(
                 isError = errorCount > 0
             )
 
+            StatusTopic.SPEED -> VoiceFeedbackCard(
+                title = if (isId) "Kecepatan" else "Speed",
+                subtitle = "${telemetry.speedKmh} km/h",
+                detailLines = listOfNotNull(
+                    "${telemetry.rpm} RPM  ·  ${if (isId) "Gigi" else "Gear"} ${telemetry.gear}",
+                    obdHint(telemetry, isId)
+                )
+            )
+
+            StatusTopic.DOORS -> {
+                val open = telemetry.doors.openDoorNames()
+                VoiceFeedbackCard(
+                    title = if (isId) "Pintu & Kunci" else "Doors & Lock",
+                    subtitle = if (open.isEmpty()) {
+                        if (isId) "Semua pintu tertutup" else "All doors closed"
+                    } else {
+                        if (isId) "${open.size} terbuka" else "${open.size} open"
+                    },
+                    detailLines = open.take(3) + listOf(
+                        if (telemetry.centralLocked) {
+                            if (isId) "Central lock: terkunci" else "Central lock: locked"
+                        } else {
+                            if (isId) "Central lock: belum terkunci" else "Central lock: unlocked"
+                        }
+                    ),
+                    isError = open.isNotEmpty() || telemetry.isSpeedUnlockAlarm
+                )
+            }
+
+            StatusTopic.ENGINE -> VoiceFeedbackCard(
+                title = if (isId) "Kondisi Mesin" else "Engine",
+                subtitle = "${telemetry.rpm} RPM  ·  Coolant ${telemetry.coolantTempC}°C",
+                detailLines = listOfNotNull(
+                    if (telemetry.isCoolantOverheat) {
+                        if (isId) "Suhu mesin OVERHEAT" else "Engine OVERHEAT"
+                    } else {
+                        if (isId) "Suhu mesin normal" else "Engine temperature normal"
+                    },
+                    if (errorCount > 0) {
+                        if (isId) "$errorCount error OBD tercatat" else "$errorCount OBD fault(s) logged"
+                    } else null,
+                    obdHint(telemetry, isId)
+                ),
+                isError = telemetry.isCoolantOverheat || errorCount > 0
+            )
+
+            StatusTopic.ODOMETER -> VoiceFeedbackCard(
+                title = "Odometer",
+                subtitle = if (maintenance.odometerSynced) {
+                    "${java.text.NumberFormat.getIntegerInstance(if (isId) java.util.Locale("in", "ID") else java.util.Locale.US).format(maintenance.currentOdometerKm)} km"
+                } else {
+                    if (isId) "Belum diisi" else "Not set yet"
+                },
+                detailLines = listOf(
+                    when (maintenance.odometerSource) {
+                        id.bangsadigital.riosense.model.OdometerSource.OBD -> if (isId) "Sumber: OBD-II" else "Source: OBD-II"
+                        id.bangsadigital.riosense.model.OdometerSource.MANUAL_GPS -> if (isId) "Sumber: input manual + GPS" else "Source: manual + GPS"
+                        id.bangsadigital.riosense.model.OdometerSource.UNSYNCED -> if (isId) "Isi ODO di menu Servis" else "Set the ODO in the Service menu"
+                    }
+                )
+            )
+
             StatusTopic.OVERVIEW -> {
                 val doorStateText = if (telemetry.doors.anyDoorOpen) {
                     if (isId) "Ada pintu terbuka" else "Door ajar"
@@ -358,6 +420,11 @@ class VoiceActionExecutor(
                 val serviceHint = dueItems.firstOrNull()?.let {
                     "${it.name}: ${it.quickSummary(nowMs, maintenance.currentOdometerKm)}"
                 } ?: if (isId) "Jadwal servis aman" else "Service OK"
+                val tireHint = when {
+                    !telemetry.tpmsSignalAvailable -> null
+                    telemetry.alertTires.isEmpty() -> if (isId) "Ban: semua normal" else "Tires: all normal"
+                    else -> if (isId) "Ban: ${telemetry.alertTires.size} perlu perhatian" else "Tires: ${telemetry.alertTires.size} alert(s)"
+                }
 
                 VoiceFeedbackCard(
                     title = if (isId) "Kondisi Kia Rio" else "Kia Rio Status",
@@ -366,8 +433,10 @@ class VoiceActionExecutor(
                     } else {
                         if (isId) "Semua sistem normal" else "All systems normal"
                     },
-                    detailLines = listOf(
+                    detailLines = listOfNotNull(
+                        "${telemetry.speedKmh} km/h  ·  ${telemetry.rpm} RPM  ·  ${if (isId) "Gigi" else "Gear"} ${telemetry.gear}",
                         "Coolant ${telemetry.coolantTempC}°C  ·  ${if (isId) "Aki" else "Battery"} ${String.format("%.1f", telemetry.batteryVoltage)}V  ·  $doorStateText",
+                        tireHint,
                         serviceHint
                     ),
                     isError = telemetry.hasAnyCriticalAlert
@@ -375,6 +444,10 @@ class VoiceActionExecutor(
             }
         }
     }
+
+    /** Reminder that live numbers are 0 until an OBD-II adapter is connected. */
+    private fun obdHint(telemetry: id.bangsadigital.riosense.model.VehicleTelemetry, isId: Boolean): String? =
+        if (telemetry.obdConnected) null else if (isId) "OBD-II belum terhubung" else "OBD-II not connected"
 
     private fun launchGoogleMaps(
         query: String,
