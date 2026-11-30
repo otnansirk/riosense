@@ -422,65 +422,30 @@ fun AppTourOverlay(
 
                     Spacer(modifier = Modifier.height(2.dp))
 
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        // Skip / "Not now" only makes sense while RioSense is not yet the default launcher
-                        if (isLauncherStep && isSetupGranted) {
-                            Spacer(modifier = Modifier.width(0.dp))
-                        } else {
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .clickable { if (isLauncherStep) onNext() else onSkip() }
-                                    .padding(horizontal = 8.dp, vertical = 7.dp)
-                            ) {
-                                Text(
-                                    text = when {
-                                        isLauncherStep && isId -> "Nanti saja"
-                                        isLauncherStep -> "Not now"
-                                        isId -> "Lewati"
-                                        else -> "Skip"
-                                    },
-                                    color = ObsidianColors.DimSilver,
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Medium
-                                )
+                    // Same button row as the spotlight steps: Skip | Back + primary
+                    TourButtonRow(
+                        isId = isId,
+                        // Welcome: skip the info walkthrough. Setup step: skip just this step.
+                        onSkip = if (isLauncherStep) onNext else onSkip,
+                        onBack = if (activeStep == AppTourStep.WELCOME) null else onBack,
+                        primaryLabel = when {
+                            isLauncherStep && isSetupGranted && isId -> "Lanjut"
+                            isLauncherStep && isSetupGranted -> "Next"
+                            activeStep == AppTourStep.LAUNCHER_SETUP && isId -> "Jadikan Launcher"
+                            activeStep == AppTourStep.LAUNCHER_SETUP -> "Set Launcher"
+                            isLauncherStep && isId -> "Izinkan"
+                            isLauncherStep -> "Allow"
+                            isId -> "Mulai"
+                            else -> "Start"
+                        },
+                        onPrimary = {
+                            when {
+                                isLauncherStep && isSetupGranted -> onNext()
+                                isLauncherStep -> onSetupAction()
+                                else -> onNext()
                             }
                         }
-
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(ObsidianColors.PureSilver)
-                                .clickable {
-                                    when {
-                                        isLauncherStep && isSetupGranted -> onNext()
-                                        isLauncherStep -> onSetupAction()
-                                        else -> onNext()
-                                    }
-                                }
-                                .padding(horizontal = 16.dp, vertical = 8.dp)
-                        ) {
-                            Text(
-                                text = when {
-                                    isLauncherStep && isSetupGranted && isId -> "Lanjut"
-                                    isLauncherStep && isSetupGranted -> "Next"
-                                    activeStep == AppTourStep.LAUNCHER_SETUP && isId -> "Jadikan Launcher"
-                                    activeStep == AppTourStep.LAUNCHER_SETUP -> "Set Launcher"
-                                    isLauncherStep && isId -> "Izinkan"
-                                    isLauncherStep -> "Allow"
-                                    isId -> "Mulai"
-                                    else -> "Start"
-                                },
-                                color = ObsidianColors.DeepObsidian,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                        }
-                    }
+                    )
                 }
             }
             return@BoxWithConstraints
@@ -707,60 +672,13 @@ fun AppTourOverlay(
                 }
             }
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(7.dp))
-                        .clickable { onSkip() }
-                        .padding(horizontal = 8.dp, vertical = 6.dp)
-                ) {
-                    Text(
-                        text = if (isId) "Lewati" else "Skip",
-                        color = ObsidianColors.DimSilver,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Medium
-                    )
-                }
-
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(Color(0xFF181B22))
-                            .clickable { onBack() }
-                            .padding(horizontal = 11.dp, vertical = 7.dp)
-                    ) {
-                        Text(
-                            text = if (isId) "Kembali" else "Back",
-                            color = ObsidianColors.MutedSilver,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Medium
-                        )
-                    }
-
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(ObsidianColors.PureSilver)
-                            .clickable { onNext() }
-                            .padding(horizontal = 13.dp, vertical = 7.dp)
-                    ) {
-                        Text(
-                            text = if (isId) "Lanjut" else "Next",
-                            color = ObsidianColors.DeepObsidian,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                    }
-                }
-            }
+            TourButtonRow(
+                isId = isId,
+                onSkip = onSkip,
+                onBack = onBack,
+                primaryLabel = if (isId) "Lanjut" else "Next",
+                onPrimary = onNext
+            )
         }
     }
 }
@@ -800,6 +718,78 @@ fun TourStepCounter(stepNumber: Int, totalSteps: Int, modifier: Modifier = Modif
                             if (idx < stepNumber) ObsidianColors.PureSilver
                             else ObsidianColors.ObsidianBorder
                         )
+                )
+            }
+        }
+    }
+}
+
+/**
+ * One button row for every tour card (welcome, spotlight, setup, ODO) so the UX is identical:
+ * "Skip" on the left, "Back" (hidden on the first card) + primary action on the right.
+ */
+@Composable
+fun TourButtonRow(
+    isId: Boolean,
+    onSkip: () -> Unit,
+    onBack: (() -> Unit)?,
+    primaryLabel: String,
+    onPrimary: () -> Unit,
+    primaryEnabled: Boolean = true,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        modifier = modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            modifier = Modifier
+                .clip(RoundedCornerShape(7.dp))
+                .clickable { onSkip() }
+                .padding(horizontal = 8.dp, vertical = 6.dp)
+        ) {
+            Text(
+                text = if (isId) "Lewati" else "Skip",
+                color = ObsidianColors.DimSilver,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Medium
+            )
+        }
+
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (onBack != null) {
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(Color(0xFF181B22))
+                        .clickable { onBack() }
+                        .padding(horizontal = 11.dp, vertical = 7.dp)
+                ) {
+                    Text(
+                        text = if (isId) "Kembali" else "Back",
+                        color = ObsidianColors.MutedSilver,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                }
+            }
+
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(if (primaryEnabled) ObsidianColors.PureSilver else ObsidianColors.DarkGreyButton)
+                    .clickable(enabled = primaryEnabled) { onPrimary() }
+                    .padding(horizontal = 13.dp, vertical = 7.dp)
+            ) {
+                Text(
+                    text = primaryLabel,
+                    color = if (primaryEnabled) ObsidianColors.DeepObsidian else ObsidianColors.DimSilver,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold
                 )
             }
         }

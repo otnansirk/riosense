@@ -56,6 +56,7 @@ fun OdometerSetupCard(
     isId: Boolean,
     onSave: (Int) -> Unit,
     onDismiss: () -> Unit,
+    onBack: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
     stepNumber: Int = 0,
     totalSteps: Int = 0
@@ -168,42 +169,22 @@ fun OdometerSetupCard(
 
             Spacer(modifier = Modifier.height(2.dp))
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .clickable {
-                            focusManager.clearFocus()
-                            onDismiss()
-                        }
-                        .padding(horizontal = 8.dp, vertical = 7.dp)
-                ) {
-                    Text(
-                        text = if (isId) "Nanti saja" else "Not now",
-                        color = ObsidianColors.DimSilver,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Medium
-                    )
-                }
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(if (canSave) ObsidianColors.PureSilver else ObsidianColors.DarkGreyButton)
-                        .clickable(enabled = canSave) { save() }
-                        .padding(horizontal = 16.dp, vertical = 8.dp)
-                ) {
-                    Text(
-                        text = if (isId) "Simpan" else "Save",
-                        color = if (canSave) ObsidianColors.DeepObsidian else ObsidianColors.DimSilver,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                }
-            }
+            TourButtonRow(
+                isId = isId,
+                onSkip = {
+                    focusManager.clearFocus()
+                    onDismiss()
+                },
+                onBack = onBack?.let { back ->
+                    {
+                        focusManager.clearFocus()
+                        back()
+                    }
+                },
+                primaryLabel = if (isId) "Simpan" else "Save",
+                onPrimary = { save() },
+                primaryEnabled = canSave
+            )
         }
     }
 }

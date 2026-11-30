@@ -2278,7 +2278,8 @@ fun RioSenseDashboardScreen(
                         repository.updateOdometerKm(km)
                         goToNextTourStep(step)
                     },
-                    onDismiss = { goToNextTourStep(step) }
+                    onDismiss = { goToNextTourStep(step) },
+                    onBack = { navigateToTourStep(previousTourStep(step)) }
                 )
             } else {
                 AppTourOverlay(
