@@ -73,7 +73,9 @@ class GlobalDockOverlayService : Service() {
 
         fun sync(context: Context, settings: LauncherSettings) {
             val appCtx = context.applicationContext
-            if (!settings.dockEnabled || !Settings.canDrawOverlays(appCtx)) {
+            // Service also hosts the global Music Island, so it runs whenever overlays are allowed;
+            // the dock windows themselves are only built when the dock is enabled.
+            if (!Settings.canDrawOverlays(appCtx)) {
                 runCatching { appCtx.stopService(Intent(appCtx, GlobalDockOverlayService::class.java)) }
                 return
             }
@@ -93,6 +95,7 @@ class GlobalDockOverlayService : Service() {
 
     private lateinit var windowManager: WindowManager
     private val mainHandler = Handler(Looper.getMainLooper())
+    private var musicIsland: MusicIslandOverlay? = null
 
     private var currentSettings = LauncherSettings()
     private var permanentDockView: View? = null
@@ -108,6 +111,16 @@ class GlobalDockOverlayService : Service() {
         super.onCreate()
         windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
         startForegroundNotification()
+        musicIsland = MusicIslandOverlay(this, windowManager)
+    }
+
+    /** Keeps the island clear of an always-visible dock pinned to the top edge. */
+    private fun musicIslandTopOffsetPx(): Int {
+        val density = resources.displayMetrics.density
+        val dockOnTop = currentSettings.dockEnabled &&
+            currentSettings.dockDisplayMode == DockDisplayMode.ALWAYS_VISIBLE &&
+            currentSettings.dockPosition == DockPosition.TOP
+        return ((if (dockOnTop) 92 else 8) * density).roundToInt()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -119,10 +132,6 @@ class GlobalDockOverlayService : Service() {
         val safeIntent = intent
         if (safeIntent != null && (safeIntent.action == ACTION_SYNC_SETTINGS || safeIntent.extras != null)) {
             val enabled = safeIntent.getBooleanExtra(EXTRA_DOCK_ENABLED, true)
-            if (!enabled) {
-                stopSelf()
-                return START_NOT_STICKY
-            }
             val modeName = safeIntent.getStringExtra(EXTRA_DOCK_MODE)
             val posName = safeIntent.getStringExtra(EXTRA_DOCK_POSITION)
             val sizeName = safeIntent.getStringExtra(EXTRA_DOCK_SIZE)
@@ -150,6 +159,7 @@ class GlobalDockOverlayService : Service() {
             rebuildOverlays()
         }
 
+        musicIsland?.attach(musicIslandTopOffsetPx())
         return START_STICKY
     }
 
@@ -158,6 +168,8 @@ class GlobalDockOverlayService : Service() {
     override fun onDestroy() {
         mainHandler.removeCallbacks(autoHideRunnable)
         clearAllOverlays()
+        musicIsland?.detach()
+        musicIsland = null
         super.onDestroy()
     }
 

@@ -35,6 +35,7 @@ import id.bangsadigital.riosense.data.TripGpsTracker
 import id.bangsadigital.riosense.data.VehicleRepository
 import id.bangsadigital.riosense.launcher.GlobalDockOverlayService
 import id.bangsadigital.riosense.launcher.InstalledAppsRepository
+import id.bangsadigital.riosense.launcher.RioSenseVisibility
 import id.bangsadigital.riosense.launcher.MediaSessionBridge
 import id.bangsadigital.riosense.launcher.RioSenseAppWidgetController
 import id.bangsadigital.riosense.launcher.WeatherRepository
@@ -345,11 +346,13 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
+        RioSenseVisibility.set(true)
         appWidgetController.startListening()
     }
 
     override fun onStop() {
         super.onStop()
+        RioSenseVisibility.set(false)
         appWidgetController.stopListening()
         if (!voiceCommandController.uiState.value.isListening) {
             semanticNluEngine.unloadAsync(lifecycleScope, reason = "activity stopped")

@@ -145,6 +145,7 @@ import id.bangsadigital.riosense.ui.components.AppDrawerDragOverlay
 import id.bangsadigital.riosense.ui.components.AppFolderModalOverlay
 import id.bangsadigital.riosense.ui.components.AppSpotlightSearchOverlay
 import id.bangsadigital.riosense.ui.components.AppTourOverlay
+import id.bangsadigital.riosense.ui.components.MusicIsland
 import id.bangsadigital.riosense.ui.components.OdometerSetupCard
 import id.bangsadigital.riosense.ui.components.AppTourRegistry
 import id.bangsadigital.riosense.ui.components.AppTourStep
@@ -1985,6 +1986,14 @@ fun RioSenseDashboardScreen(
                 )
             }
         }
+
+        // 3c. MUSIC DYNAMIC ISLAND (top-center; hidden when no music session; same component as the global overlay)
+        MusicIsland(
+            enabled = activeTourStep == null,
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .padding(top = 8.dp + dockInsetTop)
+        )
 
         // 4. SIMULATOR SHEET (Opened from top-left "Simulator" badge; easily hidden via SHOW_SIMULATOR_TOOLS)
         if (SHOW_SIMULATOR_TOOLS && showSimulatorDrawer) {
