@@ -13,11 +13,32 @@ import kotlinx.coroutines.launch
  * OBD-II connected / disconnected, TPMS active, a tire sensor going silent, odometer synced from OBD.
  * Only transitions are reported (never the initial state at app start), so the island stays quiet.
  */
-class DeviceStatusWatcher(private val repository: VehicleRepository) {
+class DeviceStatusWatcher(
+    private val repository: VehicleRepository,
+    private val context: android.content.Context
+) {
 
     private val reportedSilentTires = mutableSetOf<String>()
 
     fun start(scope: CoroutineScope) {
+        // Low internal storage: the most common reason a head unit gets slower over time.
+        // Shown once per low episode; re-arms only after free space recovers above 15 %.
+        scope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            delay(20_000L) // stay out of the way during startup
+            val prefs = context.getSharedPreferences("riosense_persistent_state", android.content.Context.MODE_PRIVATE)
+            while (true) {
+                val health = SystemHealth.snapshot(context)
+                val notified = prefs.getBoolean(KEY_STORAGE_LOW_NOTIFIED, false)
+                if (health.isStorageLow && !notified) {
+                    prefs.edit().putBoolean(KEY_STORAGE_LOW_NOTIFIED, true).apply()
+                    emit(DeviceStatusType.STORAGE_LOW, detail = health.freeStoragePercent.toString())
+                } else if (notified && health.freeStoragePercent >= SystemHealth.STORAGE_RECOVERED_PERCENT) {
+                    prefs.edit().putBoolean(KEY_STORAGE_LOW_NOTIFIED, false).apply()
+                }
+                delay(6 * 60 * 60_000L)
+            }
+        }
+
         // OBD + TPMS transitions
         scope.launch {
             var prevObd: Boolean? = null
@@ -74,5 +95,6 @@ class DeviceStatusWatcher(private val repository: VehicleRepository) {
 
     private companion object {
         const val TIRE_SILENT_MS = 10 * 60_000L
+        const val KEY_STORAGE_LOW_NOTIFIED = "storage_low_notified"
     }
 }

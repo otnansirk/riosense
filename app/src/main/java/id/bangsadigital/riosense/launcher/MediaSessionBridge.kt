@@ -7,6 +7,7 @@ import android.graphics.Bitmap
 import android.media.AudioManager
 import android.media.MediaMetadata
 import android.media.session.MediaController
+import android.media.session.MediaSession
 import android.media.session.MediaSessionManager
 import android.media.session.PlaybackState
 import android.os.SystemClock
@@ -77,23 +78,50 @@ object MediaSessionBridge {
         val component = ComponentName(appCtx, RioSenseMediaListenerService::class.java)
         val sessions = runCatching { msm?.getActiveSessions(component) }.getOrNull().orEmpty()
 
-        val preferred = sessions.firstOrNull {
-            it.playbackState?.state == PlaybackState.STATE_PLAYING
-        } ?: sessions.firstOrNull {
-            it.metadata != null
-        } ?: sessions.firstOrNull()
-
-        bindController(preferred, hasPerm)
+        updateFromSessions(sessions, hasPerm)
     }
 
     internal fun updateFromSessions(controllers: List<MediaController>?, hasPerm: Boolean) {
         val list = controllers.orEmpty()
-        val preferred = list.firstOrNull {
-            it.playbackState?.state == PlaybackState.STATE_PLAYING
-        } ?: list.firstOrNull {
-            it.metadata != null
-        } ?: list.firstOrNull()
-        bindController(preferred, hasPerm)
+        watchAllSessions(list, hasPerm)
+        bindController(pickPreferred(list), hasPerm)
+    }
+
+    private fun pickPreferred(list: List<MediaController>): MediaController? =
+        list.firstOrNull { it.playbackState?.state == PlaybackState.STATE_PLAYING }
+            ?: boundController?.let { bound -> list.firstOrNull { it.sessionToken == bound.sessionToken } }
+            ?: list.firstOrNull { it.metadata != null }
+            ?: list.firstOrNull()
+
+    /**
+     * Watch EVERY active player, not only the bound one: when Spotify is paused and YouTube Music starts,
+     * the active-session list doesn't change, so without this the bridge stayed stuck on Spotify.
+     */
+    private val sessionWatchers = mutableMapOf<MediaSession.Token, Pair<MediaController, MediaController.Callback>>()
+    private var watchedList: List<MediaController> = emptyList()
+
+    private fun watchAllSessions(list: List<MediaController>, hasPerm: Boolean) {
+        watchedList = list
+        val tokens = list.map { it.sessionToken }.toSet()
+        sessionWatchers.keys.filter { it !in tokens }.forEach { token ->
+            sessionWatchers.remove(token)?.let { (ctrl, cb) -> runCatching { ctrl.unregisterCallback(cb) } }
+        }
+        list.forEach { ctrl ->
+            if (ctrl.sessionToken in sessionWatchers) return@forEach
+            val cb = object : MediaController.Callback() {
+                override fun onPlaybackStateChanged(state: PlaybackState?) {
+                    val boundPlaying = boundController?.playbackState?.state == PlaybackState.STATE_PLAYING
+                    // Another player started while ours isn't playing -> switch to it
+                    if (state?.state == PlaybackState.STATE_PLAYING &&
+                        ctrl.sessionToken != boundController?.sessionToken && !boundPlaying
+                    ) {
+                        bindController(ctrl, hasPerm)
+                    }
+                }
+            }
+            runCatching { ctrl.registerCallback(cb) }
+            sessionWatchers[ctrl.sessionToken] = ctrl to cb
+        }
     }
 
     private fun bindController(controller: MediaController?, hasPerm: Boolean) {
@@ -108,6 +136,13 @@ object MediaSessionBridge {
 
                     override fun onPlaybackStateChanged(state: PlaybackState?) {
                         publishState(controller, hasPerm)
+                        // Our player paused/stopped while another one is already playing -> follow that one
+                        if (state?.state != PlaybackState.STATE_PLAYING) {
+                            watchedList.firstOrNull {
+                                it.sessionToken != controller.sessionToken &&
+                                    it.playbackState?.state == PlaybackState.STATE_PLAYING
+                            }?.let { bindController(it, hasPerm) }
+                        }
                     }
 
                     override fun onSessionDestroyed() {

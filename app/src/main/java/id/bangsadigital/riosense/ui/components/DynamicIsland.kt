@@ -104,7 +104,7 @@ private val IslandAlertRed = Color(0xFF3A161A)
 /** What the island can show. Lower ordinal = higher priority. */
 enum class IslandActivity { CALL, VOICE, ALERT, STATUS, NAVIGATION, MUSIC, SERVICE }
 
-enum class DeviceStatusType { OBD_CONNECTED, OBD_DISCONNECTED, TPMS_ACTIVE, TIRE_SIGNAL_LOST, ODO_SYNCED }
+enum class DeviceStatusType { OBD_CONNECTED, OBD_DISCONNECTED, TPMS_ACTIVE, TIRE_SIGNAL_LOST, ODO_SYNCED, STORAGE_LOW }
 
 /** A short-lived hardware status notice (shown ~3 s). [detail]: tire count, tire code or odometer km. */
 data class DeviceStatusEvent(
@@ -113,7 +113,12 @@ data class DeviceStatusEvent(
     val timeMs: Long = System.currentTimeMillis()
 ) {
     val isWarning: Boolean
-        get() = type == DeviceStatusType.OBD_DISCONNECTED || type == DeviceStatusType.TIRE_SIGNAL_LOST
+        get() = type == DeviceStatusType.OBD_DISCONNECTED || type == DeviceStatusType.TIRE_SIGNAL_LOST ||
+            type == DeviceStatusType.STORAGE_LOW
+
+    /** Storage notice stays a bit longer: it carries an action (tap opens Storage settings). */
+    val visibleMs: Long
+        get() = if (type == DeviceStatusType.STORAGE_LOW) 8_000L else 3_000L
 
     fun text(isId: Boolean): String = when (type) {
         DeviceStatusType.OBD_CONNECTED -> if (isId) "OBD-II terhubung" else "OBD-II connected"
@@ -126,6 +131,8 @@ data class DeviceStatusEvent(
             } ?: detail
             if (isId) "ODO disinkronkan · $km km" else "Odometer synced · $km km"
         }
+        DeviceStatusType.STORAGE_LOW ->
+            if (isId) "Penyimpanan HU tinggal $detail% · ketuk untuk kelola" else "Head unit storage $detail% free · tap to manage"
     }
 }
 
@@ -249,9 +256,10 @@ fun DynamicIsland(
     LaunchedEffect(statusEvent) {
         val event = statusEvent
         val age = if (event != null) System.currentTimeMillis() - event.timeMs else Long.MAX_VALUE
-        if (event != null && age < STATUS_VISIBLE_MS) {
+        val visibleMs = event?.visibleMs ?: STATUS_VISIBLE_MS
+        if (event != null && age < visibleMs) {
             showStatus = true
-            delay(STATUS_VISIBLE_MS - age)
+            delay(visibleMs - age)
         }
         showStatus = false
     }
@@ -419,7 +427,12 @@ fun DynamicIsland(
                                     // Voice: tap stops listening, or closes the result
                                     mainActivity == IslandActivity.VOICE && voice.isListening -> IslandSignals.onStopVoice?.invoke()
                                     mainActivity == IslandActivity.VOICE -> IslandSignals.onDismissVoice?.invoke()
-                                    mainActivity == IslandActivity.STATUS -> showStatus = false
+                                    mainActivity == IslandActivity.STATUS -> {
+                                        if (statusEvent?.type == DeviceStatusType.STORAGE_LOW) {
+                                            id.bangsadigital.riosense.data.SystemHealth.openStorageSettings(context)
+                                        }
+                                        showStatus = false
+                                    }
                                     else -> expandedActivity = if (isExpanded) null else primary
                                 }
                             },

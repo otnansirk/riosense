@@ -65,6 +65,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import id.bangsadigital.riosense.R
 import id.bangsadigital.riosense.launcher.ForegroundAppTracker
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import id.bangsadigital.riosense.data.SystemHealthSnapshot
+import id.bangsadigital.riosense.data.SystemHealth
 import id.bangsadigital.riosense.launcher.InstalledAppsRepository
 import id.bangsadigital.riosense.model.ActiveTripState
 import id.bangsadigital.riosense.model.AppIconSize
@@ -2200,6 +2204,77 @@ private fun AlarmSettingsView(
             }
         }
 
+        Spacer(modifier = Modifier.height(10.dp))
+
+        // Diagnostics: live RioSense RAM, head-unit free RAM and storage (refreshed every 5 s while open)
+        var health by remember { mutableStateOf<SystemHealthSnapshot?>(null) }
+        LaunchedEffect(Unit) {
+            while (true) {
+                health = withContext(Dispatchers.IO) { SystemHealth.snapshot(context) }
+                delay(5_000L)
+            }
+        }
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .background(ObsidianColors.ObsidianPanel)
+                .border(1.dp, ObsidianColors.ObsidianBorder, RoundedCornerShape(12.dp))
+                .padding(horizontal = 12.dp, vertical = 10.dp)
+        ) {
+            Text(
+                text = if (isIdLang) "DIAGNOSTIK" else "DIAGNOSTICS",
+                color = ObsidianColors.DimSilver,
+                fontSize = 9.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                letterSpacing = 0.7.sp,
+                modifier = Modifier.padding(bottom = 4.dp)
+            )
+            val h = health
+            DiagnosticsRow(
+                label = if (isIdLang) "RAM RioSense" else "RioSense RAM",
+                value = h?.let { "${it.rioSenseRamMb} MB" } ?: "—"
+            )
+            SettingsHairlineDivider()
+            DiagnosticsRow(
+                label = if (isIdLang) "RAM HU tersedia" else "Head unit free RAM",
+                value = h?.let {
+                    "${SystemHealth.formatBytes(it.availableRamMb * 1024L * 1024L)} / ${SystemHealth.formatBytes(it.totalRamMb * 1024L * 1024L)}"
+                } ?: "—",
+                valueColor = if (h?.lowRam == true) ObsidianColors.AmberCaution else ObsidianColors.MutedSilver
+            )
+            SettingsHairlineDivider()
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 9.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = if (isIdLang) "Penyimpanan tersedia" else "Free storage",
+                    color = ObsidianColors.PureSilver,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Medium,
+                    modifier = Modifier.weight(1f)
+                )
+                Text(
+                    text = h?.let { "${SystemHealth.formatBytes(it.freeStorageBytes)} (${it.freeStoragePercent}%)" } ?: "—",
+                    color = if (h?.isStorageLow == true) ObsidianColors.AmberCaution else ObsidianColors.MutedSilver,
+                    fontSize = 10.5.sp,
+                    fontWeight = FontWeight.Medium
+                )
+                // Orange "Manage" only when storage is low (same rule as missing permissions)
+                if (h?.isStorageLow == true) {
+                    ObsidianTextAction(
+                        text = if (isIdLang) "Kelola" else "Manage",
+                        color = permissionActionColor(false),
+                        onClick = { SystemHealth.openStorageSettings(context) }
+                    )
+                }
+            }
+        }
+
         Spacer(modifier = Modifier.height(4.dp))
 
         // Replay App Tour (flat settings row: label left, text action right)
@@ -2224,6 +2299,36 @@ private fun AlarmSettingsView(
                 onClick = { onReplayAppTour() }
             )
         }
+    }
+}
+
+/** Read-only settings row: label left, live value right. */
+@Composable
+private fun DiagnosticsRow(
+    label: String,
+    value: String,
+    valueColor: Color = ObsidianColors.MutedSilver
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 9.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = label,
+            color = ObsidianColors.PureSilver,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Medium,
+            modifier = Modifier.weight(1f)
+        )
+        Text(
+            text = value,
+            color = valueColor,
+            fontSize = 10.5.sp,
+            fontWeight = FontWeight.Medium
+        )
     }
 }
 

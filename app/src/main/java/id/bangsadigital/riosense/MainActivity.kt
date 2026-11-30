@@ -172,7 +172,7 @@ class MainActivity : ComponentActivity() {
         lifecycleScope.launch { vehicleRepository.telemetry.collect { IslandSignals.telemetry.value = it } }
         lifecycleScope.launch { vehicleRepository.appLanguage.collect { IslandSignals.language.value = it } }
         lifecycleScope.launch { vehicleRepository.maintenance.collect { IslandSignals.maintenance.value = it } }
-        DeviceStatusWatcher(vehicleRepository).start(lifecycleScope)
+        DeviceStatusWatcher(vehicleRepository, applicationContext).start(lifecycleScope)
         voiceReminderEngine = VoiceReminderEngine(applicationContext)
         voiceActionExecutor = VoiceActionExecutor(applicationContext, vehicleRepository)
         // 0 MB startup RAM: ONNX voice NLU lazy-loads on first microphone tap and auto-unloads when idle/backgrounded
