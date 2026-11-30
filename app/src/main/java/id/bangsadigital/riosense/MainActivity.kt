@@ -37,6 +37,7 @@ import id.bangsadigital.riosense.launcher.GlobalDockOverlayService
 import id.bangsadigital.riosense.launcher.InstalledAppsRepository
 import id.bangsadigital.riosense.launcher.RioSenseVisibility
 import id.bangsadigital.riosense.ui.components.IslandSignals
+import id.bangsadigital.riosense.data.DeviceStatusWatcher
 import id.bangsadigital.riosense.launcher.MediaSessionBridge
 import id.bangsadigital.riosense.launcher.RioSenseAppWidgetController
 import id.bangsadigital.riosense.launcher.WeatherRepository
@@ -171,6 +172,7 @@ class MainActivity : ComponentActivity() {
         lifecycleScope.launch { vehicleRepository.telemetry.collect { IslandSignals.telemetry.value = it } }
         lifecycleScope.launch { vehicleRepository.appLanguage.collect { IslandSignals.language.value = it } }
         lifecycleScope.launch { vehicleRepository.maintenance.collect { IslandSignals.maintenance.value = it } }
+        DeviceStatusWatcher(vehicleRepository).start(lifecycleScope)
         voiceReminderEngine = VoiceReminderEngine(applicationContext)
         voiceActionExecutor = VoiceActionExecutor(applicationContext, vehicleRepository)
         // 0 MB startup RAM: ONNX voice NLU lazy-loads on first microphone tap and auto-unloads when idle/backgrounded
@@ -178,6 +180,10 @@ class MainActivity : ComponentActivity() {
         voiceCommandController = VoiceCommandController(applicationContext) { transcript, usedOfflineStt ->
             handleVoiceTranscript(transcript, usedOfflineStt)
         }
+        // Voice command is shown in the Dynamic Island (in-app and global overlay)
+        lifecycleScope.launch { voiceCommandController.uiState.collect { IslandSignals.voice.value = it } }
+        IslandSignals.onStopVoice = { if (voiceCommandController.uiState.value.isListening) handleMicToggle() }
+        IslandSignals.onDismissVoice = { voiceCommandController.dismissFeedback() }
         tripGpsTracker = TripGpsTracker(applicationContext) { point, deltaKm ->
             vehicleRepository.recordGpsUpdate(point, deltaKm)
         }

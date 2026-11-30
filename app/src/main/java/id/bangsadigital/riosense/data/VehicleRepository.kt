@@ -702,7 +702,12 @@ class VehicleRepository(context: Context? = null) {
         _telemetry.update { it.copy(tpmsSignalAvailable = available) }
     }
 
+    /** Last time each tire sensor reported (code -> epoch ms); used to detect a silent sensor. */
+    private val tireLastSeenMs = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    fun tireLastSeenSnapshot(): Map<String, Long> = HashMap(tireLastSeenMs)
+
     fun setTirePressure(code: String, psi: Float) {
+        tireLastSeenMs[code] = System.currentTimeMillis()
         val prevTire = getTire(_telemetry.value.tpms, code)
         val clamped = psi.coerceIn(15.0f, 42.0f)
         updateWithAutoWake { state ->
@@ -744,6 +749,7 @@ class VehicleRepository(context: Context? = null) {
     }
 
     fun setTireTemp(code: String, tempC: Int) {
+        tireLastSeenMs[code] = System.currentTimeMillis()
         val prevTire = getTire(_telemetry.value.tpms, code)
         val clampedTemp = tempC.coerceIn(20, 70)
         updateWithAutoWake { state ->

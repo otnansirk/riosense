@@ -3,11 +3,13 @@ package id.bangsadigital.riosense.ui.components
 import android.os.SystemClock
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.ui.graphics.graphicsLayer
 import id.bangsadigital.riosense.model.MaintenanceItem
 import id.bangsadigital.riosense.model.MaintenanceState
 import id.bangsadigital.riosense.model.MaintenanceStatus
 import id.bangsadigital.riosense.model.VehicleTelemetry
+import id.bangsadigital.riosense.voice.VoiceUiState
 import id.bangsadigital.riosense.ui.i18n.AppLanguage
 import id.bangsadigital.riosense.ui.i18n.LocalAppLanguage
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -89,11 +91,37 @@ import kotlinx.coroutines.withContext
 private const val AUTO_COLLAPSE_MS = 6_000L
 private const val TRACK_PEEK_MS = 3_500L
 private const val ALERT_PEEK_MS = 4_000L
+private const val STATUS_VISIBLE_MS = 3_000L
 private val IslandBlack = Color(0xFF000000)
 private val IslandAlertRed = Color(0xFF3A161A)
 
 /** What the island can show. Lower ordinal = higher priority. */
-enum class IslandActivity { ALERT, NAVIGATION, MUSIC, SERVICE }
+enum class IslandActivity { VOICE, ALERT, STATUS, NAVIGATION, MUSIC, SERVICE }
+
+enum class DeviceStatusType { OBD_CONNECTED, OBD_DISCONNECTED, TPMS_ACTIVE, TIRE_SIGNAL_LOST, ODO_SYNCED }
+
+/** A short-lived hardware status notice (shown ~3 s). [detail]: tire count, tire code or odometer km. */
+data class DeviceStatusEvent(
+    val type: DeviceStatusType,
+    val detail: String = "",
+    val timeMs: Long = System.currentTimeMillis()
+) {
+    val isWarning: Boolean
+        get() = type == DeviceStatusType.OBD_DISCONNECTED || type == DeviceStatusType.TIRE_SIGNAL_LOST
+
+    fun text(isId: Boolean): String = when (type) {
+        DeviceStatusType.OBD_CONNECTED -> if (isId) "OBD-II terhubung" else "OBD-II connected"
+        DeviceStatusType.OBD_DISCONNECTED -> if (isId) "OBD-II terputus" else "OBD-II disconnected"
+        DeviceStatusType.TPMS_ACTIVE -> if (isId) "TPMS aktif · $detail ban" else "TPMS active · $detail tires"
+        DeviceStatusType.TIRE_SIGNAL_LOST -> if (isId) "Sensor ban $detail tidak terbaca" else "$detail tire sensor not responding"
+        DeviceStatusType.ODO_SYNCED -> {
+            val km = detail.toIntOrNull()?.let {
+                java.text.NumberFormat.getIntegerInstance(if (isId) java.util.Locale("in", "ID") else java.util.Locale.US).format(it)
+            } ?: detail
+            if (isId) "ODO disinkronkan · $km km" else "Odometer synced · $km km"
+        }
+    }
+}
 
 /** Short, localized vehicle alert line for the island. [critical] alerts peek open automatically. */
 data class IslandAlert(val key: String, val text: String, val critical: Boolean)
@@ -102,6 +130,11 @@ data class IslandAlert(val key: String, val text: String, val critical: Boolean)
 object IslandSignals {
     val telemetry = MutableStateFlow<VehicleTelemetry?>(null)
     val maintenance = MutableStateFlow<MaintenanceState?>(null)
+    val voice = MutableStateFlow(VoiceUiState())
+    val deviceStatus = MutableStateFlow<DeviceStatusEvent?>(null)
+    /** Set by MainActivity: stop listening / dismiss the result card from the island. */
+    var onStopVoice: (() -> Unit)? = null
+    var onDismissVoice: (() -> Unit)? = null
     val language = MutableStateFlow(AppLanguage.EN)
 }
 
@@ -140,7 +173,8 @@ fun buildIslandAlerts(t: VehicleTelemetry, isId: Boolean): List<IslandAlert> = b
 /**
  * iPhone-style "Dynamic Island" used inside RioSense and as the global overlay above other apps.
  *
- * Priority: vehicle ALERT > NAVIGATION (Google Maps / Waze guidance) > MUSIC > SERVICE reminder. With two or more active the
+ * Priority: VOICE command (user-initiated, like Siri) > vehicle ALERT > device STATUS (~3 s)
+ * > NAVIGATION (Google Maps / Waze) > MUSIC > SERVICE reminder. With two or more active the
  * island splits like iPhone: the top one keeps the main pill, the next one shrinks into a small round
  * bubble on its right. Tap a part to expand it.
  * - Hidden completely when there is nothing to show.
@@ -193,6 +227,22 @@ fun DynamicIsland(
         if (enabled && showAlerts && t != null) buildIslandAlerts(t, isId) else emptyList()
     }
     val hasAlert = alerts.isNotEmpty()
+    val voice by IslandSignals.voice.collectAsState()
+    val hasVoice = enabled && (voice.isListening || voice.feedbackCard != null)
+
+    // Device status notices live for STATUS_VISIBLE_MS after they are emitted
+    val statusEvent by IslandSignals.deviceStatus.collectAsState()
+    var showStatus by remember { mutableStateOf(false) }
+    LaunchedEffect(statusEvent) {
+        val event = statusEvent
+        val age = if (event != null) System.currentTimeMillis() - event.timeMs else Long.MAX_VALUE
+        if (event != null && age < STATUS_VISIBLE_MS) {
+            showStatus = true
+            delay(STATUS_VISIBLE_MS - age)
+        }
+        showStatus = false
+    }
+    val hasStatus = enabled && showStatus && statusEvent != null
     val maintenance by IslandSignals.maintenance.collectAsState()
     val dueServices = remember(maintenance, enabled, showServiceReminders) {
         val m = maintenance
@@ -210,7 +260,9 @@ fun DynamicIsland(
 
     // Active activities in priority order; iPhone-style: at most two visible (main pill + bubble)
     val activities = listOfNotNull(
+        IslandActivity.VOICE.takeIf { hasVoice },
         IslandActivity.ALERT.takeIf { hasAlert },
+        IslandActivity.STATUS.takeIf { hasStatus },
         IslandActivity.NAVIGATION.takeIf { hasNav },
         IslandActivity.MUSIC.takeIf { hasMusic },
         IslandActivity.SERVICE.takeIf { hasService }
@@ -227,7 +279,10 @@ fun DynamicIsland(
     }
 
     // Collapse if the expanded activity went away
-    LaunchedEffect(hasAlert, hasNav, hasMusic, hasService) {
+    // Voice takes over the island while active: close any expanded card
+    LaunchedEffect(hasVoice) { if (hasVoice) expandedActivity = null }
+
+    LaunchedEffect(hasAlert, hasStatus, hasNav, hasMusic, hasService) {
         if (expandedActivity != null && expandedActivity !in activities) expandedActivity = null
     }
 
@@ -236,7 +291,7 @@ fun DynamicIsland(
     LaunchedEffect(alerts) {
         val keys = alerts.map { it.key }.toSet()
         val newCritical = alerts.any { it.critical && it.key !in seenAlertKeys }
-        if (newCritical) peek(IslandActivity.ALERT, ALERT_PEEK_MS)
+        if (newCritical && !hasVoice) peek(IslandActivity.ALERT, ALERT_PEEK_MS)
         seenAlertKeys = keys
     }
 
@@ -260,9 +315,9 @@ fun DynamicIsland(
         }
     }
 
-    val isExpanded = expandedActivity != null
+    val isExpanded = expandedActivity != null && !hasVoice
     // What the main pill shows: the tapped/peeked activity when expanded, else the top-priority one
-    val mainActivity = expandedActivity ?: primary
+    val mainActivity = if (hasVoice) IslandActivity.VOICE else expandedActivity ?: primary
     val isAlertFace = mainActivity == IslandActivity.ALERT
 
     val cornerRadius by animateDpAsState(
@@ -336,7 +391,13 @@ fun DynamicIsland(
                             indication = null,
                             onClick = {
                                 touch()
-                                expandedActivity = if (isExpanded) null else primary
+                                when {
+                                    // Voice: tap stops listening, or closes the result
+                                    mainActivity == IslandActivity.VOICE && voice.isListening -> IslandSignals.onStopVoice?.invoke()
+                                    mainActivity == IslandActivity.VOICE -> IslandSignals.onDismissVoice?.invoke()
+                                    mainActivity == IslandActivity.STATUS -> showStatus = false
+                                    else -> expandedActivity = if (isExpanded) null else primary
+                                }
                             },
                             onLongClick = {
                                 when (mainActivity) {
@@ -349,6 +410,8 @@ fun DynamicIsland(
                         )
                 ) { (activity, expandedFace) ->
                     when {
+                        activity == IslandActivity.VOICE -> VoiceIsland(voice = voice, isId = isId)
+                        activity == IslandActivity.STATUS -> statusEvent?.let { StatusIsland(event = it, isId = isId) }
                         activity == IslandActivity.ALERT && expandedFace -> ExpandedAlertIsland(
                             alerts = alerts,
                             isId = isId,
@@ -403,6 +466,8 @@ fun DynamicIsland(
                     when (secondary) {
                         IslandActivity.NAVIGATION -> NavigationBubble(nav = nav, onClick = bubbleClick)
                         IslandActivity.SERVICE -> ServiceBubble(overdue = hasOverdueService, onClick = bubbleClick)
+                        IslandActivity.ALERT -> AlertBubble(onClick = bubbleClick)
+                        IslandActivity.STATUS -> StatusBubble(warning = statusEvent?.isWarning == true, onClick = { showStatus = false })
                         else -> MusicBubble(state = nowPlaying, onClick = bubbleClick)
                     }
                 }
@@ -817,6 +882,196 @@ private fun ServiceBubble(overdue: Boolean, onClick: () -> Unit) {
                 .clip(CircleShape)
                 .background(if (overdue) ObsidianColors.CrimsonAlert else ObsidianColors.AmberCaution)
         )
+    }
+}
+
+/**
+ * Voice command face (replaces the old bottom visualizer):
+ * - Listening: cobalt mic dot + live level bars + partial transcript. Tap to stop.
+ * - Result: green check (or red for errors) + title/subtitle, auto-dismissed by the controller. Tap to close.
+ */
+@Composable
+private fun VoiceIsland(voice: VoiceUiState, isId: Boolean) {
+    val card = voice.feedbackCard
+    Row(
+        modifier = Modifier
+            .height(40.dp)
+            .widthIn(min = 220.dp, max = 330.dp)
+            .padding(start = 14.dp, end = 16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        if (voice.isListening) {
+            VoiceLevelBars(level = voice.audioLevel)
+            Text(
+                text = voice.partialTranscript.ifBlank { if (isId) "Mendengarkan…" else "Listening…" },
+                color = if (voice.partialTranscript.isBlank()) ObsidianColors.MutedSilver else ObsidianColors.PureSilver,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false)
+            )
+        } else if (card != null) {
+            ResultGlyph(isError = card.isError)
+            // Tight line heights: title and subtitle read as one compact block
+            Column(
+                modifier = Modifier.weight(1f, fill = false),
+                verticalArrangement = Arrangement.spacedBy(1.dp)
+            ) {
+                Text(
+                    text = card.title,
+                    color = if (card.isError) ObsidianColors.CrimsonAlert else ObsidianColors.EmeraldNominal,
+                    fontSize = 11.sp,
+                    lineHeight = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (card.subtitle.isNotBlank()) {
+                    Text(
+                        text = card.subtitle,
+                        color = ObsidianColors.PureSilver,
+                        fontSize = 10.5.sp,
+                        lineHeight = 11.5.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** Five cobalt bars reacting to the microphone level. */
+@Composable
+private fun VoiceLevelBars(level: Float) {
+    val smooth by animateFloatAsState(
+        targetValue = level.coerceIn(0f, 1f),
+        animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMedium),
+        label = "voiceLevel"
+    )
+    val transition = rememberInfiniteTransition(label = "voiceBars")
+    val wobble = listOf(380, 520, 300, 460, 340).mapIndexed { i, ms ->
+        transition.animateFloat(
+            initialValue = 0.35f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(tween(ms, delayMillis = i * 60, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+            label = "voiceBar$i"
+        )
+    }
+    val shape = listOf(0.55f, 0.8f, 1f, 0.8f, 0.55f)
+    Canvas(modifier = Modifier.size(width = 26.dp, height = 20.dp)) {
+        val count = 5
+        val gap = size.width * 0.1f
+        val barW = (size.width - gap * (count - 1)) / count
+        repeat(count) { i ->
+            val frac = (0.18f + (0.82f * smooth * shape[i] * wobble[i].value)).coerceIn(0.18f, 1f)
+            val h = size.height * frac
+            drawRoundRect(
+                color = ObsidianColors.CobaltAccent,
+                topLeft = Offset(i * (barW + gap), (size.height - h) / 2f),
+                size = Size(barW, h),
+                cornerRadius = androidx.compose.ui.geometry.CornerRadius(barW / 2f)
+            )
+        }
+    }
+}
+
+@Composable
+private fun ResultGlyph(isError: Boolean) {
+    Canvas(modifier = Modifier.size(18.dp)) {
+        val color = if (isError) ObsidianColors.CrimsonAlert else ObsidianColors.EmeraldNominal
+        val stroke = size.width * 0.12f
+        if (isError) {
+            drawLine(color, Offset(size.width * 0.25f, size.height * 0.25f), Offset(size.width * 0.75f, size.height * 0.75f), stroke, StrokeCap.Round)
+            drawLine(color, Offset(size.width * 0.75f, size.height * 0.25f), Offset(size.width * 0.25f, size.height * 0.75f), stroke, StrokeCap.Round)
+        } else {
+            drawLine(color, Offset(size.width * 0.18f, size.height * 0.52f), Offset(size.width * 0.42f, size.height * 0.76f), stroke, StrokeCap.Round)
+            drawLine(color, Offset(size.width * 0.42f, size.height * 0.76f), Offset(size.width * 0.84f, size.height * 0.26f), stroke, StrokeCap.Round)
+        }
+    }
+}
+
+/** Split-mode bubble for an alert pushed aside by voice: blinking red dot. */
+@Composable
+private fun AlertBubble(onClick: () -> Unit) {
+    val blink = rememberInfiniteTransition(label = "alertBubbleBlink")
+    val alpha by blink.animateFloat(
+        initialValue = 1f,
+        targetValue = 0.2f,
+        animationSpec = infiniteRepeatable(tween(650, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+        label = "alertBubbleAlpha"
+    )
+    Box(
+        modifier = Modifier
+            .size(34.dp)
+            .shadow(18.dp, CircleShape, ambientColor = Color.Black, spotColor = Color.Black)
+            .clip(CircleShape)
+            .background(IslandAlertRed)
+            .clickable { onClick() },
+        contentAlignment = Alignment.Center
+    ) {
+        Box(
+            modifier = Modifier
+                .size(9.dp)
+                .graphicsLayer { this.alpha = alpha }
+                .clip(CircleShape)
+                .background(ObsidianColors.CrimsonAlert)
+        )
+    }
+}
+
+/** Brief hardware status: green check (connected / synced) or amber warning (disconnected / silent sensor). */
+@Composable
+private fun StatusIsland(event: DeviceStatusEvent, isId: Boolean) {
+    Row(
+        modifier = Modifier
+            .height(34.dp)
+            .widthIn(min = 150.dp, max = 280.dp)
+            .padding(start = 12.dp, end = 16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(9.dp)
+    ) {
+        if (event.isWarning) WarningGlyph() else ResultGlyph(isError = false)
+        Text(
+            text = event.text(isId),
+            color = ObsidianColors.PureSilver,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@Composable
+private fun WarningGlyph() {
+    Canvas(modifier = Modifier.size(18.dp)) {
+        val tri = Path().apply {
+            moveTo(size.width * 0.5f, size.height * 0.08f)
+            lineTo(size.width * 0.95f, size.height * 0.9f)
+            lineTo(size.width * 0.05f, size.height * 0.9f)
+            close()
+        }
+        drawPath(tri, ObsidianColors.AmberCaution)
+        drawLine(IslandBlack, Offset(size.width * 0.5f, size.height * 0.38f), Offset(size.width * 0.5f, size.height * 0.62f), size.width * 0.1f, StrokeCap.Round)
+        drawCircle(IslandBlack, radius = size.width * 0.055f, center = Offset(size.width * 0.5f, size.height * 0.76f))
+    }
+}
+
+@Composable
+private fun StatusBubble(warning: Boolean, onClick: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .size(34.dp)
+            .shadow(18.dp, CircleShape, ambientColor = Color.Black, spotColor = Color.Black)
+            .clip(CircleShape)
+            .background(IslandBlack)
+            .clickable { onClick() },
+        contentAlignment = Alignment.Center
+    ) {
+        if (warning) WarningGlyph() else ResultGlyph(isError = false)
     }
 }
 
