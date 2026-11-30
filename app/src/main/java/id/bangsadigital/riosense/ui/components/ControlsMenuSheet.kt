@@ -1802,12 +1802,13 @@ private fun AlarmSettingsView(
                     modifier = Modifier.weight(1f)
                 )
                 ObsidianToggle(
-                    checked = launcherSettings.dockEnabled,
+                    // Dock only really shows with overlay permission, so the switch reflects that
+                    checked = launcherSettings.dockEnabled && hasOverlayPermission,
                     onCheckedChange = { onDockEnabledChange(it) }
                 )
             }
 
-            if (launcherSettings.dockEnabled) {
+            if (launcherSettings.dockEnabled && hasOverlayPermission) {
                 SettingsHairlineDivider()
 
                 // 2. Display Mode: Always | Edge Swipe (4 sides)
@@ -1940,9 +1941,6 @@ private fun AlarmSettingsView(
                             fontWeight = FontWeight.Medium,
                             modifier = Modifier.weight(1f, fill = false)
                         )
-                        if (hasOverlayPermission) {
-                            ObsidianActiveBadge(text = s.defaultLauncherActive)
-                        }
                     }
                     ObsidianTextAction(
                         text = if (hasOverlayPermission) s.defaultLauncherChange else s.overlayPermissionAction,
@@ -2047,9 +2045,6 @@ private fun AlarmSettingsView(
                         fontWeight = FontWeight.Medium,
                         modifier = Modifier.weight(1f, fill = false)
                     )
-                    if (isDefaultHome) {
-                        ObsidianActiveBadge(text = s.defaultLauncherActive)
-                    }
                 }
                 // Not default: "Set as Default". Default: "Change" to switch launcher anytime.
                 ObsidianTextAction(

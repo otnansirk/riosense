@@ -76,6 +76,8 @@ class MainActivity : ComponentActivity() {
     private var hasOverlayPermission by mutableStateOf(false)
     private var hasLocationPermission by mutableStateOf(false)
     private var hasPromptedLocationThisSession by mutableStateOf(false)
+    // First-install GPS prompt waits until tour + ODO card are closed (true at launch if tour was done earlier)
+    private var onboardingPromptsReady by mutableStateOf(false)
 
     companion object {
         const val EXTRA_LAUNCHER_PAGE = "extra_launcher_page"
@@ -184,6 +186,7 @@ class MainActivity : ComponentActivity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         hasOverlayPermission = Settings.canDrawOverlays(this)
         hasLocationPermission = checkLocationPermission()
+        onboardingPromptsReady = vehicleRepository.hasCompletedAppTour.value
         handleLauncherPageIntent(intent)
 
         lifecycleScope.launch(Dispatchers.IO) {
@@ -248,8 +251,8 @@ class MainActivity : ComponentActivity() {
             val hasCompletedAppTour by vehicleRepository.hasCompletedAppTour.collectAsState()
             val needsGpsTracking = (activeTrip != null && telemetry.tripRecordingEnabled) ||
                 (!telemetry.obdConnected && maintenance.odometerSynced)
-            LaunchedEffect(hasCompletedAppTour, needsGpsTracking, hasLocationPermission) {
-                if (hasCompletedAppTour && !hasLocationPermission && !hasPromptedLocationThisSession) {
+            LaunchedEffect(hasCompletedAppTour, onboardingPromptsReady, hasLocationPermission) {
+                if (hasCompletedAppTour && onboardingPromptsReady && !hasLocationPermission && !hasPromptedLocationThisSession) {
                     val permPrefs = getSharedPreferences("riosense_persistent_state", Context.MODE_PRIVATE)
                     hasPromptedLocationThisSession = true
                     if (!permPrefs.getBoolean("location_prompted_once", false)) {
@@ -314,6 +317,7 @@ class MainActivity : ComponentActivity() {
                         onOpenHomeLauncherSettings = {
                             InstalledAppsRepository.openHomeLauncherSettings(this@MainActivity)
                         },
+                        onOnboardingFinished = { onboardingPromptsReady = true },
                         onToggleVoiceListening = { handleMicToggle() },
                         onDismissVoiceFeedback = { voiceCommandController.dismissFeedback() },
                         onEnterPipMode = { enterFloatingPipWindow() }

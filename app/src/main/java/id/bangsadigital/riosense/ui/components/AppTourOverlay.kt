@@ -83,6 +83,7 @@ enum class AppTourTarget {
 enum class AppTourStep(val target: AppTourTarget?) {
     WELCOME(null),
     LAUNCHER_SETUP(null),
+    OVERLAY_SETUP(null),
     CONTROLS_MENU(AppTourTarget.CONTROLS_BTN),
     SERVICE_ODO(AppTourTarget.SERVICE_ODO_ROW),
     SETTINGS_DOCK(AppTourTarget.SETTINGS_DOCK),
@@ -225,6 +226,15 @@ private fun tourCopyFor(step: AppTourStep, isId: Boolean): TourStepCopy {
             }
         )
 
+        AppTourStep.OVERLAY_SETUP -> TourStepCopy(
+            title = if (isId) "Izinkan Overlay untuk Dock" else "Allow Overlay for the Dock",
+            description = if (isId) {
+                "Global Dock tampil di atas Maps, Spotify, dan aplikasi lain sehingga RioSense selalu satu ketukan saja. Di pengaturan sistem, aktifkan \"Tampilkan di atas aplikasi lain\" untuk RioSense."
+            } else {
+                "The Global Dock floats above Maps, Spotify and other apps so RioSense is always one tap away. In the system settings, turn on \"Display over other apps\" for RioSense."
+            }
+        )
+
         AppTourStep.LAUNCHER_SETUP -> TourStepCopy(
             title = if (isId) "Jadikan Launcher Utama" else "Set as Default Launcher",
             description = if (isId) {
@@ -248,6 +258,8 @@ fun AppTourOverlay(
     onFinish: () -> Unit,
     onOpenHomeLauncherSettings: () -> Unit = {},
     isDefaultLauncher: Boolean = false,
+    onRequestOverlayPermission: () -> Unit = {},
+    hasOverlayPermission: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val isId = currentLanguage == AppLanguage.ID
@@ -264,7 +276,11 @@ fun AppTourOverlay(
         val screenWPx = with(density) { maxWidth.toPx() }
         val screenHPx = with(density) { maxHeight.toPx() }
 
-        val isLauncherStep = activeStep == AppTourStep.LAUNCHER_SETUP
+        // Setup cards (launcher / overlay) share one layout: "Not now" + primary action, which becomes "Next" once granted
+        val isOverlayStep = activeStep == AppTourStep.OVERLAY_SETUP
+        val isLauncherStep = activeStep == AppTourStep.LAUNCHER_SETUP || isOverlayStep
+        val isSetupGranted = if (isOverlayStep) hasOverlayPermission else isDefaultLauncher
+        val onSetupAction = if (isOverlayStep) onRequestOverlayPermission else onOpenHomeLauncherSettings
         if (activeStep == AppTourStep.WELCOME || isLauncherStep) {
             val copy = tourCopyFor(activeStep, isId)
             val cardShape = RoundedCornerShape(18.dp)
@@ -300,7 +316,7 @@ fun AppTourOverlay(
                         lineHeight = 16.sp
                     )
 
-                    if (isLauncherStep && isDefaultLauncher) {
+                    if (isLauncherStep && isSetupGranted) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(7.dp)
@@ -312,10 +328,11 @@ fun AppTourOverlay(
                                     .background(ObsidianColors.EmeraldNominal)
                             )
                             Text(
-                                text = if (isId) {
-                                    "RioSense sudah menjadi launcher utama"
-                                } else {
-                                    "RioSense is already your default launcher"
+                                text = when {
+                                    isOverlayStep && isId -> "Overlay Dock sudah diizinkan"
+                                    isOverlayStep -> "Dock overlay is allowed"
+                                    isId -> "RioSense sudah menjadi launcher utama"
+                                    else -> "RioSense is already your default launcher"
                                 },
                                 color = ObsidianColors.EmeraldNominal,
                                 fontSize = 10.5.sp,
@@ -380,7 +397,7 @@ fun AppTourOverlay(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         // Skip / "Not now" only makes sense while RioSense is not yet the default launcher
-                        if (isLauncherStep && isDefaultLauncher) {
+                        if (isLauncherStep && isSetupGranted) {
                             Spacer(modifier = Modifier.width(0.dp))
                         } else {
                             Box(
@@ -409,8 +426,8 @@ fun AppTourOverlay(
                                 .background(ObsidianColors.PureSilver)
                                 .clickable {
                                     when {
-                                        isLauncherStep && isDefaultLauncher -> onNext()
-                                        isLauncherStep -> onOpenHomeLauncherSettings()
+                                        isLauncherStep && isSetupGranted -> onNext()
+                                        isLauncherStep -> onSetupAction()
                                         else -> onNext()
                                     }
                                 }
@@ -418,8 +435,10 @@ fun AppTourOverlay(
                         ) {
                             Text(
                                 text = when {
-                                    isLauncherStep && isDefaultLauncher && isId -> "Lanjut"
-                                    isLauncherStep && isDefaultLauncher -> "Next"
+                                    isLauncherStep && isSetupGranted && isId -> "Lanjut"
+                                    isLauncherStep && isSetupGranted -> "Next"
+                                    isOverlayStep && isId -> "Izinkan"
+                                    isOverlayStep -> "Allow"
                                     isLauncherStep && isId -> "Jadikan Launcher"
                                     isLauncherStep -> "Set Launcher"
                                     isId -> "Mulai"
@@ -445,7 +464,7 @@ fun AppTourOverlay(
         }
 
         val spotlightSteps = AppTourStep.entries.filter {
-            it != AppTourStep.WELCOME && it != AppTourStep.LAUNCHER_SETUP
+            it != AppTourStep.WELCOME && it != AppTourStep.LAUNCHER_SETUP && it != AppTourStep.OVERLAY_SETUP
         }
         val stepIndex = (spotlightSteps.indexOf(activeStep).coerceAtLeast(0)) + 1
         val totalSteps = spotlightSteps.size
