@@ -40,6 +40,7 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -69,6 +70,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import id.bangsadigital.riosense.data.SystemHealthSnapshot
 import id.bangsadigital.riosense.data.SystemHealth
+import id.bangsadigital.riosense.data.BackgroundAppTrimmer
 import id.bangsadigital.riosense.launcher.InstalledAppsRepository
 import id.bangsadigital.riosense.model.ActiveTripState
 import id.bangsadigital.riosense.model.AppIconSize
@@ -2272,6 +2274,39 @@ private fun AlarmSettingsView(
                         onClick = { SystemHealth.openStorageSettings(context) }
                     )
                 }
+            }
+            SettingsHairlineDivider()
+            // Auto RAM optimizer (closes long-unused background apps on early memory pressure)
+            val ramOptimizeOn by BackgroundAppTrimmer.enabled.collectAsState()
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 9.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = if (isIdLang) "Optimasi RAM otomatis" else "Auto RAM optimizer",
+                    color = ObsidianColors.PureSilver,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Medium,
+                    modifier = Modifier.weight(1f)
+                )
+                ObsidianToggle(
+                    checked = ramOptimizeOn,
+                    onCheckedChange = { BackgroundAppTrimmer.setEnabled(context, it) }
+                )
+            }
+            val lastTrim by BackgroundAppTrimmer.lastRun.collectAsState()
+            if (ramOptimizeOn) {
+                SettingsHairlineDivider()
+                DiagnosticsRow(
+                    label = if (isIdLang) "Terakhir dioptimasi" else "Last optimized",
+                    value = lastTrim?.let { run ->
+                        val time = java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault()).format(java.util.Date(run.timeMs))
+                        if (isIdLang) "$time · ${run.closedCount} app ditutup" else "$time · ${run.closedCount} apps closed"
+                    } ?: if (isIdLang) "Belum perlu" else "Not needed yet"
+                )
             }
         }
 

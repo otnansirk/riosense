@@ -39,6 +39,7 @@ import id.bangsadigital.riosense.launcher.InstalledAppsRepository
 import id.bangsadigital.riosense.launcher.RioSenseVisibility
 import id.bangsadigital.riosense.ui.components.IslandSignals
 import id.bangsadigital.riosense.data.DeviceStatusWatcher
+import id.bangsadigital.riosense.data.BackgroundAppTrimmer
 import id.bangsadigital.riosense.launcher.MediaSessionBridge
 import id.bangsadigital.riosense.launcher.RioSenseAppWidgetController
 import id.bangsadigital.riosense.launcher.WeatherRepository
@@ -175,6 +176,17 @@ class MainActivity : ComponentActivity() {
         lifecycleScope.launch { vehicleRepository.appLanguage.collect { IslandSignals.language.value = it } }
         lifecycleScope.launch { vehicleRepository.maintenance.collect { IslandSignals.maintenance.value = it } }
         DeviceStatusWatcher(vehicleRepository, applicationContext).start(lifecycleScope)
+        // Auto RAM optimizer: light check every 2 min (also while the user is in Maps / Spotify)
+        BackgroundAppTrimmer.init(applicationContext)
+        lifecycleScope.launch(Dispatchers.IO) {
+            delay(60_000L)
+            while (true) {
+                if (BackgroundAppTrimmer.isUnderPressure(applicationContext)) {
+                    BackgroundAppTrimmer.trimIfNeeded(applicationContext)
+                }
+                delay(120_000L)
+            }
+        }
         // Minimize (top bar "_" or voice) goes straight to Picture-in-Picture. A critical alert clears the
         // minimized flag (auto-wake in the repository), which brings RioSense back to full screen.
         lifecycleScope.launch {
@@ -397,6 +409,13 @@ class MainActivity : ComponentActivity() {
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
         RioSenseCacheManager.trimInMemoryCaches(level)
+        // First signs of memory pressure while RioSense is in front -> optimize before the user feels lag
+        if (level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_MODERATE ||
+            level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW ||
+            level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL
+        ) {
+            lifecycleScope.launch(Dispatchers.IO) { BackgroundAppTrimmer.trimIfNeeded(applicationContext) }
+        }
         val shouldUnloadNlu = level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN ||
             level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW ||
             level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL
