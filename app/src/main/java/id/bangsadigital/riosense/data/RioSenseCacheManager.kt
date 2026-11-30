@@ -107,9 +107,11 @@ object RioSenseCacheManager {
     }
 
     fun trimInMemoryCaches(level: Int) {
+        // Only on REAL memory pressure. Clearing on UI_HIDDEN (every time the user opens Maps) freed ~2-3 MB
+        // but made the app list reload every icon on return, which stuttered the Dock -> All Apps transition.
         @Suppress("DEPRECATION")
-        val shouldClearIcons = level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN ||
-            level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW
+        val shouldClearIcons = level >= ComponentCallbacks2.TRIM_MEMORY_MODERATE ||
+            level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL
         if (shouldClearIcons) {
             InstalledAppsRepository.clearIconCache()
         }

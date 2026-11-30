@@ -39,6 +39,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -136,6 +138,15 @@ fun KiaRioInteractiveStage(
     val turntableCache = remember {
         object : LruCache<Int, ImageBitmap>(TURNTABLE_CACHE_MAX_FRAMES) {}
     }
+
+    /** Cache lookup only — never decodes, safe to call during composition. */
+    fun peekTurntableFrame(index: Int): ImageBitmap? {
+        val normIdx = ((index % TURNTABLE_COUNT) + TURNTABLE_COUNT) % TURNTABLE_COUNT
+        return synchronized(turntableCache) { turntableCache.get(normIdx) }
+    }
+    // Last frame drawn: shown while a missing frame decodes in the background (no main-thread decode)
+    var lastShownFrame by remember { mutableStateOf<ImageBitmap?>(null) }
+    var frameLoadTick by remember { mutableIntStateOf(0) }
 
     fun getOrLoadTurntableFrame(index: Int): ImageBitmap? {
         val normIdx = ((index % TURNTABLE_COUNT) + TURNTABLE_COUNT) % TURNTABLE_COUNT
@@ -235,7 +246,8 @@ fun KiaRioInteractiveStage(
                 }
                 Lifecycle.Event.ON_STOP -> {
                     isStageForeground = false
-                    synchronized(turntableCache) { turntableCache.evictAll() }
+                    // Keep only the frame on screen (~0.9 MB) so returning Home draws instantly
+                    synchronized(turntableCache) { turntableCache.trimToSize(1) }
                     synchronized(doorCache) { doorCache.evictAll() }
                 }
                 else -> Unit
@@ -243,8 +255,12 @@ fun KiaRioInteractiveStage(
         }
         val trimCallbacks = object : ComponentCallbacks2 {
             override fun onTrimMemory(level: Int) {
-                if (level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) {
+                if (level >= ComponentCallbacks2.TRIM_MEMORY_MODERATE) {
+                    // System is about to reclaim memory from background apps: drop everything
                     synchronized(turntableCache) { turntableCache.evictAll() }
+                    synchronized(doorCache) { doorCache.evictAll() }
+                } else if (level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) {
+                    synchronized(turntableCache) { turntableCache.trimToSize(1) }
                     synchronized(doorCache) { doorCache.evictAll() }
                 } else if (
                     level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW ||
@@ -272,6 +288,7 @@ fun KiaRioInteractiveStage(
             appContext.unregisterComponentCallbacks(trimCallbacks)
             synchronized(turntableCache) { turntableCache.evictAll() }
             synchronized(doorCache) { doorCache.evictAll() }
+            lastShownFrame = null
         }
     }
 
@@ -678,7 +695,19 @@ fun KiaRioInteractiveStage(
             // CASE 5: 360° Turntable Mode — Transparent PNG 2°/Frame (180 frames: 000..179)
             else -> {
                 val frameIdx = ((turntableAnim.value.roundToInt() % TURNTABLE_COUNT) + TURNTABLE_COUNT) % TURNTABLE_COUNT
-                val bmp = getOrLoadTurntableFrame(frameIdx)
+                // Never decode on the UI thread: use the cached frame, else keep the last one and load in background
+                @Suppress("UNUSED_EXPRESSION") frameLoadTick
+                val cached = peekTurntableFrame(frameIdx)
+                if (cached == null) {
+                    LaunchedEffect(frameIdx) {
+                        withContext(Dispatchers.IO) { getOrLoadTurntableFrame(frameIdx) }
+                        frameLoadTick++
+                    }
+                }
+                val bmp = cached ?: lastShownFrame
+                if (cached != null && cached !== lastShownFrame) {
+                    SideEffect { lastShownFrame = cached }
+                }
                 if (bmp != null) {
                     Image(
                         bitmap = bmp,
