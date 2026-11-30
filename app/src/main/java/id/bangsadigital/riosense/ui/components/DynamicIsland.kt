@@ -104,7 +104,7 @@ private val IslandAlertRed = Color(0xFF3A161A)
 /** What the island can show. Lower ordinal = higher priority. */
 enum class IslandActivity { CALL, VOICE, ALERT, STATUS, NAVIGATION, MUSIC, SERVICE }
 
-enum class DeviceStatusType { OBD_CONNECTED, OBD_DISCONNECTED, TPMS_ACTIVE, TIRE_SIGNAL_LOST, ODO_SYNCED, STORAGE_LOW }
+enum class DeviceStatusType { OBD_CONNECTED, OBD_DISCONNECTED, TPMS_ACTIVE, TIRE_SIGNAL_LOST, ODO_SYNCED, STORAGE_LOW, RESTART_SUGGESTED, RAM_OPTIMIZED }
 
 /** A short-lived hardware status notice (shown ~3 s). [detail]: tire count, tire code or odometer km. */
 data class DeviceStatusEvent(
@@ -114,11 +114,14 @@ data class DeviceStatusEvent(
 ) {
     val isWarning: Boolean
         get() = type == DeviceStatusType.OBD_DISCONNECTED || type == DeviceStatusType.TIRE_SIGNAL_LOST ||
-            type == DeviceStatusType.STORAGE_LOW
+            type == DeviceStatusType.STORAGE_LOW || type == DeviceStatusType.RESTART_SUGGESTED
 
-    /** Storage notice stays a bit longer: it carries an action (tap opens Storage settings). */
+    /** Advisory notices stay a bit longer so they can be read. */
     val visibleMs: Long
-        get() = if (type == DeviceStatusType.STORAGE_LOW) 8_000L else 3_000L
+        get() = when (type) {
+            DeviceStatusType.STORAGE_LOW, DeviceStatusType.RESTART_SUGGESTED -> 8_000L
+            else -> 3_000L
+        }
 
     fun text(isId: Boolean): String = when (type) {
         DeviceStatusType.OBD_CONNECTED -> if (isId) "OBD-II terhubung" else "OBD-II connected"
@@ -131,6 +134,10 @@ data class DeviceStatusEvent(
             } ?: detail
             if (isId) "ODO disinkronkan · $km km" else "Odometer synced · $km km"
         }
+        DeviceStatusType.RESTART_SUGGESTED ->
+            if (isId) "HU belum restart $detail hari · restart untuk performa optimal" else "Head unit up $detail days · restart for best performance"
+        DeviceStatusType.RAM_OPTIMIZED ->
+            if (isId) "RAM dioptimasi · $detail app ditutup" else "RAM optimized · $detail apps closed"
         DeviceStatusType.STORAGE_LOW ->
             if (isId) "Penyimpanan HU tinggal $detail% · ketuk untuk kelola" else "Head unit storage $detail% free · tap to manage"
     }

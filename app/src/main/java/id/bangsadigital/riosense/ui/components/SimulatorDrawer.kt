@@ -30,6 +30,9 @@ import androidx.compose.ui.unit.sp
 import id.bangsadigital.riosense.model.KiaRioPaintColor
 import id.bangsadigital.riosense.model.VehicleTelemetry
 import id.bangsadigital.riosense.ui.theme.ObsidianColors
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @Composable
 fun SimulatorAndSettingsSheet(
@@ -471,6 +474,35 @@ fun SimulatorAndSettingsSheet(
             colors = monochromeSliderColors
         )
 
+        // 5b. Head-unit health notices (Dynamic Island) — for testing without a full disk / old head unit
+        Text(
+            text = "System Health (Dynamic Island)",
+            color = ObsidianColors.MutedSilver,
+            fontSize = 11.sp
+        )
+        val simContext = androidx.compose.ui.platform.LocalContext.current
+        val simScope = androidx.compose.runtime.rememberCoroutineScope()
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            SystemHealthSimButton("Low Storage", Modifier.weight(1f)) {
+                IslandSignals.deviceStatus.value = DeviceStatusEvent(DeviceStatusType.STORAGE_LOW, detail = "7")
+            }
+            SystemHealthSimButton("Restart Hint", Modifier.weight(1f)) {
+                IslandSignals.deviceStatus.value = DeviceStatusEvent(DeviceStatusType.RESTART_SUGGESTED, detail = "16")
+            }
+            SystemHealthSimButton("Optimize RAM", Modifier.weight(1f)) {
+                // Runs a real optimization pass now (ignores the 10-min limit) and reports the result
+                simScope.launch {
+                    val closed = withContext(Dispatchers.IO) {
+                        id.bangsadigital.riosense.data.BackgroundAppTrimmer.trimIfNeeded(simContext, force = true)
+                    }
+                    IslandSignals.deviceStatus.value = DeviceStatusEvent(DeviceStatusType.RAM_OPTIMIZED, detail = closed.toString())
+                }
+            }
+        }
+
         // 6. Simulate OBD-II Diagnostic Trouble Codes (DTC) for Error Log testing
         Text(
             text = "Inject OBD-II Fault (DTC)",
@@ -501,6 +533,27 @@ fun SimulatorAndSettingsSheet(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun SystemHealthSimButton(label: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(8.dp))
+            .background(Color(0xFF1A1E28))
+            .border(0.7.dp, ObsidianColors.MutedSilver.copy(alpha = 0.4f), RoundedCornerShape(8.dp))
+            .clickable { onClick() }
+            .padding(vertical = 8.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = label,
+            color = ObsidianColors.PureSilver,
+            fontSize = 10.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1
+        )
     }
 }
 

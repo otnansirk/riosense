@@ -42,8 +42,18 @@ object BackgroundAppTrimmer {
     private val _lastRun = MutableStateFlow<LastRun?>(null)
     val lastRun: StateFlow<LastRun?> = _lastRun.asStateFlow()
 
+    /** Head units with at most ~3 GB RAM benefit; on bigger RAM Android manages fine and warm apps open faster. */
+    private const val LOW_RAM_DEVICE_BYTES = 3_500L * 1024 * 1024
+
     fun init(context: Context) {
-        _enabled.value = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY_ENABLED, true)
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        _enabled.value = if (prefs.contains(KEY_ENABLED)) {
+            prefs.getBoolean(KEY_ENABLED, true) // the user's own choice always wins
+        } else {
+            val am = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+            val mem = ActivityManager.MemoryInfo().also { am.getMemoryInfo(it) }
+            mem.totalMem in 1..LOW_RAM_DEVICE_BYTES
+        }
     }
 
     fun setEnabled(context: Context, value: Boolean) {

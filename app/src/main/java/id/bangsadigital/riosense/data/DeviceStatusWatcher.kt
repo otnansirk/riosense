@@ -35,6 +35,15 @@ class DeviceStatusWatcher(
                 } else if (notified && health.freeStoragePercent >= SystemHealth.STORAGE_RECOVERED_PERCENT) {
                     prefs.edit().putBoolean(KEY_STORAGE_LOW_NOTIFIED, false).apply()
                 }
+
+                // Many head units only "sleep" when the engine stops; after weeks without a real reboot,
+                // leaks in vendor system services pile up. Suggest a restart once per boot after 14 days.
+                val uptimeMs = android.os.SystemClock.elapsedRealtime()
+                val bootId = (System.currentTimeMillis() - uptimeMs) / 60_000L // boot time, minute precision
+                if (uptimeMs > RESTART_SUGGEST_MS && prefs.getLong(KEY_RESTART_NOTIFIED_BOOT, -1L) != bootId) {
+                    prefs.edit().putLong(KEY_RESTART_NOTIFIED_BOOT, bootId).apply()
+                    emit(DeviceStatusType.RESTART_SUGGESTED, detail = (uptimeMs / (24 * 60 * 60_000L)).toString())
+                }
                 delay(6 * 60 * 60_000L)
             }
         }
@@ -96,5 +105,7 @@ class DeviceStatusWatcher(
     private companion object {
         const val TIRE_SILENT_MS = 10 * 60_000L
         const val KEY_STORAGE_LOW_NOTIFIED = "storage_low_notified"
+        const val KEY_RESTART_NOTIFIED_BOOT = "restart_suggest_boot_id"
+        const val RESTART_SUGGEST_MS = 14L * 24 * 60 * 60_000L
     }
 }
