@@ -706,7 +706,7 @@ fun KiaRioInteractiveStage(
         }
         }
 
-        // BORDERLESS MINIMALIST TPMS READOUTS (AUTO-HIDE WHEN NO TPMS SIGNAL) & SLEEK DOOR MICRO-TRIGGERS
+        // BORDERLESS MINIMALIST TPMS READOUTS (AUTO-HIDE WHEN NO TPMS SIGNAL); door state is shown by the car animation itself
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -745,41 +745,6 @@ fun KiaRioInteractiveStage(
                 }
             }
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                    DoorMicroControl(
-                        label = "FL",
-                        isOpen = d.frontLeftOpen,
-                        onClick = { onToggleDoor("FL") }
-                    )
-                    DoorMicroControl(
-                        label = "RL",
-                        isOpen = d.rearLeftOpen,
-                        onClick = { onToggleDoor("RL") }
-                    )
-                }
-
-                Column(
-                    horizontalAlignment = Alignment.End,
-                    verticalArrangement = Arrangement.spacedBy(16.dp)
-                ) {
-                    DoorMicroControl(
-                        label = "FR",
-                        isOpen = d.frontRightOpen,
-                        onClick = { onToggleDoor("FR") }
-                    )
-                    DoorMicroControl(
-                        label = "RR",
-                        isOpen = d.rearRightOpen,
-                        onClick = { onToggleDoor("RR") }
-                    )
-                }
-            }
-
             Box(modifier = Modifier.fillMaxWidth()) {
                 if (telemetry.tpmsSignalAvailable) {
                     TpmsMinimalReadout(
@@ -788,18 +753,6 @@ fun KiaRioInteractiveStage(
                         blinkAlpha = pulseAlpha,
                         alignRight = false,
                         modifier = Modifier.align(Alignment.BottomStart)
-                    )
-                }
-
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .offset(y = 6.dp)
-                ) {
-                    DoorMicroControl(
-                        label = "Trunk",
-                        isOpen = d.trunkOpen,
-                        onClick = { onToggleDoor("TRUNK") }
                     )
                 }
 
@@ -1136,38 +1089,6 @@ private fun TpmsMinimalReadout(
                     .background(accentColor)
             )
         }
-    }
-}
-
-@Composable
-private fun DoorMicroControl(
-    label: String,
-    isOpen: Boolean,
-    onClick: () -> Unit
-) {
-    val bgColor = if (isOpen) ObsidianColors.AlertSurface else Color(0xFF0E1014)
-
-    Row(
-        modifier = Modifier
-            .clip(RoundedCornerShape(6.dp))
-            .background(bgColor)
-            .clickable { onClick() }
-            .padding(horizontal = 8.dp, vertical = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(5.dp)
-    ) {
-        Box(
-            modifier = Modifier
-                .size(5.dp)
-                .clip(CircleShape)
-                .background(if (isOpen) ObsidianColors.CrimsonAlert else Color(0xFF3E4452))
-        )
-        Text(
-            text = if (isOpen) "$label Open" else label,
-            color = if (isOpen) ObsidianColors.PureSilver else ObsidianColors.DimSilver,
-            fontSize = 10.sp,
-            fontWeight = if (isOpen) FontWeight.SemiBold else FontWeight.Normal
-        )
     }
 }
 

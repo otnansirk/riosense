@@ -166,24 +166,31 @@ fun MusicIsland(
 
 @Composable
 private fun CompactIsland(state: NowPlayingState) {
+    // Art + title hug the left edge, the equalizer hugs the right edge (no dead space when the title is short)
     Row(
         modifier = Modifier
             .height(34.dp)
             .widthIn(min = 150.dp, max = 260.dp)
-            .padding(start = 5.dp, end = 12.dp),
+            .padding(start = 5.dp, end = 11.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(9.dp)
+        horizontalArrangement = Arrangement.SpaceBetween
     ) {
-        AlbumArt(state = state, size = 24.dp, corner = 12.dp)
-        Text(
-            text = state.title,
-            color = ObsidianColors.PureSilver,
-            fontSize = 11.sp,
-            fontWeight = FontWeight.SemiBold,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f, fill = false)
-        )
+        Row(
+            modifier = Modifier.weight(1f, fill = false),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(9.dp)
+        ) {
+            AlbumArt(state = state, size = 24.dp, corner = 12.dp)
+            Text(
+                text = state.title,
+                color = ObsidianColors.PureSilver,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        Spacer(modifier = Modifier.width(9.dp))
         EqualizerBars(isPlaying = state.isPlaying, barHeight = 14.dp)
     }
 }

@@ -1585,7 +1585,7 @@ fun RioSenseDashboardScreen(
                                     LeftSpeedAndSecurityPanel(
                                         telemetry = telemetry,
                                         onToggleLock = { repository.toggleCentralLock() },
-                                        modifier = Modifier.weight(0.26f)
+                                        modifier = Modifier.weight(0.28f)
                                     )
 
                                     KiaRioInteractiveStage(
@@ -1594,13 +1594,13 @@ fun RioSenseDashboardScreen(
                                         onDragStateChanged = { isCarDragging = it },
                                         onRoadMotionDirectionChange = { homeRoadDirection = it },
                                         modifier = Modifier
-                                            .weight(0.48f)
+                                            .weight(0.44f)
                                             .fillMaxHeight()
                                     )
 
                                     RightEngineTelemetryPanel(
                                         telemetry = telemetry,
-                                        modifier = Modifier.weight(0.26f)
+                                        modifier = Modifier.weight(0.28f)
                                     )
                                 }
                             }

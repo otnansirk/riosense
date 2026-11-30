@@ -2578,7 +2578,7 @@ private fun showroomAmbientColor(preset: AppDrawerBackground): Color = when (pre
     AppDrawerBackground.EMERALD_NOIR -> Color(0xFF3E9E80)
 }
 
-internal const val HOME_SHOWROOM_HORIZON_Y_FRAC = 0.67f
+internal const val HOME_SHOWROOM_HORIZON_Y_FRAC = 0.75f // lowered after removing door/trunk buttons
 
 /**
  * Showroom Spotlight + Horizon backdrop for the Home hero stage that stays faithful to Deep Obsidian
