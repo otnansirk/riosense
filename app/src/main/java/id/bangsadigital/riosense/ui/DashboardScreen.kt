@@ -163,7 +163,7 @@ import id.bangsadigital.riosense.ui.components.LauncherWidgetsHeader
 import id.bangsadigital.riosense.ui.components.LeftSpeedAndSecurityPanel
 import id.bangsadigital.riosense.ui.components.LiquidMagneticPageIndicator
 import id.bangsadigital.riosense.ui.components.LocalAppTourRegistry
-import id.bangsadigital.riosense.ui.components.MinimizedFloatingPillView
+import id.bangsadigital.riosense.ui.components.PipMiniDashboard
 import id.bangsadigital.riosense.ui.components.RightEngineTelemetryPanel
 import id.bangsadigital.riosense.ui.components.RoadMotionBackdrop
 import id.bangsadigital.riosense.ui.components.RoadMotionDirection
@@ -201,7 +201,8 @@ fun RioSenseDashboardScreen(
     onOpenHomeLauncherSettings: () -> Unit = {},
     onToggleVoiceListening: () -> Unit,
     onDismissVoiceFeedback: () -> Unit,
-    onEnterPipMode: () -> Unit
+    onEnterPipMode: () -> Unit,
+    isInPip: Boolean = false
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -380,12 +381,9 @@ fun RioSenseDashboardScreen(
         }
     }
 
-    if (telemetry.isMinimized) {
-        MinimizedFloatingPillView(
-            telemetry = telemetry,
-            onExpandDashboard = { repository.setMinimized(false) },
-            onEnterNativePip = onEnterPipMode
-        )
+    // Picture-in-Picture: a dedicated glanceable mini dashboard instead of the full layout
+    if (isInPip) {
+        PipMiniDashboard(telemetry = telemetry)
         return
     }
 

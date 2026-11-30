@@ -2,6 +2,7 @@ package id.bangsadigital.riosense
 
 import android.Manifest
 import android.app.PictureInPictureParams
+import android.content.res.Configuration
 import android.content.ComponentCallbacks2
 import android.content.Context
 import android.content.Intent
@@ -78,6 +79,7 @@ class MainActivity : ComponentActivity() {
     private var requestedLauncherPage by mutableStateOf<Pair<Int, Long>?>(null)
     private var hasOverlayPermission by mutableStateOf(false)
     private var hasLocationPermission by mutableStateOf(false)
+    private var isInPip by mutableStateOf(false)
 
     companion object {
         const val EXTRA_LAUNCHER_PAGE = "extra_launcher_page"
@@ -173,6 +175,24 @@ class MainActivity : ComponentActivity() {
         lifecycleScope.launch { vehicleRepository.appLanguage.collect { IslandSignals.language.value = it } }
         lifecycleScope.launch { vehicleRepository.maintenance.collect { IslandSignals.maintenance.value = it } }
         DeviceStatusWatcher(vehicleRepository, applicationContext).start(lifecycleScope)
+        // Minimize (top bar "_" or voice) goes straight to Picture-in-Picture. A critical alert clears the
+        // minimized flag (auto-wake in the repository), which brings RioSense back to full screen.
+        lifecycleScope.launch {
+            var wasMinimized = false
+            vehicleRepository.telemetry.collect { t ->
+                if (t.isMinimized && !wasMinimized) {
+                    enterFloatingPipWindow()
+                } else if (!t.isMinimized && wasMinimized && isInPip) {
+                    runCatching {
+                        startActivity(
+                            Intent(this@MainActivity, MainActivity::class.java)
+                                .addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or Intent.FLAG_ACTIVITY_NEW_TASK)
+                        )
+                    }
+                }
+                wasMinimized = t.isMinimized
+            }
+        }
         voiceReminderEngine = VoiceReminderEngine(applicationContext)
         voiceActionExecutor = VoiceActionExecutor(applicationContext, vehicleRepository)
         // 0 MB startup RAM: ONNX voice NLU lazy-loads on first microphone tap and auto-unloads when idle/backgrounded
@@ -318,7 +338,8 @@ class MainActivity : ComponentActivity() {
                         },
                         onToggleVoiceListening = { handleMicToggle() },
                         onDismissVoiceFeedback = { voiceCommandController.dismissFeedback() },
-                        onEnterPipMode = { enterFloatingPipWindow() }
+                        onEnterPipMode = { enterFloatingPipWindow() },
+                        isInPip = isInPip
                     )
                 }
             }
@@ -455,11 +476,28 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun enterFloatingPipWindow() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val params = PictureInPictureParams.Builder()
-                .setAspectRatio(Rational(16, 9))
-                .build()
-            runCatching { enterPictureInPictureMode(params) }
+        val supported = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+            packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)
+        val entered = supported && runCatching {
+            enterPictureInPictureMode(
+                PictureInPictureParams.Builder()
+                    .setAspectRatio(Rational(16, 9))
+                    .build()
+            )
+        }.getOrDefault(false)
+        if (!entered) {
+            // Head unit without PiP: step back to the previous app (Dock + Dynamic Island stay available)
+            vehicleRepository.setMinimized(false)
+            moveTaskToBack(true)
         }
+    }
+
+    override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        isInPip = isInPictureInPictureMode
+        // The small PiP window isn't "RioSense on screen": keep the global Dynamic Island visible over Maps
+        RioSenseVisibility.set(!isInPictureInPictureMode)
+        // Leaving PiP (expanded or closed) ends the minimized state
+        if (!isInPictureInPictureMode) vehicleRepository.setMinimized(false)
     }
 }
