@@ -120,6 +120,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import id.bangsadigital.riosense.launcher.IconStyler
 import id.bangsadigital.riosense.launcher.InstalledAppsRepository
 import id.bangsadigital.riosense.launcher.MediaSessionBridge
 import id.bangsadigital.riosense.launcher.NowPlayingState
@@ -1875,9 +1876,11 @@ fun BoxScope.AppSpotlightSearchOverlay(
                     ) {
                         items(matches, key = { it.packageName }) { app ->
                             val isPinned = pinnedPackages.contains(app.packageName)
+                            val iconStyle by IconStyler.style.collectAsState()
                             val iconBitmap by produceState<ImageBitmap?>(
                                 initialValue = null,
-                                key1 = app.packageName
+                                key1 = app.packageName,
+                                key2 = iconStyle
                             ) {
                                 value = withContext(Dispatchers.IO) {
                                     InstalledAppsRepository
@@ -3220,7 +3223,8 @@ fun BoxScope.InAppObsidianDock(
             val ghostSizePx = with(density) { dockSize.tileDp.dp.toPx() }
             val tileCorner = dockSize.tileCornerDp.dp
             val iconCorner = (dockSize.tileCornerDp - 3).coerceAtLeast(6).dp
-            val ghostBmp by produceState<ImageBitmap?>(initialValue = null, key1 = ghostPkg) {
+            val ghostIconStyle by IconStyler.style.collectAsState()
+            val ghostBmp by produceState<ImageBitmap?>(initialValue = null, key1 = ghostPkg, key2 = ghostIconStyle) {
                 value = withContext(Dispatchers.IO) {
                     InstalledAppsRepository.getAppIconBitmap(context, ghostPkg, 128)?.asImageBitmap()
                 }
@@ -3439,7 +3443,8 @@ private fun DockPinnedAppTile(
     onMoveDrag: (Offset) -> Unit,
     onEndDrag: () -> Unit
 ) {
-    val bmp by produceState<ImageBitmap?>(initialValue = null, key1 = packageName) {
+    val iconStyle by IconStyler.style.collectAsState()
+    val bmp by produceState<ImageBitmap?>(initialValue = null, key1 = packageName, key2 = iconStyle) {
         value = withContext(Dispatchers.IO) {
             InstalledAppsRepository.getAppIconBitmap(context, packageName, 128)?.asImageBitmap()
         }

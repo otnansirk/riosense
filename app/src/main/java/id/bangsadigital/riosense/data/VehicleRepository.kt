@@ -1943,12 +1943,23 @@ class VehicleRepository(context: Context? = null) {
         return if (active.isEmpty()) "All Off" else active.joinToString(", ")
     }
 
+    private val launcherSettingsLock = Any()
+
+    /**
+     * Applies [transform] exactly once, then persists OUTSIDE the atomic update.
+     * Saving inside `_launcherSettings.update {}` fired the pinned-apps preference listener synchronously,
+     * which changed the flow mid-update; `update` then retried the transform, so a pin TOGGLE flipped back
+     * and forth forever (main-thread ANR when dragging an app onto the dock).
+     */
     private fun updateLauncherSettings(transform: (LauncherSettings) -> LauncherSettings) {
-        _launcherSettings.update { current ->
-            val next = transform(current)
-            prefs?.saveLauncherSettings(next)
-            next
+        val next = synchronized(launcherSettingsLock) {
+            val current = _launcherSettings.value
+            val updated = transform(current)
+            if (updated == current) return
+            _launcherSettings.value = updated
+            updated
         }
+        prefs?.saveLauncherSettings(next)
     }
 
     fun setDockEnabled(enabled: Boolean) {

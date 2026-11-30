@@ -44,6 +44,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -89,6 +90,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import id.bangsadigital.riosense.launcher.IconStyler
 import id.bangsadigital.riosense.launcher.InstalledAppsRepository
 import id.bangsadigital.riosense.model.AppIconSize
 import id.bangsadigital.riosense.model.InstalledAppInfo
@@ -112,10 +114,12 @@ internal fun AppIconBitmapImage(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val iconStyle by IconStyler.style.collectAsState()
     val iconBitmap by produceState<ImageBitmap?>(
         initialValue = null,
         key1 = packageName,
-        key2 = iconSizePx
+        key2 = iconSizePx,
+        key3 = iconStyle
     ) {
         value = withContext(Dispatchers.IO) {
             InstalledAppsRepository

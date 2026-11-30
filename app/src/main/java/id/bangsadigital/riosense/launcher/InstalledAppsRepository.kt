@@ -117,8 +117,17 @@ object InstalledAppsRepository {
         return result.take(LauncherSettings.MAX_PINNED_APPS)
     }
 
+    /** Cache lookup only (never decodes or renders) — safe on the main thread. */
+    fun peekAppIconBitmap(context: Context, packageName: String, sizePx: Int = 128): Bitmap? {
+        IconStyler.init(context)
+        val cacheKey = "${packageName}_${sizePx}_${IconStyler.cacheTag()}"
+        return synchronized(iconCache) { iconCache.get(cacheKey)?.takeIf { !it.isRecycled } }
+    }
+
     fun getAppIconBitmap(context: Context, packageName: String, sizePx: Int = 128): Bitmap? {
-        val cacheKey = "${packageName}_$sizePx"
+        IconStyler.init(context)
+        val style = IconStyler.style.value
+        val cacheKey = "${packageName}_${sizePx}_${IconStyler.cacheTag()}"
         synchronized(iconCache) {
             iconCache.get(cacheKey)?.let { if (!it.isRecycled) return it }
         }
@@ -135,11 +144,7 @@ object InstalledAppsRepository {
                     runCatching { pm.getActivityIcon(comp) }.getOrNull()
                 } ?: pm.getApplicationIcon(packageName)
             }
-            val bitmap = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
-            val canvas = Canvas(bitmap)
-            drawable.setBounds(0, 0, sizePx, sizePx)
-            drawable.draw(canvas)
-            bitmap
+            IconStyler.renderApp(context, packageName, drawable, sizePx, style)
         }.getOrNull() ?: return null
 
         synchronized(iconCache) {

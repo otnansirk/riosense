@@ -40,6 +40,10 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -66,6 +70,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import id.bangsadigital.riosense.R
 import id.bangsadigital.riosense.launcher.ForegroundAppTracker
+import id.bangsadigital.riosense.launcher.IconPackInfo
+import id.bangsadigital.riosense.launcher.IconPackManager
+import id.bangsadigital.riosense.launcher.IconStyle
+import id.bangsadigital.riosense.launcher.IconStyler
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import id.bangsadigital.riosense.data.SystemHealthSnapshot
@@ -2016,6 +2024,156 @@ private fun AlarmSettingsView(
                         )
                     }
                 }
+            }
+
+            SettingsHairlineDivider()
+
+            // 5b. Icon style: Original | Obsidian | Mono | Icon Pack (pack option only when one is installed)
+            val iconStyle by IconStyler.style.collectAsState()
+            val selectedPack by IconStyler.iconPack.collectAsState()
+            val installedPacks by produceState(initialValue = emptyList<IconPackInfo>()) {
+                value = withContext(Dispatchers.IO) { IconPackManager.installedPacks(context) }
+            }
+            var showPackPicker by remember { mutableStateOf(false) }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 9.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = if (isIdLang) "Gaya ikon" else "Icon style",
+                    color = ObsidianColors.PureSilver,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Medium,
+                    modifier = Modifier.weight(1f)
+                )
+                // Visual picker: each option previews real app icons in that style (instead of a text label)
+                val previewPx = with(LocalDensity.current) { 22.dp.roundToPx() }
+                val previews by produceState<Map<IconStyle, List<ImageBitmap>>>(initialValue = emptyMap(), selectedPack) {
+                    value = withContext(Dispatchers.IO) {
+                        IconStyler.previewSet(context, previewPx).mapValues { (_, icons) -> icons.map { it.asImageBitmap() } }
+                    }
+                }
+                ObsidianSegmentedRow {
+                    val styles = buildList {
+                        add(IconStyle.ORIGINAL); add(IconStyle.OBSIDIAN); add(IconStyle.MONO)
+                        if (installedPacks.isNotEmpty()) add(IconStyle.ICON_PACK)
+                    }
+                    styles.forEach { style ->
+                        ObsidianSegmentBox(
+                            selected = iconStyle == style,
+                            onClick = {
+                                if (style != IconStyle.ICON_PACK) {
+                                    IconStyler.setStyle(context, style)
+                                } else {
+                                    val current = selectedPack?.takeIf { sel -> installedPacks.any { it.packageName == sel } }
+                                    when {
+                                        installedPacks.size == 1 -> IconStyler.setIconPack(context, installedPacks.first().packageName)
+                                        current != null -> IconStyler.setIconPack(context, current)
+                                        else -> showPackPicker = true
+                                    }
+                                }
+                            }
+                        ) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                val icons = previews[style].orEmpty()
+                                if (icons.isEmpty()) {
+                                    // Still loading: keep the segment's size stable
+                                    Spacer(modifier = Modifier.size(width = 48.dp, height = 22.dp))
+                                } else {
+                                    icons.forEach { icon ->
+                                        Image(
+                                            bitmap = icon,
+                                            contentDescription = when (style) {
+                                                IconStyle.OBSIDIAN -> "Obsidian"
+                                                IconStyle.MONO -> "Mono"
+                                                IconStyle.ICON_PACK -> "Icon pack"
+                                                IconStyle.ORIGINAL -> if (isIdLang) "Asli" else "Original"
+                                            },
+                                            modifier = Modifier.size(22.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Chosen icon pack (only while the Icon Pack style is active)
+            if (iconStyle == IconStyle.ICON_PACK && installedPacks.isNotEmpty()) {
+                SettingsHairlineDivider()
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 9.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Icon pack",
+                        color = ObsidianColors.PureSilver,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Text(
+                        text = installedPacks.firstOrNull { it.packageName == selectedPack }?.label ?: "—",
+                        color = ObsidianColors.MutedSilver,
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1
+                    )
+                    if (installedPacks.size > 1) {
+                        ObsidianTextAction(
+                            text = s.defaultLauncherChange,
+                            onClick = { showPackPicker = true }
+                        )
+                    }
+                }
+            }
+            if (showPackPicker) {
+                AlertDialog(
+                    onDismissRequest = { showPackPicker = false },
+                    containerColor = ObsidianColors.ObsidianPanel,
+                    title = {
+                        Text(
+                            text = if (isIdLang) "Pilih icon pack" else "Choose icon pack",
+                            color = ObsidianColors.PureSilver,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    },
+                    text = {
+                        Column {
+                            installedPacks.forEach { pack ->
+                                Text(
+                                    text = pack.label,
+                                    color = if (pack.packageName == selectedPack) ObsidianColors.EmeraldNominal else ObsidianColors.PureSilver,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .clickable {
+                                            showPackPicker = false
+                                            IconStyler.setIconPack(context, pack.packageName)
+                                        }
+                                        .padding(vertical = 10.dp, horizontal = 6.dp)
+                                )
+                            }
+                        }
+                    },
+                    confirmButton = {
+                        ObsidianTextAction(
+                            text = s.cancel,
+                            color = ObsidianColors.MutedSilver,
+                            onClick = { showPackPicker = false }
+                        )
+                    }
+                )
             }
 
             SettingsHairlineDivider()

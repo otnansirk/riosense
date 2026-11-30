@@ -40,6 +40,8 @@ import android.widget.ScrollView
 import androidx.core.content.ContextCompat
 import id.bangsadigital.riosense.MainActivity
 import id.bangsadigital.riosense.R
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.launch
 import id.bangsadigital.riosense.data.RioSensePreferences
 import id.bangsadigital.riosense.model.DockDisplayMode
 import id.bangsadigital.riosense.model.DockPosition
@@ -112,7 +114,17 @@ class GlobalDockOverlayService : Service() {
         windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
         startForegroundNotification()
         dynamicIsland = DynamicIslandOverlay(this, windowManager)
+        // Redraw the dock icons when the user switches icon style (Original <-> Obsidian)
+        IconStyler.init(this)
+        iconStyleJob = serviceScope.launch {
+            IconStyler.style.drop(1).collect {
+                if (builtForSettings != null) rebuildOverlays()
+            }
+        }
     }
+
+    private val serviceScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Main)
+    private var iconStyleJob: kotlinx.coroutines.Job? = null
 
     /** Keeps the island clear of an always-visible dock pinned to the top edge. */
     private fun islandTopOffsetPx(): Int {
@@ -174,6 +186,7 @@ class GlobalDockOverlayService : Service() {
         clearAllOverlays()
         dynamicIsland?.detach()
         dynamicIsland = null
+        iconStyleJob?.cancel()
         super.onDestroy()
     }
 
@@ -529,8 +542,11 @@ class GlobalDockOverlayService : Service() {
                 gravity = Gravity.CENTER_VERTICAL
             }
             pinned.forEachIndexed { idx, pkg ->
-                val bmp = InstalledAppsRepository.getAppIconBitmap(this, pkg, 128)
-                    ?: createFallbackAppBitmap(dp(dockSize.homeGlyphDp + 4))
+                // Never load / restyle icons on the main thread (it is shared with RioSense's UI: doing it here
+                // froze dragging-to-pin long enough for an ANR). Use the cached icon or a placeholder, then
+                // fill the real icon in from a background thread.
+                val cachedBmp = InstalledAppsRepository.peekAppIconBitmap(this, pkg, 128)
+                val bmp = cachedBmp ?: createFallbackAppBitmap(dp(dockSize.homeGlyphDp + 4))
                 val iconView = createDockIconButton(
                     bitmap = bmp,
                     contentPaddingPx = dp(dockSize.iconInnerPadDp),
@@ -554,6 +570,14 @@ class GlobalDockOverlayService : Service() {
                     autoHideOnAction = autoHideOnAction
                 )
                 pinnedStrip.addView(iconView)
+                if (cachedBmp == null) {
+                    serviceScope.launch {
+                        val loaded = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                            InstalledAppsRepository.getAppIconBitmap(this@GlobalDockOverlayService, pkg, 128)
+                        }
+                        if (loaded != null && iconView.isAttachedToWindow) iconView.setImageBitmap(loaded)
+                    }
+                }
             }
 
             if (isHorizontal) {
@@ -703,7 +727,7 @@ class GlobalDockOverlayService : Service() {
                 setColor(0xD9161B26.toInt())
             }
             val ghost = ImageView(this).apply {
-                setImageBitmap(bitmap)
+                setImageDrawable(iconView.drawable?.constantState?.newDrawable() ?: android.graphics.drawable.BitmapDrawable(resources, bitmap))
                 scaleType = ImageView.ScaleType.FIT_CENTER
                 background = ghostBg
                 setPadding(dp(4), dp(4), dp(4), dp(4))
