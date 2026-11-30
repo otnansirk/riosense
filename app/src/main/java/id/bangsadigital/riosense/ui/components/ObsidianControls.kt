@@ -126,7 +126,7 @@ fun ObsidianTextAction(
 }
 
 /** Shared on/selected colour for toggles, segments and sliders: soft brushed steel (no night glare). */
-val ObsidianSelectedColor: Color get() = ObsidianColors.EmeraldSafe
+val ObsidianSelectedColor: Color get() = ObsidianColors.ChampagneAccent
 
 /** Shared off/unselected track colour for toggles, segment containers and slider tracks. */
 val ObsidianTrackColor: Color get() = ObsidianColors.DarkGreyButton
@@ -142,7 +142,7 @@ fun ObsidianSegmentedRow(
 ) {
     Row(
         modifier = modifier
-            .clip(RoundedCornerShape(50))
+            .clip(RoundedCornerShape(8.dp))
             .background(ObsidianTrackColor)
             .padding(2.dp),
         horizontalArrangement = Arrangement.spacedBy(2.dp),
@@ -162,7 +162,7 @@ fun ObsidianSegmentBox(
     Box(
         modifier = modifier
             .heightIn(min = 18.dp)
-            .clip(RoundedCornerShape(50))
+            .clip(RoundedCornerShape(6.dp))
             .background(if (selected) ObsidianSelectedColor else Color.Transparent)
             .clickable { onClick() }
             .padding(horizontal = 10.dp, vertical = 3.dp),

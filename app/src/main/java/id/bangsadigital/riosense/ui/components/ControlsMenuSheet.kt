@@ -1450,14 +1450,14 @@ private fun AlarmSettingsView(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(vertical = 10.dp),
+                .padding(vertical = 9.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
                 text = s.languageLabel,
                 color = ObsidianColors.PureSilver,
-                fontSize = 11.5.sp,
+                fontSize = 11.sp,
                 fontWeight = FontWeight.Medium,
                 modifier = Modifier.weight(1f)
             )
@@ -1479,14 +1479,14 @@ private fun AlarmSettingsView(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(vertical = 10.dp),
+                .padding(vertical = 9.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
                 text = s.welcomeSoundLabel,
                 color = ObsidianColors.PureSilver,
-                fontSize = 11.5.sp,
+                fontSize = 11.sp,
                 fontWeight = FontWeight.Medium,
                 modifier = Modifier.weight(1f),
                 maxLines = 2
@@ -1513,14 +1513,14 @@ private fun AlarmSettingsView(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(vertical = 10.dp),
+                .padding(vertical = 9.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
                 text = s.voiceReminderLabel,
                 color = ObsidianColors.PureSilver,
-                fontSize = 11.5.sp,
+                fontSize = 11.sp,
                 fontWeight = FontWeight.Medium,
                 modifier = Modifier.weight(1f),
                 maxLines = 2
@@ -1537,14 +1537,14 @@ private fun AlarmSettingsView(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(vertical = 10.dp),
+                .padding(vertical = 9.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
                 text = s.voiceButtonStyleLabel,
                 color = ObsidianColors.PureSilver,
-                fontSize = 11.5.sp,
+                fontSize = 11.sp,
                 fontWeight = FontWeight.Medium,
                 modifier = Modifier.weight(1f),
                 maxLines = 2
@@ -1570,14 +1570,14 @@ private fun AlarmSettingsView(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(vertical = 10.dp),
+                .padding(vertical = 9.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
                 text = s.tripRecordingLabel,
                 color = ObsidianColors.PureSilver,
-                fontSize = 11.5.sp,
+                fontSize = 11.sp,
                 fontWeight = FontWeight.Medium,
                 modifier = Modifier.weight(1f),
                 maxLines = 2
@@ -1595,14 +1595,14 @@ private fun AlarmSettingsView(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(vertical = 10.dp),
+                .padding(vertical = 9.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
                 text = s.roadEffectLabel,
                 color = ObsidianColors.PureSilver,
-                fontSize = 11.5.sp,
+                fontSize = 11.sp,
                 fontWeight = FontWeight.Medium,
                 modifier = Modifier.weight(1f),
                 maxLines = 2
@@ -1619,14 +1619,14 @@ private fun AlarmSettingsView(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(vertical = 10.dp),
+                .padding(vertical = 9.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
                 text = s.brandLogoLabel,
                 color = ObsidianColors.PureSilver,
-                fontSize = 11.5.sp,
+                fontSize = 11.sp,
                 fontWeight = FontWeight.Medium,
                 modifier = Modifier.weight(1f),
                 maxLines = 2
@@ -1673,7 +1673,7 @@ private fun AlarmSettingsView(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(vertical = 10.dp),
+                .padding(vertical = 9.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -1684,7 +1684,7 @@ private fun AlarmSettingsView(
                 Text(
                     text = if (isIdLang) "Perintah suara offline" else "Offline voice pack",
                     color = ObsidianColors.PureSilver,
-                    fontSize = 11.5.sp,
+                    fontSize = 11.sp,
                     fontWeight = FontWeight.Medium
                 )
                 Text(
@@ -1790,7 +1790,7 @@ private fun AlarmSettingsView(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(vertical = 8.dp),
+                    .padding(vertical = 9.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -1814,7 +1814,7 @@ private fun AlarmSettingsView(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(vertical = 8.dp),
+                        .padding(vertical = 9.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -1847,7 +1847,7 @@ private fun AlarmSettingsView(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(vertical = 8.dp),
+                            .padding(vertical = 9.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -1879,7 +1879,7 @@ private fun AlarmSettingsView(
                         text = s.dockSwipeAnyEdgeHint,
                         color = ObsidianColors.MutedSilver,
                         fontSize = 10.sp,
-                        modifier = Modifier.padding(vertical = 8.dp)
+                        modifier = Modifier.padding(vertical = 9.dp)
                     )
                 }
 
@@ -1889,7 +1889,7 @@ private fun AlarmSettingsView(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(vertical = 8.dp),
+                        .padding(vertical = 9.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -1922,7 +1922,7 @@ private fun AlarmSettingsView(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(vertical = 8.dp),
+                        .padding(vertical = 9.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -1957,7 +1957,7 @@ private fun AlarmSettingsView(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(vertical = 8.dp),
+                    .padding(vertical = 9.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -1991,7 +1991,7 @@ private fun AlarmSettingsView(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clickable { onOpenBackgroundPicker() }
-                    .padding(vertical = 8.dp),
+                    .padding(vertical = 9.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -2029,37 +2029,27 @@ private fun AlarmSettingsView(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(vertical = 8.dp),
+                    .padding(vertical = 9.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column(
+                Row(
                     modifier = Modifier
                         .weight(1f)
                         .padding(end = 10.dp),
-                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(7.dp)
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(7.dp)
-                    ) {
-                        Text(
-                            text = s.defaultLauncherLabel,
-                            color = ObsidianColors.PureSilver,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Medium
-                        )
-                        if (isDefaultHome) {
-                            ObsidianActiveBadge(text = s.defaultLauncherActive)
-                        }
-                    }
                     Text(
-                        text = if (isDefaultHome) s.defaultLauncherStatusOn else s.defaultLauncherStatusOff,
-                        color = ObsidianColors.DimSilver,
-                        fontSize = 9.5.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        text = s.defaultLauncherLabel,
+                        color = ObsidianColors.PureSilver,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier.weight(1f, fill = false)
                     )
+                    if (isDefaultHome) {
+                        ObsidianActiveBadge(text = s.defaultLauncherActive)
+                    }
                 }
                 // Not default: "Set as Default". Default: "Change" to switch launcher anytime.
                 ObsidianTextAction(
@@ -2184,41 +2174,25 @@ private fun AlarmSettingsView(
             }
         }
 
-        Spacer(modifier = Modifier.height(10.dp))
+        Spacer(modifier = Modifier.height(4.dp))
 
-        // Replay App Tour Entry
+        // Replay App Tour (flat settings row: label left, text action right)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(12.dp))
-                .background(ObsidianColors.ObsidianPanel)
-                .border(1.dp, ObsidianColors.ObsidianBorder, RoundedCornerShape(12.dp))
-                .padding(horizontal = 12.dp, vertical = 10.dp),
+                .padding(vertical = 9.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Column(
+            Text(
+                text = if (isIdLang) "Panduan Pengaturan Awal" else "App Setup Tour",
+                color = ObsidianColors.PureSilver,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Medium,
                 modifier = Modifier
                     .weight(1f)
-                    .padding(end = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(2.dp)
-            ) {
-                Text(
-                    text = if (isIdLang) "Panduan Pengaturan Awal" else "App Setup Tour",
-                    color = ObsidianColors.PureSilver,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Medium
-                )
-                Text(
-                    text = if (isIdLang) {
-                        "Putar ulang pengenalan fitur & langkah setup"
-                    } else {
-                        "Replay the interactive feature walkthrough"
-                    },
-                    color = ObsidianColors.DimSilver,
-                    fontSize = 9.5.sp
-                )
-            }
+                    .padding(end = 10.dp)
+            )
             ObsidianTextAction(
                 text = if (isIdLang) "Ulangi" else "Replay",
                 onClick = { onReplayAppTour() }
