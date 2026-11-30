@@ -82,14 +82,25 @@ enum class AppTourTarget {
 
 enum class AppTourStep(val target: AppTourTarget?) {
     WELCOME(null),
-    LAUNCHER_SETUP(null),
-    OVERLAY_SETUP(null),
+
+    // Info steps first (spotlight), so the user understands RioSense before any permission is asked
     CONTROLS_MENU(AppTourTarget.CONTROLS_BTN),
     SERVICE_ODO(AppTourTarget.SERVICE_ODO_ROW),
     SETTINGS_DOCK(AppTourTarget.SETTINGS_DOCK),
     HOME_VOICE(AppTourTarget.HOME_VOICE_AREA),
     WIDGETS_PAGE(AppTourTarget.WIDGETS_ACTIONS),
-    APPS_PAGE(AppTourTarget.APPS_ACTIONS)
+    APPS_PAGE(AppTourTarget.APPS_ACTIONS),
+
+    // Setup steps: each is skipped automatically when already done
+    LAUNCHER_SETUP(null),
+    OVERLAY_SETUP(null),
+    MEDIA_SETUP(null),
+    ODO_SETUP(null),
+    LOCATION_SETUP(null);
+
+    /** Setup cards that open a system permission/settings page (ODO uses its own input card). */
+    val isPermissionSetup: Boolean
+        get() = this == LAUNCHER_SETUP || this == OVERLAY_SETUP || this == MEDIA_SETUP || this == LOCATION_SETUP
 }
 
 /**
@@ -226,6 +237,29 @@ private fun tourCopyFor(step: AppTourStep, isId: Boolean): TourStepCopy {
             }
         )
 
+        AppTourStep.MEDIA_SETUP -> TourStepCopy(
+            title = if (isId) "Izinkan Kontrol Musik" else "Allow Music Controls",
+            description = if (isId) {
+                "Agar widget musik bisa menampilkan lagu yang sedang diputar dan mengontrol Spotify, YouTube Music, dan lainnya. Di pengaturan sistem, aktifkan akses notifikasi untuk RioSense. RioSense hanya membaca info pemutar musik."
+            } else {
+                "Lets the music widget show what's playing and control Spotify, YouTube Music and more. In the system settings, enable notification access for RioSense. RioSense only reads media player info."
+            }
+        )
+
+        AppTourStep.ODO_SETUP -> TourStepCopy(
+            title = if (isId) "Isi Odometer Sekarang" else "Enter Your Odometer",
+            description = ""
+        )
+
+        AppTourStep.LOCATION_SETUP -> TourStepCopy(
+            title = if (isId) "Izinkan Lokasi (GPS)" else "Allow Location (GPS)",
+            description = if (isId) {
+                "Dipakai untuk merekam rute Trip History dan menambah odometer otomatis saat OBD belum terpasang. Berjalan 100% offline dari GPS head unit, tanpa internet."
+            } else {
+                "Used to record Trip History routes and add mileage to the odometer automatically when OBD isn't connected. Runs 100% offline from the head unit's GPS, no internet needed."
+            }
+        )
+
         AppTourStep.OVERLAY_SETUP -> TourStepCopy(
             title = if (isId) "Izinkan Overlay untuk Dock" else "Allow Overlay for the Dock",
             description = if (isId) {
@@ -256,10 +290,10 @@ fun AppTourOverlay(
     onBack: () -> Unit,
     onSkip: () -> Unit,
     onFinish: () -> Unit,
-    onOpenHomeLauncherSettings: () -> Unit = {},
-    isDefaultLauncher: Boolean = false,
-    onRequestOverlayPermission: () -> Unit = {},
-    hasOverlayPermission: Boolean = false,
+    stepNumber: Int = 0,
+    totalSteps: Int = 0,
+    setupGranted: Boolean = false,
+    onSetupAction: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val isId = currentLanguage == AppLanguage.ID
@@ -276,11 +310,10 @@ fun AppTourOverlay(
         val screenWPx = with(density) { maxWidth.toPx() }
         val screenHPx = with(density) { maxHeight.toPx() }
 
-        // Setup cards (launcher / overlay) share one layout: "Not now" + primary action, which becomes "Next" once granted
-        val isOverlayStep = activeStep == AppTourStep.OVERLAY_SETUP
-        val isLauncherStep = activeStep == AppTourStep.LAUNCHER_SETUP || isOverlayStep
-        val isSetupGranted = if (isOverlayStep) hasOverlayPermission else isDefaultLauncher
-        val onSetupAction = if (isOverlayStep) onRequestOverlayPermission else onOpenHomeLauncherSettings
+        // Setup cards (launcher / overlay / media / GPS) share one layout:
+        // "Not now" + primary action, which becomes "Next" once granted
+        val isLauncherStep = activeStep.isPermissionSetup
+        val isSetupGranted = setupGranted
         if (activeStep == AppTourStep.WELCOME || isLauncherStep) {
             val copy = tourCopyFor(activeStep, isId)
             val cardShape = RoundedCornerShape(18.dp)
@@ -302,6 +335,9 @@ fun AppTourOverlay(
                         .padding(horizontal = 20.dp, vertical = 18.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
+                    if (isLauncherStep && totalSteps > 0) {
+                        TourStepCounter(stepNumber = stepNumber, totalSteps = totalSteps)
+                    }
                     Text(
                         text = copy.title,
                         color = ObsidianColors.PureSilver,
@@ -328,12 +364,7 @@ fun AppTourOverlay(
                                     .background(ObsidianColors.EmeraldNominal)
                             )
                             Text(
-                                text = when {
-                                    isOverlayStep && isId -> "Overlay Dock sudah diizinkan"
-                                    isOverlayStep -> "Dock overlay is allowed"
-                                    isId -> "RioSense sudah menjadi launcher utama"
-                                    else -> "RioSense is already your default launcher"
-                                },
+                                text = setupGrantedText(activeStep, isId),
                                 color = ObsidianColors.EmeraldNominal,
                                 fontSize = 10.5.sp,
                                 fontWeight = FontWeight.Medium
@@ -437,10 +468,10 @@ fun AppTourOverlay(
                                 text = when {
                                     isLauncherStep && isSetupGranted && isId -> "Lanjut"
                                     isLauncherStep && isSetupGranted -> "Next"
-                                    isOverlayStep && isId -> "Izinkan"
-                                    isOverlayStep -> "Allow"
-                                    isLauncherStep && isId -> "Jadikan Launcher"
-                                    isLauncherStep -> "Set Launcher"
+                                    activeStep == AppTourStep.LAUNCHER_SETUP && isId -> "Jadikan Launcher"
+                                    activeStep == AppTourStep.LAUNCHER_SETUP -> "Set Launcher"
+                                    isLauncherStep && isId -> "Izinkan"
+                                    isLauncherStep -> "Allow"
                                     isId -> "Mulai"
                                     else -> "Start"
                                 },
@@ -463,11 +494,6 @@ fun AppTourOverlay(
             }
         }
 
-        val spotlightSteps = AppTourStep.entries.filter {
-            it != AppTourStep.WELCOME && it != AppTourStep.LAUNCHER_SETUP && it != AppTourStep.OVERLAY_SETUP
-        }
-        val stepIndex = (spotlightSteps.indexOf(activeStep).coerceAtLeast(0)) + 1
-        val totalSteps = spotlightSteps.size
 
         val compactPadPx = with(density) { 8.dp.toPx() }
         val largePadPx = with(density) { 4.dp.toPx() }
@@ -655,37 +681,7 @@ fun AppTourOverlay(
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             // Minimalist step counter + thin hairline segment bar
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "$stepIndex / $totalSteps",
-                    color = ObsidianColors.DimSilver,
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.Medium,
-                    fontFamily = FontFamily.Monospace
-                )
-
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(3.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    spotlightSteps.forEachIndexed { idx, _ ->
-                        val activeOrDone = idx < stepIndex
-                        Box(
-                            modifier = Modifier
-                                .width(14.dp)
-                                .height(2.dp)
-                                .background(
-                                    if (activeOrDone) ObsidianColors.PureSilver
-                                    else ObsidianColors.ObsidianBorder
-                                )
-                        )
-                    }
-                }
-            }
+            TourStepCounter(stepNumber = stepNumber, totalSteps = totalSteps)
 
             AnimatedContent(
                 targetState = activeStep,
@@ -764,6 +760,47 @@ fun AppTourOverlay(
                         )
                     }
                 }
+            }
+        }
+    }
+}
+
+private fun setupGrantedText(step: AppTourStep, isId: Boolean): String = when (step) {
+    AppTourStep.OVERLAY_SETUP -> if (isId) "Overlay Dock sudah diizinkan" else "Dock overlay is allowed"
+    AppTourStep.MEDIA_SETUP -> if (isId) "Kontrol musik sudah diizinkan" else "Music controls are allowed"
+    AppTourStep.LOCATION_SETUP -> if (isId) "Lokasi GPS sudah diizinkan" else "GPS location is allowed"
+    else -> if (isId) "RioSense sudah menjadi launcher utama" else "RioSense is already your default launcher"
+}
+
+/** "7 / 11" + thin segment bar, shared by spotlight tooltips and setup cards. */
+@Composable
+fun TourStepCounter(stepNumber: Int, totalSteps: Int, modifier: Modifier = Modifier) {
+    Row(
+        modifier = modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = "$stepNumber / $totalSteps",
+            color = ObsidianColors.DimSilver,
+            fontSize = 10.sp,
+            fontWeight = FontWeight.Medium,
+            fontFamily = FontFamily.Monospace
+        )
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(3.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            repeat(totalSteps) { idx ->
+                Box(
+                    modifier = Modifier
+                        .width(if (totalSteps > 8) 9.dp else 14.dp)
+                        .height(2.dp)
+                        .background(
+                            if (idx < stepNumber) ObsidianColors.PureSilver
+                            else ObsidianColors.ObsidianBorder
+                        )
+                )
             }
         }
     }

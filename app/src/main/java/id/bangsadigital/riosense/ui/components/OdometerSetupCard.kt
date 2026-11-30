@@ -48,15 +48,17 @@ import id.bangsadigital.riosense.ui.theme.ObsidianColors
 private const val MAX_ODOMETER_KM = 999_999
 
 /**
- * One-time card shown right after the first-install tour (and GPS prompt) while the odometer
- * is still unsynced. Optional: "Not now" just closes it; Home keeps its quiet "Need Sync" label.
+ * Tour setup step "Enter your odometer" (only while the odometer is still unsynced).
+ * Optional: "Not now" continues the tour; Home keeps its quiet "Need Sync" label.
  */
 @Composable
 fun OdometerSetupCard(
     isId: Boolean,
     onSave: (Int) -> Unit,
     onDismiss: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    stepNumber: Int = 0,
+    totalSteps: Int = 0
 ) {
     var digits by remember { mutableStateOf("") }
     val focusManager = LocalFocusManager.current
@@ -97,6 +99,9 @@ fun OdometerSetupCard(
                 .padding(horizontal = 20.dp, vertical = 18.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
+            if (totalSteps > 0) {
+                TourStepCounter(stepNumber = stepNumber, totalSteps = totalSteps)
+            }
             Text(
                 text = if (isId) "Isi Odometer Sekarang" else "Enter Your Odometer",
                 color = ObsidianColors.PureSilver,

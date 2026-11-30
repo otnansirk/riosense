@@ -99,6 +99,7 @@ import id.bangsadigital.riosense.R
 import id.bangsadigital.riosense.VoiceDashboardNavigation
 import id.bangsadigital.riosense.data.VehicleRepository
 import id.bangsadigital.riosense.launcher.InstalledAppsRepository
+import id.bangsadigital.riosense.launcher.MediaSessionBridge
 import id.bangsadigital.riosense.launcher.RioSenseAppWidgetController
 import id.bangsadigital.riosense.model.BackgroundTarget
 import id.bangsadigital.riosense.model.BuiltInWidgetType
@@ -137,6 +138,7 @@ import kotlin.math.roundToInt
 import kotlin.math.sin
 import id.bangsadigital.riosense.ui.components.AppDrawerBackgroundCanvas
 import id.bangsadigital.riosense.ui.components.rememberIsDefaultLauncher
+import id.bangsadigital.riosense.ui.components.rememberHasMediaAccess
 import id.bangsadigital.riosense.ui.components.AppDrawerBackgroundPickerOverlay
 import id.bangsadigital.riosense.ui.components.AppDrawerDragController
 import id.bangsadigital.riosense.ui.components.AppDrawerDragOverlay
@@ -196,7 +198,6 @@ fun RioSenseDashboardScreen(
     onRequestOverlayPermission: () -> Unit = {},
     onRequestLocationPermission: () -> Unit = {},
     onOpenHomeLauncherSettings: () -> Unit = {},
-    onOnboardingFinished: () -> Unit = {},
     onToggleVoiceListening: () -> Unit,
     onDismissVoiceFeedback: () -> Unit,
     onEnterPipMode: () -> Unit
@@ -283,13 +284,30 @@ fun RioSenseDashboardScreen(
     val hasCompletedAppTour by repository.hasCompletedAppTour.collectAsState()
     val tourRegistry = remember { AppTourRegistry() }
     var activeTourStep by remember { mutableStateOf<AppTourStep?>(null) }
-    // One-time odometer card offered right after the tour ends (GPS prompt follows tour completion too)
-    var showOdometerSetup by remember { mutableStateOf(false) }
     var initialTourEvaluated by remember { mutableStateOf(false) }
+    // Live statuses for the tour setup steps (re-checked when returning from system settings)
+    val isDefaultLauncher = rememberIsDefaultLauncher()
+    val hasMediaAccess = rememberHasMediaAccess()
+    fun isTourSetupDone(step: AppTourStep): Boolean = when (step) {
+        AppTourStep.LAUNCHER_SETUP -> isDefaultLauncher
+        AppTourStep.OVERLAY_SETUP -> hasOverlayPermission
+        AppTourStep.MEDIA_SETUP -> hasMediaAccess
+        AppTourStep.ODO_SETUP -> maintenance.odometerSynced
+        AppTourStep.LOCATION_SETUP -> hasLocationPermission
+        else -> false
+    }
+    // Numbered steps for this run: info steps + only the setup steps still needed (snapshot at tour start,
+    // so "7 / 10" stays stable even when a permission gets granted mid-step)
+    var tourPlan by remember { mutableStateOf<List<AppTourStep>>(emptyList()) }
+    fun buildTourPlan(current: AppTourStep?): List<AppTourStep> =
+        AppTourStep.entries.filter { it != AppTourStep.WELCOME && (!isTourSetupDone(it) || it == current) }
     SideEffect {
         tourRegistry.activeStep = activeTourStep
     }
     fun navigateToTourStep(nextStep: AppTourStep?) {
+        if (nextStep == AppTourStep.WELCOME || (nextStep != null && nextStep !in tourPlan)) {
+            tourPlan = buildTourPlan(nextStep)
+        }
         activeTourStep = nextStep
         tourRegistry.activeStep = nextStep
         repository.saveAppTourResumeStep(nextStep?.name)
@@ -314,7 +332,10 @@ fun RioSenseDashboardScreen(
             AppTourStep.WIDGETS_PAGE,
             AppTourStep.APPS_PAGE,
             AppTourStep.LAUNCHER_SETUP,
-            AppTourStep.OVERLAY_SETUP -> {
+            AppTourStep.OVERLAY_SETUP,
+            AppTourStep.MEDIA_SETUP,
+            AppTourStep.ODO_SETUP,
+            AppTourStep.LOCATION_SETUP -> {
                 showSimulatorDrawer = false
                 showControlsDrawer = false
             }
@@ -445,6 +466,24 @@ fun RioSenseDashboardScreen(
             pageCount = { totalPages }
         )
 
+        fun finishTour() {
+            navigateToTourStep(null)
+            repository.markAppTourCompleted()
+            scope.launch { pagerState.animateScrollToPage(homePageIndex) }
+        }
+        /** Next planned step after [from], skipping setup steps that got done meanwhile; null = tour finished. */
+        fun nextTourStep(from: AppTourStep): AppTourStep? =
+            AppTourStep.entries.drop(from.ordinal + 1)
+                .firstOrNull { it in tourPlan && !(it.ordinal >= AppTourStep.LAUNCHER_SETUP.ordinal && isTourSetupDone(it)) }
+        fun previousTourStep(from: AppTourStep): AppTourStep =
+            AppTourStep.entries.take(from.ordinal).lastOrNull {
+                it == AppTourStep.WELCOME || (it in tourPlan && !(it.ordinal >= AppTourStep.LAUNCHER_SETUP.ordinal && isTourSetupDone(it)))
+            } ?: AppTourStep.WELCOME
+        fun goToNextTourStep(from: AppTourStep) {
+            val next = nextTourStep(from)
+            if (next != null) navigateToTourStep(next) else finishTour()
+        }
+
         LaunchedEffect(activeTourStep, homePageIndex, appsStartPageIndex) {
             when (activeTourStep) {
                 AppTourStep.WELCOME -> {
@@ -494,7 +533,10 @@ fun RioSenseDashboardScreen(
                 }
 
                 AppTourStep.LAUNCHER_SETUP,
-                AppTourStep.OVERLAY_SETUP -> {
+                AppTourStep.OVERLAY_SETUP,
+                AppTourStep.MEDIA_SETUP,
+                AppTourStep.ODO_SETUP,
+                AppTourStep.LOCATION_SETUP -> {
                     showSimulatorDrawer = false
                     showControlsDrawer = false
                     pagerState.animateScrollToPage(homePageIndex)
@@ -587,13 +629,9 @@ fun RioSenseDashboardScreen(
                 activeTourStep != null -> {
                     val current = activeTourStep!!
                     if (current == AppTourStep.WELCOME) {
-                        navigateToTourStep(null)
-                        repository.markAppTourCompleted()
-                        if (!maintenance.odometerSynced) showOdometerSetup = true else onOnboardingFinished()
+                        finishTour()
                     } else {
-                        var prevOrdinal = (current.ordinal - 1).coerceAtLeast(0)
-                        if (AppTourStep.entries[prevOrdinal] == AppTourStep.OVERLAY_SETUP && hasOverlayPermission) prevOrdinal--
-                        navigateToTourStep(AppTourStep.entries[prevOrdinal.coerceAtLeast(0)])
+                        navigateToTourStep(previousTourStep(current))
                     }
                 }
                 showWidgetPicker -> showWidgetPicker = false
@@ -2227,73 +2265,55 @@ fun RioSenseDashboardScreen(
             }
         }
 
-        // 7. FIRST-INSTALL INTERACTIVE SPOTLIGHT APP TOUR (Welcome Language Picker + 6 Guided Steps)
+        // 7. FIRST-INSTALL APP TOUR: Welcome (language) -> info steps -> setup steps (launcher, overlay, media, ODO, GPS)
         activeTourStep?.let { step ->
-            val isDefaultLauncher = rememberIsDefaultLauncher()
-            AppTourOverlay(
-                activeStep = step,
-                registry = tourRegistry,
-                currentLanguage = LocalAppLanguage.current,
-                onLanguageChange = { lang -> repository.setAppLanguage(lang) },
-                isDefaultLauncher = isDefaultLauncher,
-                onOpenHomeLauncherSettings = onOpenHomeLauncherSettings,
-                hasOverlayPermission = hasOverlayPermission,
-                onRequestOverlayPermission = onRequestOverlayPermission,
-                onNext = {
-                    var nextOrd = step.ordinal + 1
-                    // Overlay step only appears while the permission is missing
-                    if (nextOrd < AppTourStep.entries.size &&
-                        AppTourStep.entries[nextOrd] == AppTourStep.OVERLAY_SETUP && hasOverlayPermission
-                    ) nextOrd++
-                    if (nextOrd < AppTourStep.entries.size) {
-                        navigateToTourStep(AppTourStep.entries[nextOrd])
-                    } else {
-                        navigateToTourStep(null)
-                        repository.markAppTourCompleted()
-                        if (!maintenance.odometerSynced) showOdometerSetup = true else onOnboardingFinished()
-                        scope.launch { pagerState.animateScrollToPage(homePageIndex) }
-                    }
-                },
-                onBack = {
-                    var prevOrd = (step.ordinal - 1).coerceAtLeast(0)
-                    if (AppTourStep.entries[prevOrd] == AppTourStep.OVERLAY_SETUP && hasOverlayPermission) prevOrd--
-                    navigateToTourStep(AppTourStep.entries[prevOrd.coerceAtLeast(0)])
-                },
-                onSkip = {
-                    navigateToTourStep(null)
-                    repository.markAppTourCompleted()
-                    if (!maintenance.odometerSynced) showOdometerSetup = true else onOnboardingFinished()
-                    scope.launch { pagerState.animateScrollToPage(homePageIndex) }
-                },
-                onFinish = {
-                    navigateToTourStep(null)
-                    repository.markAppTourCompleted()
-                    if (!maintenance.odometerSynced) showOdometerSetup = true else onOnboardingFinished()
-                    scope.launch { pagerState.animateScrollToPage(homePageIndex) }
-                }
-            )
-        }
-
-        // 8. POST-TOUR ODOMETER SETUP (optional; hides itself once ODO is synced, e.g. by OBD)
-        LaunchedEffect(maintenance.odometerSynced) {
-            if (maintenance.odometerSynced && showOdometerSetup) {
-                showOdometerSetup = false
-                onOnboardingFinished()
+            val stepNumber = tourPlan.indexOf(step) + 1
+            val totalSteps = tourPlan.size
+            if (step == AppTourStep.ODO_SETUP) {
+                OdometerSetupCard(
+                    isId = LocalAppLanguage.current == AppLanguage.ID,
+                    stepNumber = stepNumber,
+                    totalSteps = totalSteps,
+                    onSave = { km ->
+                        repository.updateOdometerKm(km)
+                        goToNextTourStep(step)
+                    },
+                    onDismiss = { goToNextTourStep(step) }
+                )
+            } else {
+                AppTourOverlay(
+                    activeStep = step,
+                    registry = tourRegistry,
+                    currentLanguage = LocalAppLanguage.current,
+                    onLanguageChange = { lang -> repository.setAppLanguage(lang) },
+                    stepNumber = stepNumber,
+                    totalSteps = totalSteps,
+                    setupGranted = isTourSetupDone(step),
+                    onSetupAction = {
+                        when (step) {
+                            AppTourStep.LAUNCHER_SETUP -> onOpenHomeLauncherSettings()
+                            AppTourStep.OVERLAY_SETUP -> onRequestOverlayPermission()
+                            AppTourStep.MEDIA_SETUP -> MediaSessionBridge.openNotificationListenerSettings(context)
+                            AppTourStep.LOCATION_SETUP -> onRequestLocationPermission()
+                            else -> Unit
+                        }
+                    },
+                    onNext = { goToNextTourStep(step) },
+                    onBack = { navigateToTourStep(previousTourStep(step)) },
+                    // "Skip" only skips the info walkthrough; the still-needed setup steps are still offered
+                    onSkip = {
+                        val firstSetup = tourPlan.firstOrNull {
+                            it.ordinal >= AppTourStep.LAUNCHER_SETUP.ordinal && !isTourSetupDone(it)
+                        }
+                        if (firstSetup != null && step.ordinal < firstSetup.ordinal) {
+                            navigateToTourStep(firstSetup)
+                        } else {
+                            finishTour()
+                        }
+                    },
+                    onFinish = { finishTour() }
+                )
             }
-        }
-        if (showOdometerSetup && activeTourStep == null) {
-            OdometerSetupCard(
-                isId = LocalAppLanguage.current == AppLanguage.ID,
-                onSave = { km ->
-                    showOdometerSetup = false
-                    repository.updateOdometerKm(km)
-                    onOnboardingFinished() // GPS permission is asked only after the ODO card
-                },
-                onDismiss = {
-                    showOdometerSetup = false
-                    onOnboardingFinished()
-                }
-            )
         }
         }
     }
