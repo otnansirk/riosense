@@ -14,3 +14,12 @@ output/*.apk
 
 # macOS
 .DS_Store
+
+# Secrets & API keys (Gemini, ElevenLabs, dll) — simpan di .env, jangan di-commit
+.env
+.env.*
+!.env.example
+*.keystore
+*.jks
+keystore.properties
+secrets.properties

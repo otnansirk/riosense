@@ -29,8 +29,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -85,7 +87,8 @@ enum class AppTourStep(val target: AppTourTarget?) {
     SETTINGS_DOCK(AppTourTarget.SETTINGS_DOCK),
     HOME_VOICE(AppTourTarget.HOME_VOICE_AREA),
     WIDGETS_PAGE(AppTourTarget.WIDGETS_ACTIONS),
-    APPS_PAGE(AppTourTarget.APPS_ACTIONS)
+    APPS_PAGE(AppTourTarget.APPS_ACTIONS),
+    LAUNCHER_SETUP(null)
 }
 
 /**
@@ -221,6 +224,15 @@ private fun tourCopyFor(step: AppTourStep, isId: Boolean): TourStepCopy {
                 "Swipe right from Home for all apps. Use quick search above, or long-press an app icon to make folders & pin to the Dock."
             }
         )
+
+        AppTourStep.LAUNCHER_SETUP -> TourStepCopy(
+            title = if (isId) "Jadikan Launcher Utama" else "Set as Default Launcher",
+            description = if (isId) {
+                "Agar RioSense otomatis tampil setiap head unit menyala, jadikan sebagai launcher utama. Pada dialog sistem pilih RioSense lalu \"Selalu\". Bisa diubah lagi kapan saja di Settings."
+            } else {
+                "Make RioSense open automatically every time the head unit boots by setting it as the default launcher. On the system dialog choose RioSense then \"Always\". You can change this anytime in Settings."
+            }
+        )
     }
 }
 
@@ -234,6 +246,8 @@ fun AppTourOverlay(
     onBack: () -> Unit,
     onSkip: () -> Unit,
     onFinish: () -> Unit,
+    onOpenHomeLauncherSettings: () -> Unit = {},
+    isDefaultLauncher: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val isId = currentLanguage == AppLanguage.ID
@@ -249,9 +263,11 @@ fun AppTourOverlay(
     ) {
         val screenWPx = with(density) { maxWidth.toPx() }
         val screenHPx = with(density) { maxHeight.toPx() }
+        var showLauncherConfirm by remember(activeStep) { mutableStateOf(false) }
 
-        if (activeStep == AppTourStep.WELCOME) {
-            val copy = tourCopyFor(AppTourStep.WELCOME, isId)
+        val isLauncherStep = activeStep == AppTourStep.LAUNCHER_SETUP
+        if (activeStep == AppTourStep.WELCOME || isLauncherStep) {
+            val copy = tourCopyFor(activeStep, isId)
             val cardShape = RoundedCornerShape(18.dp)
             Box(
                 modifier = Modifier
@@ -285,6 +301,30 @@ fun AppTourOverlay(
                         lineHeight = 16.sp
                     )
 
+                    if (isLauncherStep && isDefaultLauncher) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(7.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(6.dp)
+                                    .clip(CircleShape)
+                                    .background(ObsidianColors.EmeraldNominal)
+                            )
+                            Text(
+                                text = if (isId) {
+                                    "RioSense sudah menjadi launcher utama"
+                                } else {
+                                    "RioSense is already your default launcher"
+                                },
+                                color = ObsidianColors.EmeraldNominal,
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
+                    }
+
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -292,40 +332,42 @@ fun AppTourOverlay(
                             .background(ObsidianColors.ObsidianHairline)
                     )
 
-                    // Inline flat language row matching Controls -> Settings style
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = if (isId) "Bahasa" else "Language",
-                            color = ObsidianColors.MutedSilver,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Medium
-                        )
+                    if (!isLauncherStep) {
+                        // Inline flat language row matching Controls -> Settings style
                         Row(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(Color(0xFF0A0C10))
-                                .padding(3.dp),
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            AppLanguage.entries.forEach { lang ->
-                                val selected = currentLanguage == lang
-                                Box(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(6.dp))
-                                        .background(if (selected) Color(0xFF212836) else Color.Transparent)
-                                        .clickable { onLanguageChange(lang) }
-                                        .padding(horizontal = 12.dp, vertical = 5.dp)
-                                ) {
-                                    Text(
-                                        text = lang.displayName,
-                                        color = if (selected) ObsidianColors.PureSilver else ObsidianColors.DimSilver,
-                                        fontSize = 10.sp,
-                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
-                                    )
+                            Text(
+                                text = if (isId) "Bahasa" else "Language",
+                                color = ObsidianColors.MutedSilver,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Medium
+                            )
+                            Row(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(Color(0xFF0A0C10))
+                                    .padding(3.dp),
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                AppLanguage.entries.forEach { lang ->
+                                    val selected = currentLanguage == lang
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(6.dp))
+                                            .background(if (selected) Color(0xFF212836) else Color.Transparent)
+                                            .clickable { onLanguageChange(lang) }
+                                            .padding(horizontal = 12.dp, vertical = 5.dp)
+                                    ) {
+                                        Text(
+                                            text = lang.displayName,
+                                            color = if (selected) ObsidianColors.PureSilver else ObsidianColors.DimSilver,
+                                            fontSize = 10.sp,
+                                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -341,11 +383,16 @@ fun AppTourOverlay(
                         Box(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(8.dp))
-                                .clickable { onSkip() }
+                                .clickable { if (isLauncherStep) onFinish() else onSkip() }
                                 .padding(horizontal = 8.dp, vertical = 7.dp)
                         ) {
                             Text(
-                                text = if (isId) "Lewati" else "Skip",
+                                text = when {
+                                    isLauncherStep && isId -> "Nanti saja"
+                                    isLauncherStep -> "Not now"
+                                    isId -> "Lewati"
+                                    else -> "Skip"
+                                },
                                 color = ObsidianColors.DimSilver,
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Medium
@@ -356,15 +403,111 @@ fun AppTourOverlay(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(8.dp))
                                 .background(ObsidianColors.PureSilver)
-                                .clickable { onNext() }
+                                .clickable {
+                                    when {
+                                        isLauncherStep && isDefaultLauncher -> onFinish()
+                                        isLauncherStep -> showLauncherConfirm = true
+                                        else -> onNext()
+                                    }
+                                }
                                 .padding(horizontal = 16.dp, vertical = 8.dp)
                         ) {
                             Text(
-                                text = if (isId) "Mulai" else "Start",
+                                text = when {
+                                    isLauncherStep && isDefaultLauncher && isId -> "Selesai"
+                                    isLauncherStep && isDefaultLauncher -> "Done"
+                                    isLauncherStep && isId -> "Jadikan Launcher"
+                                    isLauncherStep -> "Set Launcher"
+                                    isId -> "Mulai"
+                                    else -> "Start"
+                                },
                                 color = ObsidianColors.DeepObsidian,
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.SemiBold
                             )
+                        }
+                    }
+                }
+
+                if (showLauncherConfirm && isLauncherStep) {
+                    val confirmShape = RoundedCornerShape(16.dp)
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(Color.Black.copy(alpha = 0.55f))
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null
+                            ) {},
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .padding(24.dp)
+                                .widthIn(max = 320.dp)
+                                .fillMaxWidth()
+                                .shadow(28.dp, confirmShape, ambientColor = Color.Black, spotColor = Color.Black)
+                                .clip(confirmShape)
+                                .background(Color(0xF711141C))
+                                .border(1.dp, ObsidianColors.ObsidianBorder, confirmShape)
+                                .padding(horizontal = 18.dp, vertical = 16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Text(
+                                text = if (isId) "Jadikan Launcher Utama?" else "Set as Default Launcher?",
+                                color = ObsidianColors.PureSilver,
+                                fontSize = 13.5.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = if (isId) {
+                                    "RioSense akan membuka pengaturan sistem. Pilih RioSense lalu \"Selalu\" agar otomatis tampil setiap head unit menyala."
+                                } else {
+                                    "RioSense will open the system settings. Choose RioSense then \"Always\" so it opens automatically whenever the head unit boots."
+                                },
+                                color = ObsidianColors.MutedSilver,
+                                fontSize = 11.sp,
+                                lineHeight = 15.5.sp
+                            )
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .clickable { showLauncherConfirm = false }
+                                        .padding(horizontal = 12.dp, vertical = 7.dp)
+                                ) {
+                                    Text(
+                                        text = if (isId) "Tolak" else "Deny",
+                                        color = ObsidianColors.MutedSilver,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Medium
+                                    )
+                                }
+
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(ObsidianColors.PureSilver)
+                                        .clickable {
+                                            showLauncherConfirm = false
+                                            onOpenHomeLauncherSettings()
+                                            onFinish()
+                                        }
+                                        .padding(horizontal = 16.dp, vertical = 8.dp)
+                                ) {
+                                    Text(
+                                        text = if (isId) "Izinkan" else "Allow",
+                                        color = ObsidianColors.DeepObsidian,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -380,10 +523,11 @@ fun AppTourOverlay(
             }
         }
 
-        val spotlightSteps = AppTourStep.entries.filter { it != AppTourStep.WELCOME }
+        val spotlightSteps = AppTourStep.entries.filter {
+            it != AppTourStep.WELCOME && it != AppTourStep.LAUNCHER_SETUP
+        }
         val stepIndex = (spotlightSteps.indexOf(activeStep).coerceAtLeast(0)) + 1
         val totalSteps = spotlightSteps.size
-        val isLastStep = stepIndex == totalSteps
 
         val compactPadPx = with(density) { 8.dp.toPx() }
         val largePadPx = with(density) { 4.dp.toPx() }
@@ -669,18 +813,11 @@ fun AppTourOverlay(
                         modifier = Modifier
                             .clip(RoundedCornerShape(8.dp))
                             .background(ObsidianColors.PureSilver)
-                            .clickable {
-                                if (isLastStep) onFinish() else onNext()
-                            }
+                            .clickable { onNext() }
                             .padding(horizontal = 13.dp, vertical = 7.dp)
                     ) {
                         Text(
-                            text = when {
-                                isLastStep && isId -> "Selesai"
-                                isLastStep -> "Finish"
-                                isId -> "Lanjut"
-                                else -> "Next"
-                            },
+                            text = if (isId) "Lanjut" else "Next",
                             color = ObsidianColors.DeepObsidian,
                             fontSize = 11.sp,
                             fontWeight = FontWeight.SemiBold

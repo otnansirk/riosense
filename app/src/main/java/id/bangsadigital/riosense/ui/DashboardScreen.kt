@@ -306,7 +306,8 @@ fun RioSenseDashboardScreen(
             AppTourStep.CONTROLS_MENU,
             AppTourStep.HOME_VOICE,
             AppTourStep.WIDGETS_PAGE,
-            AppTourStep.APPS_PAGE -> {
+            AppTourStep.APPS_PAGE,
+            AppTourStep.LAUNCHER_SETUP -> {
                 showSimulatorDrawer = false
                 showControlsDrawer = false
             }
@@ -480,6 +481,12 @@ fun RioSenseDashboardScreen(
                 AppTourStep.APPS_PAGE -> {
                     showControlsDrawer = false
                     pagerState.animateScrollToPage(appsStartPageIndex)
+                }
+
+                AppTourStep.LAUNCHER_SETUP -> {
+                    showSimulatorDrawer = false
+                    showControlsDrawer = false
+                    pagerState.animateScrollToPage(homePageIndex)
                 }
 
                 null -> Unit
@@ -2206,11 +2213,17 @@ fun RioSenseDashboardScreen(
 
         // 7. FIRST-INSTALL INTERACTIVE SPOTLIGHT APP TOUR (Welcome Language Picker + 6 Guided Steps)
         activeTourStep?.let { step ->
+            val isDefaultLauncher = remember(step) {
+                step == AppTourStep.LAUNCHER_SETUP &&
+                    InstalledAppsRepository.isRioSenseDefaultLauncher(context)
+            }
             AppTourOverlay(
                 activeStep = step,
                 registry = tourRegistry,
                 currentLanguage = LocalAppLanguage.current,
                 onLanguageChange = { lang -> repository.setAppLanguage(lang) },
+                isDefaultLauncher = isDefaultLauncher,
+                onOpenHomeLauncherSettings = onOpenHomeLauncherSettings,
                 onNext = {
                     val nextOrd = step.ordinal + 1
                     if (nextOrd < AppTourStep.entries.size) {
