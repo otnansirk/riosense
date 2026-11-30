@@ -8,7 +8,10 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
@@ -27,7 +30,7 @@ import androidx.compose.material3.Text
 import id.bangsadigital.riosense.ui.theme.ObsidianColors
 
 /**
- * RioSense settings switch. Off = knob left on dark grey track, On = knob right on premium white track.
+ * RioSense settings switch. Off = knob left on dark grey track, On = knob right on soft brushed-steel track (no glare at night).
  * Use for every boolean setting so On/Off position and colours stay consistent.
  */
 @Composable
@@ -45,7 +48,7 @@ fun ObsidianToggle(
         label = "toggleKnobOffset"
     )
     val trackColor by animateColorAsState(
-        targetValue = if (checked) ObsidianColors.PureSilver else ObsidianColors.DarkGreyButton,
+        targetValue = if (checked) ObsidianSelectedColor else ObsidianTrackColor,
         animationSpec = tween(180),
         label = "toggleTrackColor"
     )
@@ -121,3 +124,70 @@ fun ObsidianTextAction(
             .padding(horizontal = 6.dp, vertical = 6.dp)
     )
 }
+
+/** Shared on/selected colour for toggles, segments and sliders: soft brushed steel (no night glare). */
+val ObsidianSelectedColor: Color get() = ObsidianColors.EmeraldSafe
+
+/** Shared off/unselected track colour for toggles, segment containers and slider tracks. */
+val ObsidianTrackColor: Color get() = ObsidianColors.DarkGreyButton
+
+/**
+ * Container for a 2–4 option choice. Put the Off / default option first (left).
+ * Selected segment looks exactly like a toggle in its On state.
+ */
+@Composable
+fun ObsidianSegmentedRow(
+    modifier: Modifier = Modifier,
+    content: @Composable RowScope.() -> Unit
+) {
+    Row(
+        modifier = modifier
+            .clip(RoundedCornerShape(50))
+            .background(ObsidianTrackColor)
+            .padding(2.dp),
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        content = content
+    )
+}
+
+/** One segment with custom content (e.g. a logo). Use [ObsidianSegment] for plain text. */
+@Composable
+fun ObsidianSegmentBox(
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    content: @Composable BoxScope.() -> Unit
+) {
+    Box(
+        modifier = modifier
+            .heightIn(min = 18.dp)
+            .clip(RoundedCornerShape(50))
+            .background(if (selected) ObsidianSelectedColor else Color.Transparent)
+            .clickable { onClick() }
+            .padding(horizontal = 10.dp, vertical = 3.dp),
+        contentAlignment = Alignment.Center,
+        content = content
+    )
+}
+
+@Composable
+fun ObsidianSegment(
+    text: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    ObsidianSegmentBox(selected = selected, onClick = onClick, modifier = modifier) {
+        Text(
+            text = text,
+            color = obsidianSegmentTextColor(selected),
+            fontSize = 10.sp,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+            maxLines = 1
+        )
+    }
+}
+
+fun obsidianSegmentTextColor(selected: Boolean): Color =
+    if (selected) ObsidianColors.DeepObsidian else ObsidianColors.MutedSilver

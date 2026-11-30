@@ -1401,9 +1401,9 @@ private fun AlarmSettingsView(
 ) {
     val s = appStrings()
     val sliderColors = SliderDefaults.colors(
-        thumbColor = ObsidianColors.PureSilver,
-        activeTrackColor = ObsidianColors.PureSilver,
-        inactiveTrackColor = Color(0xFF1E222B)
+        thumbColor = ObsidianSelectedColor,
+        activeTrackColor = ObsidianSelectedColor,
+        inactiveTrackColor = ObsidianTrackColor
     )
 
     val context = LocalContext.current
@@ -1462,29 +1462,14 @@ private fun AlarmSettingsView(
                 modifier = Modifier.weight(1f)
             )
             Spacer(modifier = Modifier.width(8.dp))
-            Row(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(Color(0xFF0E1015))
-                    .padding(3.dp),
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
+            ObsidianSegmentedRow {
                 AppLanguage.entries.forEach { lang ->
                     val selected = lang == currentLanguage
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(if (selected) Color(0xFF212836) else Color.Transparent)
-                            .clickable { onLanguageChange(lang) }
-                            .padding(horizontal = 12.dp, vertical = 5.dp)
-                    ) {
-                        Text(
-                            text = lang.displayName,
-                            color = if (selected) ObsidianColors.PureSilver else ObsidianColors.DimSilver,
-                            fontSize = 10.sp,
-                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
-                        )
-                    }
+                    ObsidianSegment(
+                        text = lang.displayName,
+                        selected = selected,
+                        onClick = { onLanguageChange(lang) }
+                    )
                 }
             }
         }
@@ -1507,33 +1492,18 @@ private fun AlarmSettingsView(
                 maxLines = 2
             )
             Spacer(modifier = Modifier.width(8.dp))
-            Row(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(Color(0xFF0E1015))
-                    .padding(3.dp),
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
+            ObsidianSegmentedRow {
                 listOf(
                     WelcomeSoundMode.OFF to s.offLabel,
                     WelcomeSoundMode.CHIME to s.chimeModeLabel,
                     WelcomeSoundMode.VOICE to s.voiceModeLabel
                 ).forEach { (mode, label) ->
                     val selected = telemetry.welcomeSoundMode == mode
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(if (selected) Color(0xFF212836) else Color.Transparent)
-                            .clickable { onWelcomeSoundModeChange(mode) }
-                            .padding(horizontal = 10.dp, vertical = 5.dp)
-                    ) {
-                        Text(
-                            text = label,
-                            color = if (selected) ObsidianColors.PureSilver else ObsidianColors.DimSilver,
-                            fontSize = 10.sp,
-                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
-                        )
-                    }
+                    ObsidianSegment(
+                        text = label,
+                        selected = selected,
+                        onClick = { onWelcomeSoundModeChange(mode) }
+                    )
                 }
             }
         }
@@ -1580,32 +1550,17 @@ private fun AlarmSettingsView(
                 maxLines = 2
             )
             Spacer(modifier = Modifier.width(8.dp))
-            Row(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(Color(0xFF0E1015))
-                    .padding(3.dp),
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
+            ObsidianSegmentedRow {
                 listOf(
                     VoiceButtonStyle.TOP_BAR to s.voiceButtonTopBar,
                     VoiceButtonStyle.FLOATING to s.voiceButtonFloating
                 ).forEach { (style, label) ->
                     val selected = telemetry.voiceButtonStyle == style
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(if (selected) Color(0xFF212836) else Color.Transparent)
-                            .clickable { onVoiceButtonStyleChange(style) }
-                            .padding(horizontal = 10.dp, vertical = 5.dp)
-                    ) {
-                        Text(
-                            text = label,
-                            color = if (selected) ObsidianColors.PureSilver else ObsidianColors.DimSilver,
-                            fontSize = 10.sp,
-                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
-                        )
-                    }
+                    ObsidianSegment(
+                        text = label,
+                        selected = selected,
+                        onClick = { onVoiceButtonStyleChange(style) }
+                    )
                 }
             }
         }
@@ -1677,28 +1632,17 @@ private fun AlarmSettingsView(
                 maxLines = 2
             )
             Spacer(modifier = Modifier.width(8.dp))
-            Row(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(Color(0xFF0E1015))
-                    .padding(3.dp),
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
+            ObsidianSegmentedRow {
                 TopBarBrandLogo.entries.forEach { logo ->
                     val selected = telemetry.topBarBrandLogo == logo
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(if (selected) Color(0xFF212836) else Color.Transparent)
-                            .clickable { onTopBarBrandLogoChange(logo) }
-                            .padding(horizontal = 10.dp, vertical = 5.dp),
-                        contentAlignment = Alignment.Center
+                    ObsidianSegmentBox(
+                        selected = selected,
+                        onClick = { onTopBarBrandLogoChange(logo) }
                     ) {
                         when (logo) {
                             TopBarBrandLogo.RIOSENSE -> Text(
                                 text = "RioSense",
-                                color = if (selected) ObsidianColors.PureSilver else ObsidianColors.DimSilver,
+                                color = obsidianSegmentTextColor(selected),
                                 fontSize = 10.sp,
                                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
                             )
@@ -1881,32 +1825,17 @@ private fun AlarmSettingsView(
                         fontWeight = FontWeight.Medium,
                         modifier = Modifier.weight(1f)
                     )
-                    Row(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(Color(0xFF0E1015))
-                            .padding(3.dp),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
+                    ObsidianSegmentedRow {
                         listOf(
                             DockDisplayMode.ALWAYS_VISIBLE to s.dockModeAlways,
                             DockDisplayMode.AUTO_HIDE_SWIPE to s.dockModeAutoHide
                         ).forEach { (mode, label) ->
                             val selected = launcherSettings.dockDisplayMode == mode
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(6.dp))
-                                    .background(if (selected) Color(0xFF212836) else Color.Transparent)
-                                    .clickable { onDockDisplayModeChange(mode) }
-                                    .padding(horizontal = 10.dp, vertical = 4.dp)
-                            ) {
-                                Text(
-                                    text = label,
-                                    color = if (selected) ObsidianColors.PureSilver else ObsidianColors.DimSilver,
-                                    fontSize = 10.sp,
-                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
-                                )
-                            }
+                            ObsidianSegment(
+                                text = label,
+                                selected = selected,
+                                onClick = { onDockDisplayModeChange(mode) }
+                            )
                         }
                     }
                 }
@@ -1929,13 +1858,7 @@ private fun AlarmSettingsView(
                             fontWeight = FontWeight.Medium,
                             modifier = Modifier.weight(1f)
                         )
-                        Row(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(Color(0xFF0E1015))
-                                .padding(3.dp),
-                            horizontalArrangement = Arrangement.spacedBy(3.dp)
-                        ) {
+                        ObsidianSegmentedRow {
                             listOf(
                                 DockPosition.BOTTOM to s.dockPosBottom,
                                 DockPosition.TOP to s.dockPosTop,
@@ -1943,27 +1866,18 @@ private fun AlarmSettingsView(
                                 DockPosition.RIGHT to s.dockPosRight
                             ).forEach { (pos, label) ->
                                 val selected = launcherSettings.dockPosition == pos
-                                Box(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(6.dp))
-                                        .background(if (selected) Color(0xFF212836) else Color.Transparent)
-                                        .clickable { onDockPositionChange(pos) }
-                                        .padding(horizontal = 8.dp, vertical = 4.dp)
-                                ) {
-                                    Text(
-                                        text = label,
-                                        color = if (selected) ObsidianColors.PureSilver else ObsidianColors.DimSilver,
-                                        fontSize = 9.5.sp,
-                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
-                                    )
-                                }
+                                ObsidianSegment(
+                                    text = label,
+                                    selected = selected,
+                                    onClick = { onDockPositionChange(pos) }
+                                )
                             }
                         }
                     }
                 } else {
                     Text(
                         text = s.dockSwipeAnyEdgeHint,
-                        color = ObsidianColors.CobaltAccent,
+                        color = ObsidianColors.MutedSilver,
                         fontSize = 10.sp,
                         modifier = Modifier.padding(vertical = 8.dp)
                     )
@@ -1986,33 +1900,18 @@ private fun AlarmSettingsView(
                         fontWeight = FontWeight.Medium,
                         modifier = Modifier.weight(1f)
                     )
-                    Row(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(Color(0xFF0E1015))
-                            .padding(3.dp),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
+                    ObsidianSegmentedRow {
                         listOf(
                             DockSize.SMALL to s.iconSizeSmall,
                             DockSize.MEDIUM to s.iconSizeMedium,
                             DockSize.LARGE to s.iconSizeLarge
                         ).forEach { (size, label) ->
                             val selected = launcherSettings.dockSize == size
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(6.dp))
-                                    .background(if (selected) Color(0xFF212836) else Color.Transparent)
-                                    .clickable { onDockSizeChange(size) }
-                                    .padding(horizontal = 9.dp, vertical = 4.dp)
-                            ) {
-                                Text(
-                                    text = label,
-                                    color = if (selected) ObsidianColors.PureSilver else ObsidianColors.DimSilver,
-                                    fontSize = 9.5.sp,
-                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
-                                )
-                            }
+                            ObsidianSegment(
+                                text = label,
+                                selected = selected,
+                                onClick = { onDockSizeChange(size) }
+                            )
                         }
                     }
                 }
@@ -2069,33 +1968,18 @@ private fun AlarmSettingsView(
                     fontWeight = FontWeight.Medium,
                     modifier = Modifier.weight(1f)
                 )
-                Row(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(Color(0xFF0E1015))
-                        .padding(3.dp),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
+                ObsidianSegmentedRow {
                     listOf(
                         AppIconSize.SMALL to s.iconSizeSmall,
                         AppIconSize.MEDIUM to s.iconSizeMedium,
                         AppIconSize.LARGE to s.iconSizeLarge
                     ).forEach { (size, label) ->
                         val selected = launcherSettings.appIconSize == size
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(6.dp))
-                                .background(if (selected) Color(0xFF212836) else Color.Transparent)
-                                .clickable { onAppIconSizeChange(size) }
-                                .padding(horizontal = 9.dp, vertical = 4.dp)
-                        ) {
-                            Text(
-                                text = label,
-                                color = if (selected) ObsidianColors.PureSilver else ObsidianColors.DimSilver,
-                                fontSize = 9.5.sp,
-                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
-                            )
-                        }
+                        ObsidianSegment(
+                            text = label,
+                            selected = selected,
+                            onClick = { onAppIconSizeChange(size) }
+                        )
                     }
                 }
             }
@@ -2135,11 +2019,6 @@ private fun AlarmSettingsView(
                             .size(width = 54.dp, height = 24.dp)
                             .clip(RoundedCornerShape(6.dp))
                             .border(0.8.dp, ObsidianColors.ObsidianSubBorder, RoundedCornerShape(6.dp))
-                    )
-                    Text(
-                        text = "›",
-                        color = ObsidianColors.DimSilver,
-                        fontSize = 15.sp
                     )
                 }
             }
@@ -2340,20 +2219,10 @@ private fun AlarmSettingsView(
                     fontSize = 9.5.sp
                 )
             }
-            Box(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(7.dp))
-                    .background(Color(0xFF1D2430))
-                    .clickable { onReplayAppTour() }
-                    .padding(horizontal = 12.dp, vertical = 6.dp)
-            ) {
-                Text(
-                    text = if (isIdLang) "Ulangi" else "Replay",
-                    color = ObsidianColors.PureSilver,
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.SemiBold
-                )
-            }
+            ObsidianTextAction(
+                text = if (isIdLang) "Ulangi" else "Replay",
+                onClick = { onReplayAppTour() }
+            )
         }
     }
 }
