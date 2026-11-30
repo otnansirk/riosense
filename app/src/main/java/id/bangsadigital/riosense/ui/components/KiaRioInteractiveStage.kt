@@ -772,6 +772,8 @@ fun KiaRioInteractiveStage(
         Spacer(modifier = Modifier.height(6.dp))
 
         CarViewSelectionBar(
+            // Nudged up a little, closer to the showroom horizon line
+            modifier = Modifier.offset(y = (-10).dp),
             selectedMode = selectedViewMode,
             onSelectMode = { mode ->
                 selectedViewMode = mode
@@ -914,10 +916,11 @@ fun RoadMotionBackdrop(
 @Composable
 private fun CarViewSelectionBar(
     selectedMode: CarViewMode?,
-    onSelectMode: (CarViewMode) -> Unit
+    onSelectMode: (CarViewMode) -> Unit,
+    modifier: Modifier = Modifier
 ) {
     Row(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(10.dp))
             .background(Color(0xB80E1016))

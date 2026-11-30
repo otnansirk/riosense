@@ -307,19 +307,29 @@ class VoiceActionExecutor(
                     )
                 } else {
                     val t = telemetry.tpms
-                    VoiceFeedbackCard(
-                        title = if (isId) "Status Ban (TPMS)" else "Tire Status (TPMS)",
-                        subtitle = if (telemetry.alertTires.isEmpty()) {
-                            if (isId) "Semua ban normal" else "All tires normal"
-                        } else {
-                            if (isId) "${telemetry.alertTires.size} ban perlu perhatian" else "${telemetry.alertTires.size} tire alert(s)"
-                        },
-                        detailLines = listOf(
-                            "FL ${String.format("%.1f", t.frontLeft.pressurePsi)} PSI (${t.frontLeft.tempC}°C)  ·  FR ${String.format("%.1f", t.frontRight.pressurePsi)} PSI (${t.frontRight.tempC}°C)",
-                            "RL ${String.format("%.1f", t.rearLeft.pressurePsi)} PSI (${t.rearLeft.tempC}°C)  ·  RR ${String.format("%.1f", t.rearRight.pressurePsi)} PSI (${t.rearRight.tempC}°C)"
-                        ),
-                        isError = telemetry.alertTires.isNotEmpty()
-                    )
+                    val problems = telemetry.alertTires
+                    if (problems.isEmpty()) {
+                        // All fine: a compact readout of the four tires
+                        VoiceFeedbackCard(
+                            title = if (isId) "Status Ban (TPMS)" else "Tire Status (TPMS)",
+                            subtitle = if (isId) "Semua ban normal" else "All tires normal",
+                            detailLines = listOf(
+                                "FL ${String.format("%.1f", t.frontLeft.pressurePsi)}  ·  FR ${String.format("%.1f", t.frontRight.pressurePsi)}  ·  " +
+                                    "RL ${String.format("%.1f", t.rearLeft.pressurePsi)}  ·  RR ${String.format("%.1f", t.rearRight.pressurePsi)} PSI"
+                            )
+                        )
+                    } else {
+                        // Problem: name only the affected tire(s) by position, with what is wrong
+                        val lines = problems.map { tire -> tireProblemText(tire, telemetry, isId) }
+                        VoiceFeedbackCard(
+                            title = if (isId) "Status Ban (TPMS)" else "Tire Status (TPMS)",
+                            subtitle = lines.first(),
+                            detailLines = lines.drop(1) + listOf(
+                                if (isId) "Ban lainnya normal" else "Other tires normal"
+                            ).filter { problems.size < 4 },
+                            isError = true
+                        )
+                    }
                 }
             }
 
@@ -443,6 +453,22 @@ class VoiceActionExecutor(
                 )
             }
         }
+    }
+
+    /** "Ban belakang kiri (RL) kempes · 24.0 PSI" — position spelled out so it's clear which tire. */
+    private fun tireProblemText(
+        tire: id.bangsadigital.riosense.model.TireInfo,
+        telemetry: id.bangsadigital.riosense.model.VehicleTelemetry,
+        isId: Boolean
+    ): String {
+        val position = tirePositionName(tire.code, isId)
+        val psi = String.format("%.1f", tire.pressurePsi)
+        val issue = when {
+            tire.pressurePsi < telemetry.tpmsLowThresholdPsi -> if (isId) "kempes · $psi PSI" else "low · $psi PSI"
+            tire.pressurePsi > telemetry.tpmsHighThresholdPsi -> if (isId) "terlalu keras · $psi PSI" else "over-inflated · $psi PSI"
+            else -> if (isId) "panas · ${tire.tempC}°C" else "hot · ${tire.tempC}°C"
+        }
+        return if (isId) "Ban $position (${tire.code}) $issue" else "$position tire (${tire.code}) $issue"
     }
 
     /** Reminder that live numbers are 0 until an OBD-II adapter is connected. */
@@ -707,4 +733,13 @@ class VoiceActionExecutor(
         audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, targetIndex, AudioManager.FLAG_SHOW_UI)
         return clamped
     }
+}
+
+/** Human position of a tire code: FL -> "depan kiri" / "Front left". */
+internal fun tirePositionName(code: String, isId: Boolean): String = when (code) {
+    "FL" -> if (isId) "depan kiri" else "Front left"
+    "FR" -> if (isId) "depan kanan" else "Front right"
+    "RL" -> if (isId) "belakang kiri" else "Rear left"
+    "RR" -> if (isId) "belakang kanan" else "Rear right"
+    else -> code
 }

@@ -149,14 +149,18 @@ class GlobalDockOverlayService : Service() {
                 DockSize.valueOf(sizeName ?: currentSettings.dockSize.name)
             }.getOrDefault(currentSettings.dockSize)
 
-            currentSettings = LauncherSettings(
+            val newSettings = LauncherSettings(
                 dockEnabled = enabled,
                 dockDisplayMode = parsedMode,
                 dockPosition = parsedPos,
                 dockSize = parsedSize,
                 pinnedPackages = (pinned ?: currentSettings.pinnedPackages).take(LauncherSettings.MAX_PINNED_APPS)
             )
-            rebuildOverlays()
+            // RioSense syncs on every resume (e.g. after tapping the dock's Home / All Apps). Rebuilding the
+            // windows each time made the dock flicker, so only rebuild when something actually changed.
+            val unchanged = newSettings == builtForSettings && hasLiveDockWindows()
+            currentSettings = newSettings
+            if (!unchanged) rebuildOverlays()
         }
 
         dynamicIsland?.attach(islandTopOffsetPx())
@@ -240,9 +244,20 @@ class GlobalDockOverlayService : Service() {
         edgeStripViews.clear()
     }
 
+    /** Settings the current dock windows were built for (null = not built yet). */
+    private var builtForSettings: LauncherSettings? = null
+
+    /** True when the dock windows for [currentSettings] are on screen (or none are needed). */
+    private fun hasLiveDockWindows(): Boolean = when {
+        !currentSettings.dockEnabled -> true
+        currentSettings.dockDisplayMode == DockDisplayMode.ALWAYS_VISIBLE -> permanentDockView != null
+        else -> edgeStripViews.isNotEmpty()
+    }
+
     private fun rebuildOverlays() {
         mainHandler.removeCallbacks(autoHideRunnable)
         clearAllOverlays()
+        builtForSettings = currentSettings
 
         if (!currentSettings.dockEnabled || !Settings.canDrawOverlays(this)) return
 

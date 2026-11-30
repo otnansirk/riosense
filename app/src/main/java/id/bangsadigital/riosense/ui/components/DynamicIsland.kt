@@ -10,6 +10,7 @@ import id.bangsadigital.riosense.model.MaintenanceState
 import id.bangsadigital.riosense.model.MaintenanceStatus
 import id.bangsadigital.riosense.model.VehicleTelemetry
 import id.bangsadigital.riosense.voice.VoiceUiState
+import id.bangsadigital.riosense.voice.tirePositionName
 import id.bangsadigital.riosense.ui.i18n.AppLanguage
 import id.bangsadigital.riosense.ui.i18n.LocalAppLanguage
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -24,7 +25,9 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
@@ -78,6 +81,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import id.bangsadigital.riosense.launcher.CallBridge
+import id.bangsadigital.riosense.launcher.CallPhase
+import id.bangsadigital.riosense.launcher.CallState
 import id.bangsadigital.riosense.launcher.ForegroundAppTracker
 import id.bangsadigital.riosense.launcher.MediaSessionBridge
 import id.bangsadigital.riosense.launcher.NavigationBridge
@@ -96,7 +102,7 @@ private val IslandBlack = Color(0xFF000000)
 private val IslandAlertRed = Color(0xFF3A161A)
 
 /** What the island can show. Lower ordinal = higher priority. */
-enum class IslandActivity { VOICE, ALERT, STATUS, NAVIGATION, MUSIC, SERVICE }
+enum class IslandActivity { CALL, VOICE, ALERT, STATUS, NAVIGATION, MUSIC, SERVICE }
 
 enum class DeviceStatusType { OBD_CONNECTED, OBD_DISCONNECTED, TPMS_ACTIVE, TIRE_SIGNAL_LOST, ODO_SYNCED }
 
@@ -158,10 +164,12 @@ fun buildIslandAlerts(t: VehicleTelemetry, isId: Boolean): List<IslandAlert> = b
     }
     t.alertTires.forEach { tire ->
         val psi = String.format("%.1f", tire.pressurePsi)
+        // Spell out the position so it's clear which tire (e.g. "Ban belakang kiri kempes 24.0 PSI")
+        val pos = tirePositionName(tire.code, isId)
         val text = when {
-            tire.pressurePsi < t.tpmsLowThresholdPsi -> if (isId) "Ban ${tire.code} kempes $psi PSI" else "${tire.code} tire low $psi PSI"
-            tire.pressurePsi > t.tpmsHighThresholdPsi -> if (isId) "Ban ${tire.code} terlalu keras $psi PSI" else "${tire.code} tire high $psi PSI"
-            else -> if (isId) "Ban ${tire.code} panas ${tire.tempC}°C" else "${tire.code} tire hot ${tire.tempC}°C"
+            tire.pressurePsi < t.tpmsLowThresholdPsi -> if (isId) "Ban $pos kempes $psi PSI" else "$pos tire low $psi PSI"
+            tire.pressurePsi > t.tpmsHighThresholdPsi -> if (isId) "Ban $pos terlalu keras $psi PSI" else "$pos tire high $psi PSI"
+            else -> if (isId) "Ban $pos panas ${tire.tempC}°C" else "$pos tire hot ${tire.tempC}°C"
         }
         add(IslandAlert("tire_${tire.code}", text, true))
     }
@@ -173,7 +181,7 @@ fun buildIslandAlerts(t: VehicleTelemetry, isId: Boolean): List<IslandAlert> = b
 /**
  * iPhone-style "Dynamic Island" used inside RioSense and as the global overlay above other apps.
  *
- * Priority: VOICE command (user-initiated, like Siri) > vehicle ALERT > device STATUS (~3 s)
+ * Priority: phone CALL > VOICE command (user-initiated, like Siri) > vehicle ALERT > device STATUS (~3 s)
  * > NAVIGATION (Google Maps / Waze) > MUSIC > SERVICE reminder. With two or more active the
  * island splits like iPhone: the top one keeps the main pill, the next one shrinks into a small round
  * bubble on its right. Tap a part to expand it.
@@ -205,14 +213,16 @@ fun DynamicIsland(
     val nowPlaying by MediaSessionBridge.nowPlaying.collectAsState()
     val telemetry by IslandSignals.telemetry.collectAsState()
     val nav by NavigationBridge.state.collectAsState()
+    val call by CallBridge.state.collectAsState()
 
     // Smart Island: hide an activity while its own app is on screen (Maps guidance inside Maps,
     // music inside Spotify / YouTube Music, ...). Needs Usage access; polled only while nav or music is active.
     val musicRunning = enabled && nowPlaying.hasActiveSession && nowPlaying.title.isNotBlank()
     val navRunning = enabled && nav.active && (nav.distance.isNotBlank() || nav.instruction.isNotBlank())
+    val callRunning = enabled && call.phase != CallPhase.NONE
     var hasUsageAccess by remember { mutableStateOf(ForegroundAppTracker.hasUsageAccess(context)) }
     var foregroundPackage by remember { mutableStateOf<String?>(null) }
-    val needsForegroundCheck = navRunning || musicRunning
+    val needsForegroundCheck = navRunning || musicRunning || callRunning
     LaunchedEffect(needsForegroundCheck) {
         while (needsForegroundCheck) {
             hasUsageAccess = ForegroundAppTracker.hasUsageAccess(context)
@@ -222,6 +232,9 @@ fun DynamicIsland(
     }
     fun isSourceAppOnScreen(pkg: String?) = pkg != null && foregroundPackage == pkg
     val hasNav = navRunning && !isSourceAppOnScreen(nav.packageName)
+    // A call stays visible unless its own call screen is open
+    val hasCall = callRunning && !isSourceAppOnScreen(call.packageName)
+    val isIncomingCall = hasCall && call.phase == CallPhase.INCOMING
     val alerts = remember(telemetry, isId, enabled, showAlerts) {
         val t = telemetry
         if (enabled && showAlerts && t != null) buildIslandAlerts(t, isId) else emptyList()
@@ -260,6 +273,7 @@ fun DynamicIsland(
 
     // Active activities in priority order; iPhone-style: at most two visible (main pill + bubble)
     val activities = listOfNotNull(
+        IslandActivity.CALL.takeIf { hasCall },
         IslandActivity.VOICE.takeIf { hasVoice },
         IslandActivity.ALERT.takeIf { hasAlert },
         IslandActivity.STATUS.takeIf { hasStatus },
@@ -269,6 +283,9 @@ fun DynamicIsland(
     )
     val primary: IslandActivity? = activities.firstOrNull()
     val secondary: IslandActivity? = activities.getOrNull(1)
+    // Keep showing the last bubble content while it animates out (avoids a flash of the wrong bubble)
+    var lastSecondary by remember { mutableStateOf<IslandActivity?>(null) }
+    if (secondary != null) lastSecondary = secondary
 
     var expandedActivity by remember { mutableStateOf<IslandActivity?>(null) }
     var lastInteractionMs by remember { mutableLongStateOf(0L) }
@@ -279,8 +296,8 @@ fun DynamicIsland(
     }
 
     // Collapse if the expanded activity went away
-    // Voice takes over the island while active: close any expanded card
-    LaunchedEffect(hasVoice) { if (hasVoice) expandedActivity = null }
+    // Voice / an incoming call take over the island: close any expanded card
+    LaunchedEffect(hasVoice, isIncomingCall) { if (hasVoice || isIncomingCall) expandedActivity = null }
 
     LaunchedEffect(hasAlert, hasStatus, hasNav, hasMusic, hasService) {
         if (expandedActivity != null && expandedActivity !in activities) expandedActivity = null
@@ -291,7 +308,7 @@ fun DynamicIsland(
     LaunchedEffect(alerts) {
         val keys = alerts.map { it.key }.toSet()
         val newCritical = alerts.any { it.critical && it.key !in seenAlertKeys }
-        if (newCritical && !hasVoice) peek(IslandActivity.ALERT, ALERT_PEEK_MS)
+        if (newCritical && !hasVoice && !hasCall) peek(IslandActivity.ALERT, ALERT_PEEK_MS)
         seenAlertKeys = keys
     }
 
@@ -315,11 +332,16 @@ fun DynamicIsland(
         }
     }
 
-    val isExpanded = expandedActivity != null && !hasVoice
+    val isExpanded = expandedActivity != null && !hasVoice && !isIncomingCall
     // A voice status report renders as a tall card: reserve the expanded window height for it too
-    val voiceReportShown = hasVoice && !voice.isListening && voice.feedbackCard?.detailLines?.isNotEmpty() == true
+    val voiceReportShown = (hasVoice && !voice.isListening && voice.feedbackCard?.detailLines?.isNotEmpty() == true) ||
+        isIncomingCall // the incoming-call card is tall too
     // What the main pill shows: the tapped/peeked activity when expanded, else the top-priority one
-    val mainActivity = if (hasVoice) IslandActivity.VOICE else expandedActivity ?: primary
+    val mainActivity = when {
+        isIncomingCall -> IslandActivity.CALL
+        hasVoice && !hasCall -> IslandActivity.VOICE
+        else -> expandedActivity ?: primary
+    }
     val isAlertFace = mainActivity == IslandActivity.ALERT
 
     val cornerRadius by animateDpAsState(
@@ -371,12 +393,10 @@ fun DynamicIsland(
             enter = fadeIn(tween(220)) + scaleIn(initialScale = 0.6f, animationSpec = spring(dampingRatio = 0.7f)),
             exit = fadeOut(tween(160)) + scaleOut(targetScale = 0.6f)
         ) {
-            Row(
-                verticalAlignment = Alignment.Top,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
+            // No spacedBy: the gap belongs to the bubble so it shrinks away together with it
+            Row(verticalAlignment = Alignment.Top) {
                 AnimatedContent(
-                    targetState = (mainActivity ?: IslandActivity.MUSIC) to isExpanded,
+                    targetState = (mainActivity ?: IslandActivity.MUSIC) to (isExpanded || isIncomingCall),
                     transitionSpec = {
                         (fadeIn(tween(200, delayMillis = 90)) togetherWith fadeOut(tween(90)))
                             .using(SizeTransform(clip = true) { _, _ ->
@@ -394,6 +414,8 @@ fun DynamicIsland(
                             onClick = {
                                 touch()
                                 when {
+                                    // Incoming call: only its Answer / Decline buttons act
+                                    mainActivity == IslandActivity.CALL && isIncomingCall -> Unit
                                     // Voice: tap stops listening, or closes the result
                                     mainActivity == IslandActivity.VOICE && voice.isListening -> IslandSignals.onStopVoice?.invoke()
                                     mainActivity == IslandActivity.VOICE -> IslandSignals.onDismissVoice?.invoke()
@@ -406,12 +428,20 @@ fun DynamicIsland(
                                     IslandActivity.MUSIC -> MediaSessionBridge.openMusicApp(context)
                                     IslandActivity.NAVIGATION -> NavigationBridge.openNavigationApp(context)
                                     IslandActivity.SERVICE -> onOpenServiceReminders?.invoke()
+                                    IslandActivity.CALL -> CallBridge.openCallApp(context)
                                     else -> onOpenRioSense?.invoke()
                                 }
                             }
                         )
                 ) { (activity, expandedFace) ->
                     when {
+                        activity == IslandActivity.CALL && isIncomingCall -> IncomingCallIsland(call = call, isId = isId)
+                        activity == IslandActivity.CALL && expandedFace -> ExpandedCallIsland(
+                            call = call,
+                            isId = isId,
+                            onOpenApp = { CallBridge.openCallApp(context) }
+                        )
+                        activity == IslandActivity.CALL -> CompactCallIsland(call = call)
                         activity == IslandActivity.VOICE -> VoiceIsland(voice = voice, isId = isId)
                         activity == IslandActivity.STATUS -> statusEvent?.let { StatusIsland(event = it, isId = isId) }
                         activity == IslandActivity.ALERT && expandedFace -> ExpandedAlertIsland(
@@ -456,21 +486,35 @@ fun DynamicIsland(
                 }
 
                 // Split mode: secondary activity as a small round bubble (hidden while expanded, like iPhone)
+                // Width animates with the same spring as the main pill's morph, so the centered group slides
+                // smoothly instead of the main pill jumping when the bubble's space is released at once.
                 AnimatedVisibility(
                     visible = secondary != null && !isExpanded,
-                    enter = fadeIn(tween(200)) + scaleIn(initialScale = 0.4f, animationSpec = spring(dampingRatio = 0.65f)),
-                    exit = fadeOut(tween(120)) + scaleOut(targetScale = 0.4f)
+                    enter = fadeIn(tween(200, delayMillis = 60)) +
+                        expandHorizontally(
+                            expandFrom = Alignment.Start,
+                            animationSpec = spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMediumLow)
+                        ) +
+                        scaleIn(initialScale = 0.4f, animationSpec = spring(dampingRatio = 0.65f)),
+                    exit = fadeOut(tween(110)) +
+                        shrinkHorizontally(
+                            shrinkTowards = Alignment.Start,
+                            animationSpec = spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMediumLow)
+                        ) +
+                        scaleOut(targetScale = 0.4f)
                 ) {
+                    Box(modifier = Modifier.padding(start = 8.dp)) {
                     val bubbleClick = {
                         touch()
                         expandedActivity = secondary
                     }
-                    when (secondary) {
+                    when (lastSecondary) {
                         IslandActivity.NAVIGATION -> NavigationBubble(nav = nav, onClick = bubbleClick)
                         IslandActivity.SERVICE -> ServiceBubble(overdue = hasOverdueService, onClick = bubbleClick)
                         IslandActivity.ALERT -> AlertBubble(onClick = bubbleClick)
                         IslandActivity.STATUS -> StatusBubble(warning = statusEvent?.isWarning == true, onClick = { showStatus = false })
                         else -> MusicBubble(state = nowPlaying, onClick = bubbleClick)
+                    }
                     }
                 }
             }
@@ -1128,6 +1172,203 @@ private fun StatusBubble(warning: Boolean, onClick: () -> Unit) {
         contentAlignment = Alignment.Center
     ) {
         if (warning) WarningGlyph() else ResultGlyph(isError = false)
+    }
+}
+
+@Composable
+private fun CallAvatar(call: CallState, size: Dp) {
+    val avatar = call.avatar
+    Box(
+        modifier = Modifier
+            .size(size)
+            .clip(CircleShape)
+            .background(ObsidianColors.DarkGreyButton),
+        contentAlignment = Alignment.Center
+    ) {
+        if (avatar != null && !avatar.isRecycled) {
+            val image = remember(avatar) { avatar.asImageBitmap() }
+            Image(bitmap = image, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.size(size))
+        } else {
+            Text(
+                text = call.callerName.trim().firstOrNull()?.uppercase() ?: "?",
+                color = ObsidianColors.PureSilver,
+                fontSize = (size.value * 0.42f).sp,
+                fontWeight = FontWeight.SemiBold
+            )
+        }
+    }
+}
+
+/** "01:23" since the call connected, ticking every second. */
+@Composable
+private fun callTimerText(call: CallState): String {
+    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(call.connectedAtMs) {
+        while (call.connectedAtMs > 0L) {
+            now = System.currentTimeMillis()
+            delay(1_000L)
+        }
+    }
+    if (call.connectedAtMs <= 0L) return ""
+    return formatMs((now - call.connectedAtMs).coerceAtLeast(0L))
+}
+
+@Composable
+private fun CompactCallIsland(call: CallState) {
+    val timer = callTimerText(call)
+    Row(
+        modifier = Modifier
+            .height(34.dp)
+            .widthIn(min = 150.dp, max = 260.dp)
+            .padding(start = 10.dp, end = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Row(
+            modifier = Modifier.weight(1f, fill = false),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            PhoneGlyph(color = ObsidianColors.EmeraldNominal, modifier = Modifier.size(16.dp))
+            Text(
+                text = call.callerName,
+                color = ObsidianColors.PureSilver,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        if (timer.isNotEmpty()) {
+            Spacer(modifier = Modifier.width(9.dp))
+            Text(
+                text = timer,
+                color = ObsidianColors.EmeraldNominal,
+                fontSize = 10.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                fontFamily = FontFamily.Monospace
+            )
+        }
+    }
+}
+
+@Composable
+private fun IncomingCallIsland(call: CallState, isId: Boolean) {
+    Row(
+        modifier = Modifier
+            .width(360.dp)
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        CallAvatar(call = call, size = 46.dp)
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Text(
+                text = if (isId) "Panggilan masuk" else "Incoming call",
+                color = ObsidianColors.MutedSilver,
+                fontSize = 10.5.sp,
+                lineHeight = 12.sp
+            )
+            Text(
+                text = call.callerName,
+                color = ObsidianColors.PureSilver,
+                fontSize = 15.sp,
+                lineHeight = 17.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        if (CallBridge.canDecline) {
+            CallButton(color = ObsidianColors.CrimsonAlert, onClick = { CallBridge.decline() }) {
+                PhoneGlyph(color = ObsidianColors.PureSilver, hangUp = true, modifier = Modifier.size(20.dp))
+            }
+        }
+        if (CallBridge.canAnswer) {
+            CallButton(color = ObsidianColors.EmeraldNominal, onClick = { CallBridge.answer() }) {
+                PhoneGlyph(color = IslandBlack, modifier = Modifier.size(20.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun ExpandedCallIsland(call: CallState, isId: Boolean, onOpenApp: () -> Unit) {
+    val timer = callTimerText(call)
+    Row(
+        modifier = Modifier
+            .width(360.dp)
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Box(modifier = Modifier.clickable { onOpenApp() }) {
+            CallAvatar(call = call, size = 46.dp)
+        }
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Text(
+                text = call.callerName,
+                color = ObsidianColors.PureSilver,
+                fontSize = 15.sp,
+                lineHeight = 17.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = timer.ifEmpty { if (isId) "Sedang menelepon" else "On call" },
+                color = ObsidianColors.EmeraldNominal,
+                fontSize = 11.sp,
+                lineHeight = 13.sp,
+                fontFamily = if (timer.isNotEmpty()) FontFamily.Monospace else FontFamily.Default
+            )
+        }
+        if (CallBridge.canHangUp) {
+            CallButton(color = ObsidianColors.CrimsonAlert, onClick = { CallBridge.hangUp() }) {
+                PhoneGlyph(color = ObsidianColors.PureSilver, hangUp = true, modifier = Modifier.size(20.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun CallButton(color: Color, onClick: () -> Unit, content: @Composable () -> Unit) {
+    Box(
+        modifier = Modifier
+            .size(44.dp)
+            .clip(CircleShape)
+            .background(color)
+            .clickable { onClick() },
+        contentAlignment = Alignment.Center
+    ) { content() }
+}
+
+/** Handset glyph; [hangUp] tilts it down (end / decline). */
+@Composable
+private fun PhoneGlyph(color: Color, modifier: Modifier, hangUp: Boolean = false) {
+    Canvas(modifier = modifier.graphicsLayer { rotationZ = if (hangUp) 135f else 0f }) {
+        val w = size.width
+        val h = size.height
+        val path = Path().apply {
+            moveTo(w * 0.22f, h * 0.08f)
+            quadraticBezierTo(w * 0.05f, h * 0.12f, w * 0.08f, h * 0.32f)
+            quadraticBezierTo(w * 0.22f, h * 0.72f, w * 0.68f, h * 0.92f)
+            quadraticBezierTo(w * 0.88f, h * 0.95f, w * 0.92f, h * 0.78f)
+            lineTo(w * 0.94f, h * 0.68f)
+            lineTo(w * 0.72f, h * 0.56f)
+            lineTo(w * 0.60f, h * 0.68f)
+            quadraticBezierTo(w * 0.40f, h * 0.58f, w * 0.32f, h * 0.40f)
+            lineTo(w * 0.44f, h * 0.28f)
+            lineTo(w * 0.32f, h * 0.06f)
+            close()
+        }
+        drawPath(path, color)
     }
 }
 
