@@ -1,5 +1,6 @@
 package id.bangsadigital.riosense.launcher
 
+import android.app.role.RoleManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -8,6 +9,7 @@ import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.net.Uri
+import android.os.Build
 import android.provider.Settings
 import android.util.LruCache
 import id.bangsadigital.riosense.model.InstalledAppInfo
@@ -188,18 +190,35 @@ object InstalledAppsRepository {
     }
 
     fun isRioSenseDefaultLauncher(context: Context): Boolean {
+        // Android 10+: ROLE_HOME is the source of truth for the user's chosen default launcher.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val roleHeld = runCatching {
+                val roleManager = context.getSystemService(RoleManager::class.java)
+                if (roleManager != null && roleManager.isRoleAvailable(RoleManager.ROLE_HOME)) {
+                    roleManager.isRoleHeld(RoleManager.ROLE_HOME)
+                } else {
+                    null
+                }
+            }.getOrNull()
+            if (roleHeld != null) return roleHeld
+        }
+
+        // Fallback: resolve HOME. Needs the HOME <queries> entry in the manifest, otherwise
+        // other launchers are invisible on Android 11+ and RioSense is wrongly reported as default.
         val homeIntent = Intent(Intent.ACTION_MAIN).apply {
             addCategory(Intent.CATEGORY_HOME)
         }
-        val resolveInfo = runCatching {
+        // With no default chosen, the system returns its chooser (package "android"), not us.
+        val resolved = runCatching {
             context.packageManager.resolveActivity(homeIntent, PackageManager.MATCH_DEFAULT_ONLY)
-        }.getOrNull()
-        return resolveInfo?.activityInfo?.packageName == context.packageName
+        }.getOrNull()?.activityInfo?.packageName
+        return resolved == context.packageName
     }
 
     fun openHomeLauncherSettings(context: Context) {
         val candidates = listOf(
             Intent(Settings.ACTION_HOME_SETTINGS),
+            Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS),
             Intent(Settings.ACTION_SETTINGS)
         )
         for (intent in candidates) {

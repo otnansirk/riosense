@@ -82,13 +82,13 @@ enum class AppTourTarget {
 
 enum class AppTourStep(val target: AppTourTarget?) {
     WELCOME(null),
+    LAUNCHER_SETUP(null),
     CONTROLS_MENU(AppTourTarget.CONTROLS_BTN),
     SERVICE_ODO(AppTourTarget.SERVICE_ODO_ROW),
     SETTINGS_DOCK(AppTourTarget.SETTINGS_DOCK),
     HOME_VOICE(AppTourTarget.HOME_VOICE_AREA),
     WIDGETS_PAGE(AppTourTarget.WIDGETS_ACTIONS),
-    APPS_PAGE(AppTourTarget.APPS_ACTIONS),
-    LAUNCHER_SETUP(null)
+    APPS_PAGE(AppTourTarget.APPS_ACTIONS)
 }
 
 /**
@@ -228,9 +228,9 @@ private fun tourCopyFor(step: AppTourStep, isId: Boolean): TourStepCopy {
         AppTourStep.LAUNCHER_SETUP -> TourStepCopy(
             title = if (isId) "Jadikan Launcher Utama" else "Set as Default Launcher",
             description = if (isId) {
-                "Agar RioSense otomatis tampil setiap head unit menyala, jadikan sebagai launcher utama. Pada dialog sistem pilih RioSense lalu \"Selalu\". Bisa diubah lagi kapan saja di Settings."
+                "Agar RioSense otomatis tampil setiap head unit menyala, jadikan sebagai launcher utama. Di pengaturan sistem, pilih RioSense sebagai aplikasi Home. Bisa diubah lagi kapan saja di Settings."
             } else {
-                "Make RioSense open automatically every time the head unit boots by setting it as the default launcher. On the system dialog choose RioSense then \"Always\". You can change this anytime in Settings."
+                "Make RioSense open automatically every time the head unit boots by setting it as the default launcher. In the system settings, choose RioSense as the Home app. You can change this anytime in Settings."
             }
         )
     }
@@ -263,7 +263,6 @@ fun AppTourOverlay(
     ) {
         val screenWPx = with(density) { maxWidth.toPx() }
         val screenHPx = with(density) { maxHeight.toPx() }
-        var showLauncherConfirm by remember(activeStep) { mutableStateOf(false) }
 
         val isLauncherStep = activeStep == AppTourStep.LAUNCHER_SETUP
         if (activeStep == AppTourStep.WELCOME || isLauncherStep) {
@@ -380,23 +379,28 @@ fun AppTourOverlay(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(8.dp))
-                                .clickable { if (isLauncherStep) onFinish() else onSkip() }
-                                .padding(horizontal = 8.dp, vertical = 7.dp)
-                        ) {
-                            Text(
-                                text = when {
-                                    isLauncherStep && isId -> "Nanti saja"
-                                    isLauncherStep -> "Not now"
-                                    isId -> "Lewati"
-                                    else -> "Skip"
-                                },
-                                color = ObsidianColors.DimSilver,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Medium
-                            )
+                        // Skip / "Not now" only makes sense while RioSense is not yet the default launcher
+                        if (isLauncherStep && isDefaultLauncher) {
+                            Spacer(modifier = Modifier.width(0.dp))
+                        } else {
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable { if (isLauncherStep) onNext() else onSkip() }
+                                    .padding(horizontal = 8.dp, vertical = 7.dp)
+                            ) {
+                                Text(
+                                    text = when {
+                                        isLauncherStep && isId -> "Nanti saja"
+                                        isLauncherStep -> "Not now"
+                                        isId -> "Lewati"
+                                        else -> "Skip"
+                                    },
+                                    color = ObsidianColors.DimSilver,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Medium
+                                )
+                            }
                         }
 
                         Box(
@@ -405,8 +409,8 @@ fun AppTourOverlay(
                                 .background(ObsidianColors.PureSilver)
                                 .clickable {
                                     when {
-                                        isLauncherStep && isDefaultLauncher -> onFinish()
-                                        isLauncherStep -> showLauncherConfirm = true
+                                        isLauncherStep && isDefaultLauncher -> onNext()
+                                        isLauncherStep -> onOpenHomeLauncherSettings()
                                         else -> onNext()
                                     }
                                 }
@@ -414,8 +418,8 @@ fun AppTourOverlay(
                         ) {
                             Text(
                                 text = when {
-                                    isLauncherStep && isDefaultLauncher && isId -> "Selesai"
-                                    isLauncherStep && isDefaultLauncher -> "Done"
+                                    isLauncherStep && isDefaultLauncher && isId -> "Lanjut"
+                                    isLauncherStep && isDefaultLauncher -> "Next"
                                     isLauncherStep && isId -> "Jadikan Launcher"
                                     isLauncherStep -> "Set Launcher"
                                     isId -> "Mulai"
@@ -425,89 +429,6 @@ fun AppTourOverlay(
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.SemiBold
                             )
-                        }
-                    }
-                }
-
-                if (showLauncherConfirm && isLauncherStep) {
-                    val confirmShape = RoundedCornerShape(16.dp)
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(Color.Black.copy(alpha = 0.55f))
-                            .clickable(
-                                interactionSource = remember { MutableInteractionSource() },
-                                indication = null
-                            ) {},
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .padding(24.dp)
-                                .widthIn(max = 320.dp)
-                                .fillMaxWidth()
-                                .shadow(28.dp, confirmShape, ambientColor = Color.Black, spotColor = Color.Black)
-                                .clip(confirmShape)
-                                .background(Color(0xF711141C))
-                                .border(1.dp, ObsidianColors.ObsidianBorder, confirmShape)
-                                .padding(horizontal = 18.dp, vertical = 16.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Text(
-                                text = if (isId) "Jadikan Launcher Utama?" else "Set as Default Launcher?",
-                                color = ObsidianColors.PureSilver,
-                                fontSize = 13.5.sp,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                            Text(
-                                text = if (isId) {
-                                    "RioSense akan membuka pengaturan sistem. Pilih RioSense lalu \"Selalu\" agar otomatis tampil setiap head unit menyala."
-                                } else {
-                                    "RioSense will open the system settings. Choose RioSense then \"Always\" so it opens automatically whenever the head unit boots."
-                                },
-                                color = ObsidianColors.MutedSilver,
-                                fontSize = 11.sp,
-                                lineHeight = 15.5.sp
-                            )
-
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .clickable { showLauncherConfirm = false }
-                                        .padding(horizontal = 12.dp, vertical = 7.dp)
-                                ) {
-                                    Text(
-                                        text = if (isId) "Tolak" else "Deny",
-                                        color = ObsidianColors.MutedSilver,
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.Medium
-                                    )
-                                }
-
-                                Box(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .background(ObsidianColors.PureSilver)
-                                        .clickable {
-                                            showLauncherConfirm = false
-                                            onOpenHomeLauncherSettings()
-                                            onFinish()
-                                        }
-                                        .padding(horizontal = 16.dp, vertical = 8.dp)
-                                ) {
-                                    Text(
-                                        text = if (isId) "Izinkan" else "Allow",
-                                        color = ObsidianColors.DeepObsidian,
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
-                                }
-                            }
                         }
                     }
                 }

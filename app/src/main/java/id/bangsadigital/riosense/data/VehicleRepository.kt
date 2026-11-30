@@ -117,6 +117,13 @@ class VehicleRepository(context: Context? = null) {
     fun markAppTourCompleted() {
         _hasCompletedAppTour.value = true
         prefs?.setAppTourCompleted(true)
+        prefs?.setAppTourResumeStep(null)
+    }
+
+    fun getAppTourResumeStep(): String? = prefs?.getAppTourResumeStep()
+
+    fun saveAppTourResumeStep(stepName: String?) {
+        prefs?.setAppTourResumeStep(stepName)
     }
 
     private val _errorLogs = MutableStateFlow<List<ObdErrorEntry>>(emptyList())

@@ -1556,31 +1556,10 @@ private fun AlarmSettingsView(
                 maxLines = 2
             )
             Spacer(modifier = Modifier.width(8.dp))
-            Row(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(Color(0xFF0E1015))
-                    .padding(3.dp),
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                listOf(true to s.onLabel, false to s.offLabel).forEach { (enabled, label) ->
-                    val selected = telemetry.engineOffVoiceReminderEnabled == enabled
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(if (selected) Color(0xFF212836) else Color.Transparent)
-                            .clickable { onEngineOffVoiceReminderChange(enabled) }
-                            .padding(horizontal = 12.dp, vertical = 5.dp)
-                    ) {
-                        Text(
-                            text = label,
-                            color = if (selected) ObsidianColors.PureSilver else ObsidianColors.DimSilver,
-                            fontSize = 10.sp,
-                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
-                        )
-                    }
-                }
-            }
+            ObsidianToggle(
+                checked = telemetry.engineOffVoiceReminderEnabled,
+                onCheckedChange = { onEngineOffVoiceReminderChange(it) }
+            )
         }
         SettingsHairlineDivider()
 
@@ -1649,32 +1628,11 @@ private fun AlarmSettingsView(
                 maxLines = 2
             )
             Spacer(modifier = Modifier.width(8.dp))
-            Row(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(Color(0xFF0E1015))
-                    .padding(3.dp),
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                val effectiveTripRecording = telemetry.tripRecordingEnabled && hasLocationPermission
-                listOf(true to s.onLabel, false to s.offLabel).forEach { (enabled, label) ->
-                    val selected = effectiveTripRecording == enabled
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(if (selected) Color(0xFF212836) else Color.Transparent)
-                            .clickable { onTripRecordingEnabledChange(enabled) }
-                            .padding(horizontal = 12.dp, vertical = 5.dp)
-                    ) {
-                        Text(
-                            text = label,
-                            color = if (selected) ObsidianColors.PureSilver else ObsidianColors.DimSilver,
-                            fontSize = 10.sp,
-                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
-                        )
-                    }
-                }
-            }
+            val effectiveTripRecording = telemetry.tripRecordingEnabled && hasLocationPermission
+            ObsidianToggle(
+                checked = effectiveTripRecording,
+                onCheckedChange = { onTripRecordingEnabledChange(it) }
+            )
         }
         SettingsHairlineDivider()
 
@@ -1695,31 +1653,10 @@ private fun AlarmSettingsView(
                 maxLines = 2
             )
             Spacer(modifier = Modifier.width(8.dp))
-            Row(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(Color(0xFF0E1015))
-                    .padding(3.dp),
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                listOf(true to s.onLabel, false to s.offLabel).forEach { (enabled, label) ->
-                    val selected = telemetry.roadEffectEnabled == enabled
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(if (selected) Color(0xFF212836) else Color.Transparent)
-                            .clickable { onRoadEffectEnabledChange(enabled) }
-                            .padding(horizontal = 12.dp, vertical = 5.dp)
-                    ) {
-                        Text(
-                            text = label,
-                            color = if (selected) ObsidianColors.PureSilver else ObsidianColors.DimSilver,
-                            fontSize = 10.sp,
-                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
-                        )
-                    }
-                }
-            }
+            ObsidianToggle(
+                checked = telemetry.roadEffectEnabled,
+                onCheckedChange = { onRoadEffectEnabledChange(it) }
+            )
         }
         SettingsHairlineDivider()
 
@@ -1815,46 +1752,25 @@ private fun AlarmSettingsView(
             }
             Spacer(modifier = Modifier.width(8.dp))
             if (offlinePackReady) {
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(ObsidianColors.CrimsonSurface)
-                        .clickable { showDeleteConfirm = true }
-                        .padding(horizontal = 12.dp, vertical = 6.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = s.voiceSttDeleteBtn,
-                        color = ObsidianColors.CrimsonAlert,
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                }
+                ObsidianTextAction(
+                    text = s.voiceSttDeleteBtn,
+                    color = ObsidianColors.CrimsonAlert,
+                    onClick = { showDeleteConfirm = true }
+                )
             } else {
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(Color(0xFF161B24))
-                        .clickable {
-                            triggerOrOpenOfflineSpeechPacks(
-                                context = context,
-                                isId = isIdLang,
-                                onStatusUpdate = { statusText, allReady ->
-                                    offlinePackStatus = statusText
-                                    offlinePackReady = allReady
-                                }
-                            )
-                        }
-                        .padding(horizontal = 12.dp, vertical = 6.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = s.voiceSttDownloadBtn,
-                        color = ObsidianColors.CobaltAccent,
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                }
+                ObsidianTextAction(
+                    text = s.voiceSttDownloadBtn,
+                    onClick = {
+                        triggerOrOpenOfflineSpeechPacks(
+                            context = context,
+                            isId = isIdLang,
+                            onStatusUpdate = { statusText, allReady ->
+                                offlinePackStatus = statusText
+                                offlinePackReady = allReady
+                            }
+                        )
+                    }
+                )
             }
         }
 
@@ -1905,9 +1821,7 @@ private fun AlarmSettingsView(
         Spacer(modifier = Modifier.height(10.dp))
 
         // Grouped Launcher & Global Dock Container
-        val isDefaultHome = remember(launcherSettings, hasOverlayPermission) {
-            InstalledAppsRepository.isRioSenseDefaultLauncher(context)
-        }
+        val isDefaultHome = rememberIsDefaultLauncher()
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1943,31 +1857,10 @@ private fun AlarmSettingsView(
                     fontWeight = FontWeight.Medium,
                     modifier = Modifier.weight(1f)
                 )
-                Row(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(Color(0xFF0E1015))
-                        .padding(3.dp),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    listOf(true to s.onLabel, false to s.offLabel).forEach { (enabled, label) ->
-                        val selected = launcherSettings.dockEnabled == enabled
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(6.dp))
-                                .background(if (selected) Color(0xFF212836) else Color.Transparent)
-                                .clickable { onDockEnabledChange(enabled) }
-                                .padding(horizontal = 11.dp, vertical = 4.dp)
-                        ) {
-                            Text(
-                                text = label,
-                                color = if (selected) ObsidianColors.PureSilver else ObsidianColors.DimSilver,
-                                fontSize = 10.sp,
-                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
-                            )
-                        }
-                    }
-                }
+                ObsidianToggle(
+                    checked = launcherSettings.dockEnabled,
+                    onCheckedChange = { onDockEnabledChange(it) }
+                )
             }
 
             if (launcherSettings.dockEnabled) {
@@ -2134,27 +2027,28 @@ private fun AlarmSettingsView(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        text = s.overlayPermissionLabel,
-                        color = ObsidianColors.PureSilver,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Medium,
-                        modifier = Modifier.weight(1f)
-                    )
-                    Box(
+                    Row(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(7.dp))
-                            .background(if (hasOverlayPermission) Color(0xFF152820) else Color(0xFF1D2430))
-                            .clickable { onRequestOverlayPermission() }
-                            .padding(horizontal = 10.dp, vertical = 5.dp)
+                            .weight(1f)
+                            .padding(end = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(7.dp)
                     ) {
                         Text(
-                            text = if (hasOverlayPermission) s.overlayPermissionGranted else s.overlayPermissionAction,
-                            color = if (hasOverlayPermission) ObsidianColors.EmeraldNominal else ObsidianColors.CobaltAccent,
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.SemiBold
+                            text = s.overlayPermissionLabel,
+                            color = ObsidianColors.PureSilver,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Medium,
+                            modifier = Modifier.weight(1f, fill = false)
                         )
+                        if (hasOverlayPermission) {
+                            ObsidianActiveBadge(text = s.defaultLauncherActive)
+                        }
                     }
+                    ObsidianTextAction(
+                        text = if (hasOverlayPermission) s.defaultLauncherChange else s.overlayPermissionAction,
+                        onClick = { onRequestOverlayPermission() }
+                    )
                 }
             }
 
@@ -2260,27 +2154,39 @@ private fun AlarmSettingsView(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = s.defaultLauncherLabel,
-                    color = ObsidianColors.PureSilver,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Medium,
-                    modifier = Modifier.weight(1f)
-                )
-                Box(
+                Column(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(7.dp))
-                        .background(if (isDefaultHome) Color(0xFF152820) else Color(0xFF1D2430))
-                        .clickable { onOpenHomeLauncherSettings() }
-                        .padding(horizontal = 10.dp, vertical = 5.dp)
+                        .weight(1f)
+                        .padding(end = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(3.dp)
                 ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(7.dp)
+                    ) {
+                        Text(
+                            text = s.defaultLauncherLabel,
+                            color = ObsidianColors.PureSilver,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                        if (isDefaultHome) {
+                            ObsidianActiveBadge(text = s.defaultLauncherActive)
+                        }
+                    }
                     Text(
-                        text = if (isDefaultHome) s.defaultLauncherActive else s.defaultLauncherAction,
-                        color = if (isDefaultHome) ObsidianColors.EmeraldNominal else ObsidianColors.PureSilver,
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.SemiBold
+                        text = if (isDefaultHome) s.defaultLauncherStatusOn else s.defaultLauncherStatusOff,
+                        color = ObsidianColors.DimSilver,
+                        fontSize = 9.5.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
+                // Not default: "Set as Default". Default: "Change" to switch launcher anytime.
+                ObsidianTextAction(
+                    text = if (isDefaultHome) s.defaultLauncherChange else s.defaultLauncherAction,
+                    onClick = { onOpenHomeLauncherSettings() }
+                )
             }
         }
 
@@ -2312,20 +2218,11 @@ private fun AlarmSettingsView(
                     fontSize = 10.sp,
                     fontWeight = FontWeight.Medium
                 )
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(if (telemetry.isCustomAlertSettings) Color(0xFF1D2430) else Color(0xFF161920))
-                        .clickable { onResetToStandard() }
-                        .padding(horizontal = 10.dp, vertical = 5.dp)
-                ) {
-                    Text(
-                        text = s.resetStandard,
-                        color = if (telemetry.isCustomAlertSettings) ObsidianColors.PureSilver else ObsidianColors.DimSilver,
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Medium
-                    )
-                }
+                ObsidianTextAction(
+                    text = s.resetStandard,
+                    enabled = telemetry.isCustomAlertSettings,
+                    onClick = { onResetToStandard() }
+                )
             }
 
             SettingsHairlineDivider()

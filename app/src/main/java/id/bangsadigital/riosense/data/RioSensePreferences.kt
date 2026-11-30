@@ -62,6 +62,7 @@ class RioSensePreferences(context: Context) {
         private const val KEY_ROAD_EFFECT_ENABLED = "road_effect_enabled"
         private const val KEY_APP_LANGUAGE = "app_language"
         private const val KEY_APP_TOUR_COMPLETED = "app_tour_completed"
+        private const val KEY_APP_TOUR_RESUME_STEP = "app_tour_resume_step"
 
         private const val KEY_ODOMETER_KM = "maintenance_odometer_km"
         private const val KEY_ODOMETER_FRACTION_KM = "maintenance_odometer_fraction_km"
@@ -203,6 +204,15 @@ class RioSensePreferences(context: Context) {
 
     fun setAppTourCompleted(completed: Boolean) {
         prefs.edit().putBoolean(KEY_APP_TOUR_COMPLETED, completed).apply()
+    }
+
+    /** Last tour step shown, so the tour resumes there if the app restarts (e.g. after picking the default launcher). */
+    fun getAppTourResumeStep(): String? = prefs.getString(KEY_APP_TOUR_RESUME_STEP, null)
+
+    fun setAppTourResumeStep(stepName: String?) {
+        prefs.edit().apply {
+            if (stepName == null) remove(KEY_APP_TOUR_RESUME_STEP) else putString(KEY_APP_TOUR_RESUME_STEP, stepName)
+        }.apply()
     }
 
     fun loadOdometerFractionKm(): Double =

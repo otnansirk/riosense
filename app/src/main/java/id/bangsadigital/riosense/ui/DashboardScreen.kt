@@ -136,6 +136,7 @@ import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlin.math.sin
 import id.bangsadigital.riosense.ui.components.AppDrawerBackgroundCanvas
+import id.bangsadigital.riosense.ui.components.rememberIsDefaultLauncher
 import id.bangsadigital.riosense.ui.components.AppDrawerBackgroundPickerOverlay
 import id.bangsadigital.riosense.ui.components.AppDrawerDragController
 import id.bangsadigital.riosense.ui.components.AppDrawerDragOverlay
@@ -287,6 +288,7 @@ fun RioSenseDashboardScreen(
     fun navigateToTourStep(nextStep: AppTourStep?) {
         activeTourStep = nextStep
         tourRegistry.activeStep = nextStep
+        repository.saveAppTourResumeStep(nextStep?.name)
         when (nextStep) {
             AppTourStep.SERVICE_ODO -> {
                 showSimulatorDrawer = false
@@ -322,7 +324,10 @@ fun RioSenseDashboardScreen(
             initialTourEvaluated = true
             if (!hasCompletedAppTour) {
                 delay(450L)
-                navigateToTourStep(AppTourStep.WELCOME)
+                // Resume where the user left off (e.g. app restarted after choosing the default launcher)
+                val resumeStep = repository.getAppTourResumeStep()
+                    ?.let { name -> AppTourStep.entries.firstOrNull { it.name == name } }
+                navigateToTourStep(resumeStep ?: AppTourStep.WELCOME)
             }
         }
     }
@@ -2213,10 +2218,7 @@ fun RioSenseDashboardScreen(
 
         // 7. FIRST-INSTALL INTERACTIVE SPOTLIGHT APP TOUR (Welcome Language Picker + 6 Guided Steps)
         activeTourStep?.let { step ->
-            val isDefaultLauncher = remember(step) {
-                step == AppTourStep.LAUNCHER_SETUP &&
-                    InstalledAppsRepository.isRioSenseDefaultLauncher(context)
-            }
+            val isDefaultLauncher = rememberIsDefaultLauncher()
             AppTourOverlay(
                 activeStep = step,
                 registry = tourRegistry,
