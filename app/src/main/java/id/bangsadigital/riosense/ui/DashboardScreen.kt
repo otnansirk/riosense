@@ -2522,7 +2522,7 @@ private fun BottomAlertBanner(
         ) == MaintenanceStatus.OVERDUE
     }
 
-    val bg = if (hasAlert) Color(0xFF3A161A) else Color(0xE617140E)
+    val bg = if (hasAlert) Color(0xD93A161A) else Color(0xE617140E)
 
     val dotColor = when {
         hasAlert -> ObsidianColors.CrimsonAlert
