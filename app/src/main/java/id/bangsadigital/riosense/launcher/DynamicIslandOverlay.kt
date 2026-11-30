@@ -21,7 +21,13 @@ import androidx.savedstate.SavedStateRegistry
 import androidx.savedstate.SavedStateRegistryController
 import androidx.savedstate.SavedStateRegistryOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
-import id.bangsadigital.riosense.ui.components.MusicIsland
+import android.content.Intent
+import androidx.compose.runtime.CompositionLocalProvider
+import id.bangsadigital.riosense.MainActivity
+import id.bangsadigital.riosense.model.LAUNCHER_PAGE_HOME
+import id.bangsadigital.riosense.ui.components.DynamicIsland
+import id.bangsadigital.riosense.ui.components.IslandSignals
+import id.bangsadigital.riosense.ui.i18n.LocalAppLanguage
 import id.bangsadigital.riosense.ui.theme.RioSenseObsidianTheme
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -37,11 +43,11 @@ object RioSenseVisibility {
 }
 
 /**
- * Global "Dynamic Island" music pill drawn above other apps (Maps, Spotify, ...).
- * Hosted by [GlobalDockOverlayService]; reuses the same [MusicIsland] composable as the in-app one.
+ * Global "Dynamic Island" (vehicle alerts + music) drawn above other apps (Maps, Spotify, ...).
+ * Hosted by [GlobalDockOverlayService]; reuses the same [DynamicIsland] composable as the in-app one.
  * The window wraps its content, so when no music is playing it collapses to nothing and never blocks touches.
  */
-class MusicIslandOverlay(
+class DynamicIslandOverlay(
     private val context: Context,
     private val windowManager: WindowManager
 ) {
@@ -63,13 +69,18 @@ class MusicIslandOverlay(
             setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnDetachedFromWindow)
             setContent {
                 val rioSenseVisible by RioSenseVisibility.isVisible.collectAsState()
-                RioSenseObsidianTheme {
-                    // Padding gives the island shadow room inside the window
-                    MusicIsland(
-                        enabled = !rioSenseVisible,
-                        reserveExpandedSpace = true,
-                        modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 20.dp)
-                    )
+                val language by IslandSignals.language.collectAsState()
+                CompositionLocalProvider(LocalAppLanguage provides language) {
+                    RioSenseObsidianTheme {
+                        // Padding gives the island shadow room inside the window
+                        DynamicIsland(
+                            enabled = !rioSenseVisible,
+                            reserveExpandedSpace = true,
+                            showServiceReminders = false, // not urgent: never on top of Maps / Spotify
+                            onOpenRioSense = { openRioSenseHome() },
+                            modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 20.dp)
+                        )
+                    }
                 }
             }
         }
@@ -107,6 +118,14 @@ class MusicIslandOverlay(
         if (lp.y == topOffsetPx) return
         lp.y = topOffsetPx
         runCatching { windowManager.updateViewLayout(v, lp) }
+    }
+
+    private fun openRioSenseHome() {
+        val intent = Intent(context, MainActivity::class.java).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            putExtra(MainActivity.EXTRA_LAUNCHER_PAGE, LAUNCHER_PAGE_HOME)
+        }
+        runCatching { context.startActivity(intent) }
     }
 
     fun detach() {

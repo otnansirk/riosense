@@ -2,6 +2,15 @@ package id.bangsadigital.riosense.ui.components
 
 import android.os.SystemClock
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.ui.graphics.graphicsLayer
+import id.bangsadigital.riosense.model.MaintenanceItem
+import id.bangsadigital.riosense.model.MaintenanceState
+import id.bangsadigital.riosense.model.MaintenanceStatus
+import id.bangsadigital.riosense.model.VehicleTelemetry
+import id.bangsadigital.riosense.ui.i18n.AppLanguage
+import id.bangsadigital.riosense.ui.i18n.LocalAppLanguage
+import kotlinx.coroutines.flow.MutableStateFlow
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -67,145 +76,774 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import id.bangsadigital.riosense.launcher.ForegroundAppTracker
 import id.bangsadigital.riosense.launcher.MediaSessionBridge
+import id.bangsadigital.riosense.launcher.NavigationBridge
+import id.bangsadigital.riosense.launcher.NavigationState
 import id.bangsadigital.riosense.launcher.NowPlayingState
 import id.bangsadigital.riosense.ui.theme.ObsidianColors
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 
 private const val AUTO_COLLAPSE_MS = 6_000L
 private const val TRACK_PEEK_MS = 3_500L
+private const val ALERT_PEEK_MS = 4_000L
 private val IslandBlack = Color(0xFF000000)
+private val IslandAlertRed = Color(0xFF3A161A)
+
+/** What the island can show. Lower ordinal = higher priority. */
+enum class IslandActivity { ALERT, NAVIGATION, MUSIC, SERVICE }
+
+/** Short, localized vehicle alert line for the island. [critical] alerts peek open automatically. */
+data class IslandAlert(val key: String, val text: String, val critical: Boolean)
+
+/** Process-wide data the island needs outside MainActivity (the global overlay lives in a Service). */
+object IslandSignals {
+    val telemetry = MutableStateFlow<VehicleTelemetry?>(null)
+    val maintenance = MutableStateFlow<MaintenanceState?>(null)
+    val language = MutableStateFlow(AppLanguage.EN)
+}
+
+fun buildIslandAlerts(t: VehicleTelemetry, isId: Boolean): List<IslandAlert> = buildList {
+    val moving = t.speedKmh > 5
+    val d = t.doors
+    listOf(
+        Triple(d.frontLeftOpen, "FL", if (isId) "Pintu FL terbuka" else "FL door open"),
+        Triple(d.frontRightOpen, "FR", if (isId) "Pintu FR terbuka" else "FR door open"),
+        Triple(d.rearLeftOpen, "RL", if (isId) "Pintu RL terbuka" else "RL door open"),
+        Triple(d.rearRightOpen, "RR", if (isId) "Pintu RR terbuka" else "RR door open"),
+        Triple(d.trunkOpen, "TRUNK", if (isId) "Bagasi terbuka" else "Tailgate open")
+    ).forEach { (open, code, label) ->
+        if (open) add(IslandAlert("door_$code", if (moving) "$label · ${t.speedKmh} km/h" else label, critical = moving))
+    }
+    if (t.isSpeedUnlockAlarm) {
+        add(IslandAlert("unlock", if (isId) "Pintu belum dikunci · ${t.speedKmh} km/h" else "Doors unlocked · ${t.speedKmh} km/h", true))
+    }
+    if (t.isCoolantOverheat) {
+        add(IslandAlert("overheat", if (isId) "Mesin overheat ${t.coolantTempC}°C" else "Engine overheat ${t.coolantTempC}°C", true))
+    }
+    t.alertTires.forEach { tire ->
+        val psi = String.format("%.1f", tire.pressurePsi)
+        val text = when {
+            tire.pressurePsi < t.tpmsLowThresholdPsi -> if (isId) "Ban ${tire.code} kempes $psi PSI" else "${tire.code} tire low $psi PSI"
+            tire.pressurePsi > t.tpmsHighThresholdPsi -> if (isId) "Ban ${tire.code} terlalu keras $psi PSI" else "${tire.code} tire high $psi PSI"
+            else -> if (isId) "Ban ${tire.code} panas ${tire.tempC}°C" else "${tire.code} tire hot ${tire.tempC}°C"
+        }
+        add(IslandAlert("tire_${tire.code}", text, true))
+    }
+    val volts = String.format("%.1f", t.batteryVoltage)
+    if (t.isBatteryLow) add(IslandAlert("battery", if (isId) "Aki lemah ${volts}V" else "Low battery ${volts}V", false))
+    else if (t.isBatteryHigh) add(IslandAlert("battery", if (isId) "Aki overcharge ${volts}V" else "Battery overcharge ${volts}V", false))
+}.sortedByDescending { it.critical }
 
 /**
- * iPhone "Dynamic Island" style now-playing pill.
- * - Hidden completely when no music session is active.
- * - Collapsed: album art + title + live equalizer. Tap to expand, long-press opens the music app.
- * - Expanded: art, title/artist, progress, prev / play-pause / next. Auto-collapses after a few seconds.
- * - Briefly peeks open when the track changes.
- * Used both inside RioSense and as the global overlay above other apps.
+ * iPhone-style "Dynamic Island" used inside RioSense and as the global overlay above other apps.
+ *
+ * Priority: vehicle ALERT > NAVIGATION (Google Maps / Waze guidance) > MUSIC > SERVICE reminder. With two or more active the
+ * island splits like iPhone: the top one keeps the main pill, the next one shrinks into a small round
+ * bubble on its right. Tap a part to expand it.
+ * - Hidden completely when there is nothing to show.
+ * - Critical alerts (and new music tracks) peek open briefly, then settle back.
+ * - Expanded view auto-collapses after a few seconds without touch.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun MusicIsland(
+fun DynamicIsland(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
+    /** Inside RioSense Home the bottom alert toast already shows alerts, so the island can skip them. */
+    showAlerts: Boolean = true,
+    /** Service reminders are not urgent: shown inside RioSense only, never on top of other apps. */
+    showServiceReminders: Boolean = true,
+    /** Opens RioSense Home from an expanded alert (global overlay only). */
+    onOpenRioSense: (() -> Unit)? = null,
+    /** Opens Controls -> Service from an expanded service reminder. */
+    onOpenServiceReminders: (() -> Unit)? = null,
     /**
-     * Overlay window mode: reserve the expanded footprint for the whole expand/collapse animation so the
-     * WindowManager window is resized only twice (before expanding, after collapsing) instead of every frame.
+     * Overlay window mode: keep a constant window width and reserve the expanded height for the whole
+     * expand/collapse animation, so the WindowManager window never resizes mid-animation.
      */
     reserveExpandedSpace: Boolean = false
 ) {
     val context = LocalContext.current
+    val isId = LocalAppLanguage.current == AppLanguage.ID
     val nowPlaying by MediaSessionBridge.nowPlaying.collectAsState()
-    val hasMusic = enabled && nowPlaying.hasActiveSession && nowPlaying.title.isNotBlank()
+    val telemetry by IslandSignals.telemetry.collectAsState()
+    val nav by NavigationBridge.state.collectAsState()
 
-    var expanded by remember { mutableStateOf(false) }
+    // Smart Island: hide an activity while its own app is on screen (Maps guidance inside Maps,
+    // music inside Spotify / YouTube Music, ...). Needs Usage access; polled only while nav or music is active.
+    val musicRunning = enabled && nowPlaying.hasActiveSession && nowPlaying.title.isNotBlank()
+    val navRunning = enabled && nav.active && (nav.distance.isNotBlank() || nav.instruction.isNotBlank())
+    var hasUsageAccess by remember { mutableStateOf(ForegroundAppTracker.hasUsageAccess(context)) }
+    var foregroundPackage by remember { mutableStateOf<String?>(null) }
+    val needsForegroundCheck = navRunning || musicRunning
+    LaunchedEffect(needsForegroundCheck) {
+        while (needsForegroundCheck) {
+            hasUsageAccess = ForegroundAppTracker.hasUsageAccess(context)
+            foregroundPackage = withContext(Dispatchers.IO) { ForegroundAppTracker.currentForegroundPackage(context) }
+            delay(1_500L)
+        }
+    }
+    fun isSourceAppOnScreen(pkg: String?) = pkg != null && foregroundPackage == pkg
+    val hasNav = navRunning && !isSourceAppOnScreen(nav.packageName)
+    val alerts = remember(telemetry, isId, enabled, showAlerts) {
+        val t = telemetry
+        if (enabled && showAlerts && t != null) buildIslandAlerts(t, isId) else emptyList()
+    }
+    val hasAlert = alerts.isNotEmpty()
+    val maintenance by IslandSignals.maintenance.collectAsState()
+    val dueServices = remember(maintenance, enabled, showServiceReminders) {
+        val m = maintenance
+        if (enabled && showServiceReminders && m != null) m.dueOrOverdueItems(System.currentTimeMillis()) else emptyList()
+    }
+    val hasService = dueServices.isNotEmpty()
+    val hasOverdueService = remember(dueServices, maintenance) {
+        val m = maintenance
+        m != null && dueServices.any {
+            it.evaluateStatus(System.currentTimeMillis(), m.currentOdometerKm, m.remindDaysBefore, m.remindKmBefore) ==
+                MaintenanceStatus.OVERDUE
+        }
+    }
+    val hasMusic = musicRunning && !isSourceAppOnScreen(nowPlaying.packageName)
+
+    // Active activities in priority order; iPhone-style: at most two visible (main pill + bubble)
+    val activities = listOfNotNull(
+        IslandActivity.ALERT.takeIf { hasAlert },
+        IslandActivity.NAVIGATION.takeIf { hasNav },
+        IslandActivity.MUSIC.takeIf { hasMusic },
+        IslandActivity.SERVICE.takeIf { hasService }
+    )
+    val primary: IslandActivity? = activities.firstOrNull()
+    val secondary: IslandActivity? = activities.getOrNull(1)
+
+    var expandedActivity by remember { mutableStateOf<IslandActivity?>(null) }
     var lastInteractionMs by remember { mutableLongStateOf(0L) }
     fun touch() { lastInteractionMs = SystemClock.elapsedRealtime() }
+    fun peek(activity: IslandActivity, ms: Long) {
+        expandedActivity = activity
+        lastInteractionMs = SystemClock.elapsedRealtime() - (AUTO_COLLAPSE_MS - ms)
+    }
 
-    // Peek open briefly on a new track (like the iPhone island), then settle back
+    // Collapse if the expanded activity went away
+    LaunchedEffect(hasAlert, hasNav, hasMusic, hasService) {
+        if (expandedActivity != null && expandedActivity !in activities) expandedActivity = null
+    }
+
+    // New critical alert -> peek open (alerts always win over music)
+    var seenAlertKeys by remember { mutableStateOf<Set<String>>(emptySet()) }
+    LaunchedEffect(alerts) {
+        val keys = alerts.map { it.key }.toSet()
+        val newCritical = alerts.any { it.critical && it.key !in seenAlertKeys }
+        if (newCritical) peek(IslandActivity.ALERT, ALERT_PEEK_MS)
+        seenAlertKeys = keys
+    }
+
+    // New track -> peek open, but never on top of an active alert
     var lastTrackKey by remember { mutableStateOf<String?>(null) }
     val trackKey = "${nowPlaying.packageName}|${nowPlaying.title}|${nowPlaying.artist}"
     LaunchedEffect(trackKey, hasMusic) {
-        if (!hasMusic) {
-            expanded = false
-            return@LaunchedEffect
-        }
-        if (lastTrackKey != null && lastTrackKey != trackKey && !expanded) {
-            expanded = true
-            lastInteractionMs = SystemClock.elapsedRealtime() - (AUTO_COLLAPSE_MS - TRACK_PEEK_MS)
+        if (!hasMusic) return@LaunchedEffect
+        // Only when music owns the main pill (never over an alert or active navigation)
+        if (lastTrackKey != null && lastTrackKey != trackKey && expandedActivity == null && primary == IslandActivity.MUSIC) {
+            peek(IslandActivity.MUSIC, TRACK_PEEK_MS)
         }
         lastTrackKey = trackKey
     }
-    LaunchedEffect(expanded, lastInteractionMs) {
-        if (expanded) {
+
+    LaunchedEffect(expandedActivity, lastInteractionMs) {
+        if (expandedActivity != null) {
             val remaining = AUTO_COLLAPSE_MS - (SystemClock.elapsedRealtime() - lastInteractionMs)
             delay(remaining.coerceAtLeast(0L))
-            expanded = false
+            expandedActivity = null
         }
     }
 
-    // Corner radius morphs smoothly with the size (pill 17dp -> card 26dp) instead of snapping
+    val isExpanded = expandedActivity != null
+    // What the main pill shows: the tapped/peeked activity when expanded, else the top-priority one
+    val mainActivity = expandedActivity ?: primary
+    val isAlertFace = mainActivity == IslandActivity.ALERT
+
     val cornerRadius by animateDpAsState(
-        targetValue = if (expanded) 26.dp else 17.dp,
+        targetValue = if (isExpanded) 26.dp else 17.dp,
         animationSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow),
         label = "islandCorner"
     )
-    // Overlay mode keeps a constant window WIDTH while music is shown: a horizontal window resize makes
-    // WindowManager re-center the window one frame after Compose relayouts, which looks like a jump to the left.
+    val islandColor by animateColorAsState(
+        targetValue = if (isAlertFace) IslandAlertRed else IslandBlack,
+        animationSpec = tween(260),
+        label = "islandColor"
+    )
+
+    // Overlay sizing: constant width while visible; reserve expanded height while expanded/collapsing
+    val visible = primary != null
     var reserveWidth by remember { mutableStateOf(false) }
-    LaunchedEffect(hasMusic, reserveExpandedSpace) {
-        if (reserveExpandedSpace && hasMusic) {
+    LaunchedEffect(visible, reserveExpandedSpace) {
+        if (reserveExpandedSpace && visible) {
             reserveWidth = true
         } else {
-            if (reserveWidth) delay(260L) // let the exit animation finish first
+            if (reserveWidth) delay(260L)
             reserveWidth = false
         }
     }
-    var reserveSpace by remember { mutableStateOf(false) }
-    LaunchedEffect(expanded, reserveExpandedSpace) {
+    var reserveHeight by remember { mutableStateOf(false) }
+    LaunchedEffect(isExpanded, reserveExpandedSpace) {
         if (!reserveExpandedSpace) {
-            reserveSpace = false
-        } else if (expanded) {
-            reserveSpace = true
+            reserveHeight = false
+        } else if (isExpanded) {
+            reserveHeight = true
         } else {
-            delay(520L) // let the collapse spring finish before the window shrinks back
-            reserveSpace = false
+            delay(520L)
+            reserveHeight = false
         }
     }
 
     Box(
         modifier = modifier.then(
             when {
-                reserveSpace -> Modifier.size(width = 360.dp, height = 210.dp) // only the height changes
+                reserveHeight -> Modifier.size(width = 360.dp, height = 210.dp)
                 reserveWidth -> Modifier.width(360.dp)
                 else -> Modifier
             }
         ),
         contentAlignment = Alignment.TopCenter
     ) {
-    AnimatedVisibility(
-        visible = hasMusic,
-        enter = fadeIn(tween(220)) + scaleIn(initialScale = 0.6f, animationSpec = spring(dampingRatio = 0.7f)),
-        exit = fadeOut(tween(160)) + scaleOut(targetScale = 0.6f)
-    ) {
-        AnimatedContent(
-            targetState = expanded,
-            transitionSpec = {
-                (fadeIn(tween(200, delayMillis = 90)) togetherWith fadeOut(tween(90)))
-                    .using(SizeTransform(clip = true) { _, _ ->
-                        spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMediumLow)
-                    })
-            },
-            label = "musicIslandMorph",
-            modifier = Modifier
-                .shadow(18.dp, RoundedCornerShape(cornerRadius), ambientColor = Color.Black, spotColor = Color.Black)
-                .clip(RoundedCornerShape(cornerRadius))
-                .background(IslandBlack)
-                .combinedClickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = {
-                        touch()
-                        expanded = !expanded
+        AnimatedVisibility(
+            visible = visible,
+            enter = fadeIn(tween(220)) + scaleIn(initialScale = 0.6f, animationSpec = spring(dampingRatio = 0.7f)),
+            exit = fadeOut(tween(160)) + scaleOut(targetScale = 0.6f)
+        ) {
+            Row(
+                verticalAlignment = Alignment.Top,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                AnimatedContent(
+                    targetState = (mainActivity ?: IslandActivity.MUSIC) to isExpanded,
+                    transitionSpec = {
+                        (fadeIn(tween(200, delayMillis = 90)) togetherWith fadeOut(tween(90)))
+                            .using(SizeTransform(clip = true) { _, _ ->
+                                spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMediumLow)
+                            })
                     },
-                    onLongClick = { MediaSessionBridge.openMusicApp(context) }
-                )
-        ) { isExpanded ->
-            if (isExpanded) {
-                ExpandedIsland(
-                    state = nowPlaying,
-                    onInteract = { touch() },
-                    onPrev = { touch(); MediaSessionBridge.skipPrevious(context) },
-                    onPlayPause = { touch(); MediaSessionBridge.togglePlayPause(context) },
-                    onNext = { touch(); MediaSessionBridge.skipNext(context) },
-                    onOpenApp = { MediaSessionBridge.openMusicApp(context) }
-                )
-            } else {
-                CompactIsland(state = nowPlaying)
+                    label = "islandMorph",
+                    modifier = Modifier
+                        .shadow(18.dp, RoundedCornerShape(cornerRadius), ambientColor = Color.Black, spotColor = Color.Black)
+                        .clip(RoundedCornerShape(cornerRadius))
+                        .background(islandColor)
+                        .combinedClickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = {
+                                touch()
+                                expandedActivity = if (isExpanded) null else primary
+                            },
+                            onLongClick = {
+                                when (mainActivity) {
+                                    IslandActivity.MUSIC -> MediaSessionBridge.openMusicApp(context)
+                                    IslandActivity.NAVIGATION -> NavigationBridge.openNavigationApp(context)
+                                    IslandActivity.SERVICE -> onOpenServiceReminders?.invoke()
+                                    else -> onOpenRioSense?.invoke()
+                                }
+                            }
+                        )
+                ) { (activity, expandedFace) ->
+                    when {
+                        activity == IslandActivity.ALERT && expandedFace -> ExpandedAlertIsland(
+                            alerts = alerts,
+                            isId = isId,
+                            onOpenRioSense = onOpenRioSense
+                        )
+                        activity == IslandActivity.ALERT -> CompactAlertIsland(alerts = alerts)
+                        activity == IslandActivity.NAVIGATION && expandedFace -> ExpandedNavigationIsland(
+                            nav = nav,
+                            isId = isId,
+                            onOpenApp = { NavigationBridge.openNavigationApp(context) },
+                            // Offered right when it matters: lets the island hide itself inside Maps
+                            onEnableSmartHide = if (hasUsageAccess) null else {
+                                { ForegroundAppTracker.openUsageAccessSettings(context) }
+                            }
+                        )
+                        activity == IslandActivity.NAVIGATION -> CompactNavigationIsland(nav = nav)
+                        activity == IslandActivity.SERVICE && expandedFace -> ExpandedServiceIsland(
+                            items = dueServices,
+                            maintenance = maintenance,
+                            overdue = hasOverdueService,
+                            isId = isId,
+                            onOpenServiceReminders = onOpenServiceReminders
+                        )
+                        activity == IslandActivity.SERVICE -> CompactServiceIsland(
+                            items = dueServices,
+                            maintenance = maintenance,
+                            overdue = hasOverdueService,
+                            isId = isId
+                        )
+                        expandedFace -> ExpandedIsland(
+                            state = nowPlaying,
+                            onInteract = { touch() },
+                            onPrev = { touch(); MediaSessionBridge.skipPrevious(context) },
+                            onPlayPause = { touch(); MediaSessionBridge.togglePlayPause(context) },
+                            onNext = { touch(); MediaSessionBridge.skipNext(context) },
+                            onOpenApp = { MediaSessionBridge.openMusicApp(context) }
+                        )
+                        else -> CompactIsland(state = nowPlaying)
+                    }
+                }
+
+                // Split mode: secondary activity as a small round bubble (hidden while expanded, like iPhone)
+                AnimatedVisibility(
+                    visible = secondary != null && !isExpanded,
+                    enter = fadeIn(tween(200)) + scaleIn(initialScale = 0.4f, animationSpec = spring(dampingRatio = 0.65f)),
+                    exit = fadeOut(tween(120)) + scaleOut(targetScale = 0.4f)
+                ) {
+                    val bubbleClick = {
+                        touch()
+                        expandedActivity = secondary
+                    }
+                    when (secondary) {
+                        IslandActivity.NAVIGATION -> NavigationBubble(nav = nav, onClick = bubbleClick)
+                        IslandActivity.SERVICE -> ServiceBubble(overdue = hasOverdueService, onClick = bubbleClick)
+                        else -> MusicBubble(state = nowPlaying, onClick = bubbleClick)
+                    }
+                }
             }
         }
     }
+}
+
+@Composable
+private fun CompactAlertIsland(alerts: List<IslandAlert>) {
+    val blink = rememberInfiniteTransition(label = "islandAlertBlink")
+    val dotAlpha by blink.animateFloat(
+        initialValue = 1f,
+        targetValue = 0.15f,
+        animationSpec = infiniteRepeatable(tween(650, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+        label = "islandAlertDot"
+    )
+    val first = alerts.firstOrNull()
+    Row(
+        modifier = Modifier
+            .height(34.dp)
+            .widthIn(min = 150.dp, max = 260.dp)
+            .padding(start = 14.dp, end = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Row(
+            modifier = Modifier.weight(1f, fill = false),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(9.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(7.dp)
+                    .graphicsLayer { alpha = dotAlpha }
+                    .clip(CircleShape)
+                    .background(ObsidianColors.CrimsonAlert)
+            )
+            Text(
+                text = first?.text.orEmpty(),
+                color = ObsidianColors.PureSilver,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        if (alerts.size > 1) {
+            Spacer(modifier = Modifier.width(9.dp))
+            Text(
+                text = "+${alerts.size - 1}",
+                color = ObsidianColors.ChampagneAccent,
+                fontSize = 10.5.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+        }
+    }
+}
+
+@Composable
+private fun ExpandedAlertIsland(
+    alerts: List<IslandAlert>,
+    isId: Boolean,
+    onOpenRioSense: (() -> Unit)?
+) {
+    Column(
+        modifier = Modifier
+            .width(360.dp)
+            .padding(horizontal = 18.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(9.dp)
+    ) {
+        Text(
+            text = if (isId) "Peringatan Kendaraan" else "Vehicle Alert",
+            color = ObsidianColors.CrimsonAlert,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.SemiBold,
+            letterSpacing = 0.4.sp
+        )
+        alerts.take(4).forEach { alert ->
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(9.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(6.dp)
+                        .clip(CircleShape)
+                        .background(if (alert.critical) ObsidianColors.CrimsonAlert else ObsidianColors.AmberCaution)
+                )
+                Text(
+                    text = alert.text,
+                    color = ObsidianColors.PureSilver,
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+        if (alerts.size > 4) {
+            Text(
+                text = if (isId) "+${alerts.size - 4} peringatan lain" else "+${alerts.size - 4} more",
+                color = ObsidianColors.MutedSilver,
+                fontSize = 10.5.sp
+            )
+        }
+        if (onOpenRioSense != null) {
+            Text(
+                text = if (isId) "Buka RioSense" else "Open RioSense",
+                color = ObsidianColors.EmeraldNominal,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier
+                    .align(Alignment.End)
+                    .clip(RoundedCornerShape(6.dp))
+                    .clickable { onOpenRioSense() }
+                    .padding(horizontal = 6.dp, vertical = 4.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun ManeuverIcon(nav: NavigationState, size: Dp) {
+    val icon = nav.maneuverIcon
+    if (icon != null && !icon.isRecycled) {
+        val image = remember(icon) { icon.asImageBitmap() }
+        Image(bitmap = image, contentDescription = null, contentScale = ContentScale.Fit, modifier = Modifier.size(size))
+    } else {
+        TurnArrowGlyph(modifier = Modifier.size(size))
+    }
+}
+
+@Composable
+private fun CompactNavigationIsland(nav: NavigationState) {
+    Row(
+        modifier = Modifier
+            .height(34.dp)
+            .widthIn(min = 150.dp, max = 260.dp)
+            .padding(start = 10.dp, end = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        ManeuverIcon(nav = nav, size = 20.dp)
+        if (nav.distance.isNotBlank()) {
+            Text(
+                text = nav.distance,
+                color = ObsidianColors.PureSilver,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1
+            )
+        }
+        Text(
+            text = nav.instruction,
+            color = ObsidianColors.ChampagneAccent,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f, fill = false)
+        )
+    }
+}
+
+@Composable
+private fun ExpandedNavigationIsland(
+    nav: NavigationState,
+    isId: Boolean,
+    onOpenApp: () -> Unit,
+    onEnableSmartHide: (() -> Unit)?
+) {
+    Column(
+        modifier = Modifier
+            .width(360.dp)
+            .padding(horizontal = 18.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            ManeuverIcon(nav = nav, size = 46.dp)
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                if (nav.distance.isNotBlank()) {
+                    Text(
+                        text = nav.distance,
+                        color = ObsidianColors.PureSilver,
+                        fontSize = 22.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1
+                    )
+                }
+                Text(
+                    text = nav.instruction,
+                    color = ObsidianColors.ChampagneAccent,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = nav.eta,
+                color = ObsidianColors.MutedSilver,
+                fontSize = 10.5.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false)
+            )
+            if (onEnableSmartHide != null) {
+                Text(
+                    text = if (isId) "Aktifkan Smart Island" else "Enable Smart Island",
+                    color = ObsidianColors.EmeraldNominal,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .clickable { onEnableSmartHide() }
+                        .padding(horizontal = 6.dp, vertical = 4.dp)
+                )
+            }
+            Text(
+                text = if (isId) "Buka Maps" else "Open Maps",
+                color = ObsidianColors.EmeraldNominal,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(6.dp))
+                    .clickable { onOpenApp() }
+                    .padding(horizontal = 6.dp, vertical = 4.dp)
+            )
+        }
+    }
+}
+
+/** Split-mode bubble for navigation: the maneuver arrow. */
+@Composable
+private fun NavigationBubble(nav: NavigationState, onClick: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .size(34.dp)
+            .shadow(18.dp, CircleShape, ambientColor = Color.Black, spotColor = Color.Black)
+            .clip(CircleShape)
+            .background(IslandBlack)
+            .clickable { onClick() },
+        contentAlignment = Alignment.Center
+    ) {
+        ManeuverIcon(nav = nav, size = 20.dp)
+    }
+}
+
+/** Fallback maneuver glyph (generic "go ahead / turn" arrow) when the app gives no icon. */
+@Composable
+private fun TurnArrowGlyph(modifier: Modifier) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val stroke = w * 0.13f
+        drawLine(ObsidianColors.PureSilver, Offset(w * 0.35f, h * 0.92f), Offset(w * 0.35f, h * 0.45f), stroke, StrokeCap.Round)
+        drawLine(ObsidianColors.PureSilver, Offset(w * 0.35f, h * 0.45f), Offset(w * 0.78f, h * 0.45f), stroke, StrokeCap.Round)
+        val head = Path().apply {
+            moveTo(w * 0.95f, h * 0.45f)
+            lineTo(w * 0.66f, h * 0.22f)
+            lineTo(w * 0.66f, h * 0.68f)
+            close()
+        }
+        drawPath(head, ObsidianColors.PureSilver)
+    }
+}
+
+@Composable
+private fun CompactServiceIsland(
+    items: List<MaintenanceItem>,
+    maintenance: MaintenanceState?,
+    overdue: Boolean,
+    isId: Boolean
+) {
+    val first = items.firstOrNull()
+    Row(
+        modifier = Modifier
+            .height(34.dp)
+            .widthIn(min = 150.dp, max = 260.dp)
+            .padding(start = 14.dp, end = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Row(
+            modifier = Modifier.weight(1f, fill = false),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(9.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(7.dp)
+                    .clip(CircleShape)
+                    .background(if (overdue) ObsidianColors.CrimsonAlert else ObsidianColors.AmberCaution)
+            )
+            Text(
+                text = (if (isId) "Servis: " else "Service: ") + first?.name.orEmpty(),
+                color = ObsidianColors.PureSilver,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        if (items.size > 1) {
+            Spacer(modifier = Modifier.width(9.dp))
+            Text(
+                text = "+${items.size - 1}",
+                color = ObsidianColors.ChampagneAccent,
+                fontSize = 10.5.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+        }
+    }
+}
+
+@Composable
+private fun ExpandedServiceIsland(
+    items: List<MaintenanceItem>,
+    maintenance: MaintenanceState?,
+    overdue: Boolean,
+    isId: Boolean,
+    onOpenServiceReminders: (() -> Unit)?
+) {
+    val nowMs = System.currentTimeMillis()
+    val odo = maintenance?.currentOdometerKm ?: 0
+    Column(
+        modifier = Modifier
+            .width(360.dp)
+            .padding(horizontal = 18.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(9.dp)
+    ) {
+        Text(
+            text = if (isId) "Pengingat Servis" else "Service Reminder",
+            color = if (overdue) ObsidianColors.CrimsonAlert else ObsidianColors.AmberCaution,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.SemiBold,
+            letterSpacing = 0.4.sp
+        )
+        items.take(4).forEach { item ->
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(9.dp)
+            ) {
+                Text(
+                    text = item.name,
+                    color = ObsidianColors.PureSilver,
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false)
+                )
+                Text(
+                    text = item.quickSummary(nowMs, odo),
+                    color = ObsidianColors.MutedSilver,
+                    fontSize = 11.sp,
+                    maxLines = 1
+                )
+            }
+        }
+        if (items.size > 4) {
+            Text(
+                text = if (isId) "+${items.size - 4} lainnya" else "+${items.size - 4} more",
+                color = ObsidianColors.MutedSilver,
+                fontSize = 10.5.sp
+            )
+        }
+        if (onOpenServiceReminders != null) {
+            Text(
+                text = if (isId) "Buka Servis" else "Open Service",
+                color = ObsidianColors.EmeraldNominal,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier
+                    .align(Alignment.End)
+                    .clip(RoundedCornerShape(6.dp))
+                    .clickable { onOpenServiceReminders() }
+                    .padding(horizontal = 6.dp, vertical = 4.dp)
+            )
+        }
+    }
+}
+
+/** Split-mode bubble for a service reminder: amber (due soon) or red (overdue) dot. */
+@Composable
+private fun ServiceBubble(overdue: Boolean, onClick: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .size(34.dp)
+            .shadow(18.dp, CircleShape, ambientColor = Color.Black, spotColor = Color.Black)
+            .clip(CircleShape)
+            .background(IslandBlack)
+            .clickable { onClick() },
+        contentAlignment = Alignment.Center
+    ) {
+        Box(
+            modifier = Modifier
+                .size(9.dp)
+                .clip(CircleShape)
+                .background(if (overdue) ObsidianColors.CrimsonAlert else ObsidianColors.AmberCaution)
+        )
+    }
+}
+
+/** Split-mode secondary bubble: album art with a tiny live equalizer badge. */
+@Composable
+private fun MusicBubble(state: NowPlayingState, onClick: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .size(34.dp)
+            .shadow(18.dp, CircleShape, ambientColor = Color.Black, spotColor = Color.Black)
+            .clip(CircleShape)
+            .background(IslandBlack)
+            .clickable { onClick() },
+        contentAlignment = Alignment.Center
+    ) {
+        AlbumArt(state = state, size = 26.dp, corner = 13.dp)
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .padding(end = 2.dp, bottom = 3.dp)
+                .size(12.dp)
+                .clip(CircleShape)
+                .background(IslandBlack),
+            contentAlignment = Alignment.Center
+        ) {
+            EqualizerBars(isPlaying = state.isPlaying, barHeight = 7.dp)
+        }
     }
 }
 

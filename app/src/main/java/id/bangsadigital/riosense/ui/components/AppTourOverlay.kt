@@ -238,11 +238,11 @@ private fun tourCopyFor(step: AppTourStep, isId: Boolean): TourStepCopy {
         )
 
         AppTourStep.MEDIA_SETUP -> TourStepCopy(
-            title = if (isId) "Izinkan Kontrol Musik" else "Allow Music Controls",
+            title = if (isId) "Izinkan Musik & Navigasi" else "Allow Music & Navigation",
             description = if (isId) {
-                "Agar widget musik bisa menampilkan lagu yang sedang diputar dan mengontrol Spotify, YouTube Music, dan lainnya. Di pengaturan sistem, aktifkan akses notifikasi untuk RioSense. RioSense hanya membaca info pemutar musik."
+                "Agar Dynamic Island & widget musik bisa menampilkan lagu yang diputar (Spotify, YouTube Music, dll.) dan petunjuk belok dari Google Maps / Waze. Di pengaturan sistem, aktifkan akses notifikasi untuk RioSense. RioSense hanya membaca info musik & navigasi."
             } else {
-                "Lets the music widget show what's playing and control Spotify, YouTube Music and more. In the system settings, enable notification access for RioSense. RioSense only reads media player info."
+                "Lets the Dynamic Island & music widget show what's playing (Spotify, YouTube Music, ...) and turn-by-turn directions from Google Maps / Waze. In the system settings, enable notification access for RioSense. RioSense only reads music & navigation info."
             }
         )
 
@@ -685,7 +685,7 @@ fun AppTourOverlay(
 
 private fun setupGrantedText(step: AppTourStep, isId: Boolean): String = when (step) {
     AppTourStep.OVERLAY_SETUP -> if (isId) "Overlay Dock sudah diizinkan" else "Dock overlay is allowed"
-    AppTourStep.MEDIA_SETUP -> if (isId) "Kontrol musik sudah diizinkan" else "Music controls are allowed"
+    AppTourStep.MEDIA_SETUP -> if (isId) "Musik & navigasi sudah diizinkan" else "Music & navigation are allowed"
     AppTourStep.LOCATION_SETUP -> if (isId) "Lokasi GPS sudah diizinkan" else "GPS location is allowed"
     else -> if (isId) "RioSense sudah menjadi launcher utama" else "RioSense is already your default launcher"
 }

@@ -145,7 +145,7 @@ import id.bangsadigital.riosense.ui.components.AppDrawerDragOverlay
 import id.bangsadigital.riosense.ui.components.AppFolderModalOverlay
 import id.bangsadigital.riosense.ui.components.AppSpotlightSearchOverlay
 import id.bangsadigital.riosense.ui.components.AppTourOverlay
-import id.bangsadigital.riosense.ui.components.MusicIsland
+import id.bangsadigital.riosense.ui.components.DynamicIsland
 import id.bangsadigital.riosense.ui.components.OdometerSetupCard
 import id.bangsadigital.riosense.ui.components.AppTourRegistry
 import id.bangsadigital.riosense.ui.components.AppTourStep
@@ -1605,21 +1605,6 @@ fun RioSenseDashboardScreen(
                                 }
                             }
 
-                            // 3. FLOATING TRANSLUCENT STATUS TOAST OVERLAY (Live Alerts > Service Reminders)
-                            BottomAlertBanner(
-                                telemetry = telemetry,
-                                maintenance = maintenance,
-                                onAcknowledgeOrFix = { repository.applyNormalPreset() },
-                                onOpenServiceReminders = {
-                                    showSimulatorDrawer = false
-                                    controlsInitialTab = ControlsTab.SERVICE
-                                    showControlsDrawer = true
-                                },
-                                modifier = Modifier
-                                    .align(Alignment.BottomCenter)
-                                    .padding(bottom = 2.dp)
-                            )
-
                             // 3b. FLOATING OBSIDIAN VOICE COMMAND OVERLAY
                             if (voiceUiState.isListening || voiceUiState.feedbackCard != null) {
                                 val bottomOffset = if (voiceUiState.isListening) 66.dp else 46.dp
@@ -1987,9 +1972,15 @@ fun RioSenseDashboardScreen(
             }
         }
 
-        // 3c. MUSIC DYNAMIC ISLAND (top-center; hidden when no music session; same component as the global overlay)
-        MusicIsland(
+        // 3c. DYNAMIC ISLAND (top-center; alerts > navigation > music; same component as the global overlay).
+        // Vehicle alerts and service reminders are shown here on every page (no bottom toast anymore).
+        DynamicIsland(
             enabled = activeTourStep == null,
+            onOpenServiceReminders = {
+                showSimulatorDrawer = false
+                controlsInitialTab = ControlsTab.SERVICE
+                showControlsDrawer = true
+            },
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .padding(top = 8.dp + dockInsetTop)
@@ -2569,149 +2560,6 @@ private fun TopObsidianBar(
                 )
             }
         }
-    }
-}
-
-@Composable
-private fun BottomAlertBanner(
-    telemetry: VehicleTelemetry,
-    maintenance: MaintenanceState,
-    onAcknowledgeOrFix: () -> Unit,
-    onOpenServiceReminders: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val s = appStrings()
-    val alerts = telemetry.activeAlerts
-    val hasAlert = alerts.isNotEmpty()
-    val nowMs = System.currentTimeMillis()
-    val dueServices = maintenance.dueOrOverdueItems(nowMs)
-    val hasServiceReminder = !hasAlert && dueServices.isNotEmpty()
-    if (!hasAlert && !hasServiceReminder) return
-
-    val hasOverdueService = dueServices.any {
-        it.evaluateStatus(
-            nowMs,
-            maintenance.currentOdometerKm,
-            maintenance.remindDaysBefore,
-            maintenance.remindKmBefore
-        ) == MaintenanceStatus.OVERDUE
-    }
-
-    val bg = if (hasAlert) Color(0xD93A161A) else Color(0xE617140E)
-
-    val dotColor = when {
-        hasAlert -> ObsidianColors.CrimsonAlert
-        hasOverdueService -> ObsidianColors.CrimsonAlert
-        else -> ObsidianColors.AmberCaution
-    }
-
-    val dotBlink = rememberInfiniteTransition(label = "alertDotBlink")
-    val dotAlpha by dotBlink.animateFloat(
-        initialValue = 1f,
-        targetValue = 0.15f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 650, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "alertDotAlpha"
-    )
-
-    Row(
-        modifier = modifier
-            .widthIn(max = 520.dp)
-            .clip(RoundedCornerShape(14.dp))
-            .background(bg)
-            .then(
-                if (hasServiceReminder) Modifier.clickable { onOpenServiceReminders() }
-                else Modifier
-            )
-            .padding(horizontal = 14.dp, vertical = 8.dp),
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.weight(1f, fill = false)
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(6.dp)
-                    .graphicsLayer { alpha = dotAlpha }
-                    .clip(CircleShape)
-                    .background(dotColor)
-            )
-            Spacer(modifier = Modifier.width(10.dp))
-            Text(
-                text = if (hasAlert) {
-                    alerts.joinToString("  ·  ")
-                } else {
-                    val summary = dueServices.take(2).joinToString("  ·  ") { item ->
-                        "${item.name} (${item.quickSummary(nowMs, maintenance.currentOdometerKm)})"
-                    }
-                    val extra = if (dueServices.size > 2) s.moreSuffix(dueServices.size - 2) else ""
-                    "${s.serviceReminderPrefix}: $summary$extra"
-                },
-                color = ObsidianColors.PureSilver,
-                fontSize = 11.sp,
-                fontWeight = FontWeight.Medium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
-
-        if (hasAlert) {
-            CloseVectorIcon(
-                tint = ObsidianColors.MutedSilver,
-                modifier = Modifier
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null
-                    ) { onAcknowledgeOrFix() }
-                    .padding(4.dp)
-                    .size(12.dp)
-            )
-        } else if (hasServiceReminder) {
-            Box(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(6.dp))
-                    .background(Color(0xFF2A2214))
-                    .clickable { onOpenServiceReminders() }
-                    .padding(horizontal = 10.dp, vertical = 4.dp)
-            ) {
-                Text(
-                    text = s.serviceBtn,
-                    color = ObsidianColors.AmberCaution,
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.Medium
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun CloseVectorIcon(
-    tint: Color,
-    modifier: Modifier = Modifier
-) {
-    Canvas(modifier = modifier) {
-        val stroke = 1.6.dp.toPx()
-        val p0 = size.width * 0.15f
-        val p1 = size.width * 0.85f
-        drawLine(
-            color = tint,
-            start = Offset(p0, size.height * 0.15f),
-            end = Offset(p1, size.height * 0.85f),
-            strokeWidth = stroke,
-            cap = StrokeCap.Round
-        )
-        drawLine(
-            color = tint,
-            start = Offset(p1, size.height * 0.15f),
-            end = Offset(p0, size.height * 0.85f),
-            strokeWidth = stroke,
-            cap = StrokeCap.Round
-        )
     }
 }
 

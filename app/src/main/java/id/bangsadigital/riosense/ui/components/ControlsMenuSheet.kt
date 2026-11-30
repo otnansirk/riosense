@@ -64,6 +64,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import id.bangsadigital.riosense.R
+import id.bangsadigital.riosense.launcher.ForegroundAppTracker
 import id.bangsadigital.riosense.launcher.InstalledAppsRepository
 import id.bangsadigital.riosense.model.ActiveTripState
 import id.bangsadigital.riosense.model.AppIconSize
@@ -1944,9 +1945,38 @@ private fun AlarmSettingsView(
                     }
                     ObsidianTextAction(
                         text = if (hasOverlayPermission) s.defaultLauncherChange else s.overlayPermissionAction,
+                        color = permissionActionColor(hasOverlayPermission),
                         onClick = { onRequestOverlayPermission() }
                     )
                 }
+            }
+
+            SettingsHairlineDivider()
+
+            // 4b. Smart Island: Usage access lets the Dynamic Island hide an activity while its own app
+            //     (Maps, Spotify, YouTube Music, ...) is on screen
+            val hasUsageAccess = rememberStatusOnResume { ForegroundAppTracker.hasUsageAccess(it) }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 9.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Smart Island",
+                    color = ObsidianColors.PureSilver,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Medium,
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(end = 10.dp)
+                )
+                ObsidianTextAction(
+                    text = if (hasUsageAccess) s.defaultLauncherChange else s.overlayPermissionAction,
+                    color = permissionActionColor(hasUsageAccess),
+                    onClick = { ForegroundAppTracker.openUsageAccessSettings(context) }
+                )
             }
 
             SettingsHairlineDivider()
@@ -2049,6 +2079,7 @@ private fun AlarmSettingsView(
                 // Not default: "Set as Default". Default: "Change" to switch launcher anytime.
                 ObsidianTextAction(
                     text = if (isDefaultHome) s.defaultLauncherChange else s.defaultLauncherAction,
+                    color = permissionActionColor(isDefaultHome),
                     onClick = { onOpenHomeLauncherSettings() }
                 )
             }

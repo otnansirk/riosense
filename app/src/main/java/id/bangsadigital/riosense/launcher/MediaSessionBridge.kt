@@ -255,14 +255,17 @@ class RioSenseMediaListenerService : NotificationListenerService() {
         sessionsListener = listener
         runCatching { msm?.addOnActiveSessionsChangedListener(listener, component) }
         MediaSessionBridge.refresh(applicationContext)
+        // Pick up a navigation already in progress
+        runCatching { activeNotifications }.getOrNull()?.forEach { NavigationBridge.onPosted(applicationContext, it) }
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
-        // Metadata updates are handled event-driven by OnActiveSessionsChangedListener & MediaController.Callback
+        // Media metadata is event-driven via MediaController.Callback; notifications only feed navigation guidance
+        NavigationBridge.onPosted(applicationContext, sbn)
     }
 
     override fun onNotificationRemoved(sbn: StatusBarNotification?) {
-        // Metadata updates are handled event-driven by OnActiveSessionsChangedListener & MediaController.Callback
+        NavigationBridge.onRemoved(sbn)
     }
 
     override fun onListenerDisconnected() {
@@ -270,6 +273,7 @@ class RioSenseMediaListenerService : NotificationListenerService() {
             runCatching { msm?.removeOnActiveSessionsChangedListener(listener) }
         }
         sessionsListener = null
+        NavigationBridge.clear()
         super.onListenerDisconnected()
     }
 }

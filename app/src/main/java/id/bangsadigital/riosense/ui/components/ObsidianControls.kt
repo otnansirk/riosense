@@ -191,3 +191,10 @@ fun ObsidianSegment(
 
 fun obsidianSegmentTextColor(selected: Boolean): Color =
     if (selected) ObsidianColors.DeepObsidian else ObsidianColors.MutedSilver
+
+/**
+ * Colour for a permission/setup action in Settings: orange (amber) = not granted yet ("Allow", "Set as Default"),
+ * green = already granted ("Change").
+ */
+fun permissionActionColor(granted: Boolean): Color =
+    if (granted) ObsidianColors.EmeraldNominal else ObsidianColors.AmberCaution

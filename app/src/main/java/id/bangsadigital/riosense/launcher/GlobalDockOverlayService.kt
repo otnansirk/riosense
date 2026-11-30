@@ -95,7 +95,7 @@ class GlobalDockOverlayService : Service() {
 
     private lateinit var windowManager: WindowManager
     private val mainHandler = Handler(Looper.getMainLooper())
-    private var musicIsland: MusicIslandOverlay? = null
+    private var dynamicIsland: DynamicIslandOverlay? = null
 
     private var currentSettings = LauncherSettings()
     private var permanentDockView: View? = null
@@ -111,11 +111,11 @@ class GlobalDockOverlayService : Service() {
         super.onCreate()
         windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
         startForegroundNotification()
-        musicIsland = MusicIslandOverlay(this, windowManager)
+        dynamicIsland = DynamicIslandOverlay(this, windowManager)
     }
 
     /** Keeps the island clear of an always-visible dock pinned to the top edge. */
-    private fun musicIslandTopOffsetPx(): Int {
+    private fun islandTopOffsetPx(): Int {
         val density = resources.displayMetrics.density
         val dockOnTop = currentSettings.dockEnabled &&
             currentSettings.dockDisplayMode == DockDisplayMode.ALWAYS_VISIBLE &&
@@ -159,7 +159,7 @@ class GlobalDockOverlayService : Service() {
             rebuildOverlays()
         }
 
-        musicIsland?.attach(musicIslandTopOffsetPx())
+        dynamicIsland?.attach(islandTopOffsetPx())
         return START_STICKY
     }
 
@@ -168,8 +168,8 @@ class GlobalDockOverlayService : Service() {
     override fun onDestroy() {
         mainHandler.removeCallbacks(autoHideRunnable)
         clearAllOverlays()
-        musicIsland?.detach()
-        musicIsland = null
+        dynamicIsland?.detach()
+        dynamicIsland = null
         super.onDestroy()
     }
 

@@ -36,6 +36,7 @@ import id.bangsadigital.riosense.data.VehicleRepository
 import id.bangsadigital.riosense.launcher.GlobalDockOverlayService
 import id.bangsadigital.riosense.launcher.InstalledAppsRepository
 import id.bangsadigital.riosense.launcher.RioSenseVisibility
+import id.bangsadigital.riosense.ui.components.IslandSignals
 import id.bangsadigital.riosense.launcher.MediaSessionBridge
 import id.bangsadigital.riosense.launcher.RioSenseAppWidgetController
 import id.bangsadigital.riosense.launcher.WeatherRepository
@@ -166,6 +167,10 @@ class MainActivity : ComponentActivity() {
 
         // Initialize repository with persistent local storage (SharedPreferences)
         vehicleRepository = VehicleRepository(applicationContext)
+        // Feed the Dynamic Island (also used by the global overlay service while RioSense is in background)
+        lifecycleScope.launch { vehicleRepository.telemetry.collect { IslandSignals.telemetry.value = it } }
+        lifecycleScope.launch { vehicleRepository.appLanguage.collect { IslandSignals.language.value = it } }
+        lifecycleScope.launch { vehicleRepository.maintenance.collect { IslandSignals.maintenance.value = it } }
         voiceReminderEngine = VoiceReminderEngine(applicationContext)
         voiceActionExecutor = VoiceActionExecutor(applicationContext, vehicleRepository)
         // 0 MB startup RAM: ONNX voice NLU lazy-loads on first microphone tap and auto-unloads when idle/backgrounded
