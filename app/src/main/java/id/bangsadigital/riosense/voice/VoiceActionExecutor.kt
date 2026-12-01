@@ -156,12 +156,15 @@ class VoiceActionExecutor(
                     MediaAction.PLAY -> KeyEvent.KEYCODE_MEDIA_PLAY
                     MediaAction.PAUSE -> KeyEvent.KEYCODE_MEDIA_PAUSE
                 }
+                // Playing again while muted would look broken: bring the sound back too
+                if (command.action == MediaAction.PLAY) unmuteMediaIfMuted()
                 dispatchMediaKey(keyCode)
+                val what = if (command.isVideo) (if (isId) "Video" else "Video") else (if (isId) "Musik" else "Music")
                 val label = when (command.action) {
                     MediaAction.NEXT -> if (isId) "Lagu berikutnya" else "Next track"
                     MediaAction.PREVIOUS -> if (isId) "Lagu sebelumnya" else "Previous track"
-                    MediaAction.PLAY -> if (isId) "Melanjutkan musik" else "Resuming playback"
-                    MediaAction.PAUSE -> if (isId) "Musik dijeda" else "Playback paused"
+                    MediaAction.PLAY -> if (isId) "$what diputar lagi" else "$what resumed"
+                    MediaAction.PAUSE -> if (isId) "$what dijeda" else "$what paused"
                 }
                 VoiceFeedbackCard(title = "Media", subtitle = label)
             }
@@ -171,7 +174,8 @@ class VoiceActionExecutor(
                 val label = when (command.action) {
                     VolumeAction.UP -> if (isId) "Volume dinaikkan" else "Volume raised"
                     VolumeAction.DOWN -> if (isId) "Volume diturunkan" else "Volume lowered"
-                    VolumeAction.MUTE -> if (isId) "Toggle mute media" else "Media mute toggled"
+                    VolumeAction.MUTE -> if (isId) "Suara dibisukan" else "Sound muted"
+                    VolumeAction.UNMUTE -> if (isId) "Suara dinyalakan" else "Sound on"
                 }
                 VoiceFeedbackCard(title = "Volume", subtitle = label)
             }
@@ -716,12 +720,21 @@ class VoiceActionExecutor(
         val direction = when (action) {
             VolumeAction.UP -> AudioManager.ADJUST_RAISE
             VolumeAction.DOWN -> AudioManager.ADJUST_LOWER
-            VolumeAction.MUTE -> AudioManager.ADJUST_TOGGLE_MUTE
+            // Explicit (not toggle): saying "mute" twice keeps it muted
+            VolumeAction.MUTE -> AudioManager.ADJUST_MUTE
+            VolumeAction.UNMUTE -> AudioManager.ADJUST_UNMUTE
         }
         // Step twice for noticeable in-car volume change on UP/DOWN
-        val steps = if (action == VolumeAction.MUTE) 1 else 2
+        val steps = if (action == VolumeAction.MUTE || action == VolumeAction.UNMUTE) 1 else 2
         repeat(steps) {
             audioManager.adjustStreamVolume(AudioManager.STREAM_MUSIC, direction, AudioManager.FLAG_SHOW_UI)
+        }
+    }
+
+    private fun unmuteMediaIfMuted() {
+        val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
+        if (runCatching { audioManager.isStreamMute(AudioManager.STREAM_MUSIC) }.getOrDefault(false)) {
+            audioManager.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_UNMUTE, 0)
         }
     }
 

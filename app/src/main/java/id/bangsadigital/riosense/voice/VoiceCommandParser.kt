@@ -4,7 +4,7 @@ import id.bangsadigital.riosense.ui.components.ControlsTab
 import id.bangsadigital.riosense.ui.i18n.AppLanguage
 
 enum class MediaAction { NEXT, PREVIOUS, PLAY, PAUSE }
-enum class VolumeAction { UP, DOWN, MUTE }
+enum class VolumeAction { UP, DOWN, MUTE, UNMUTE }
 enum class StatusTopic { OVERVIEW, COOLANT, BATTERY, TIRES, SERVICE, ERRORS, SPEED, DOORS, ENGINE, ODOMETER }
 enum class MusicAppPreference { AUTO, SPOTIFY, YOUTUBE_MUSIC, YOUTUBE }
 
@@ -24,7 +24,8 @@ sealed interface VoiceCommand {
     data class PlayVideo(val query: String) : VoiceCommand
     data object OpenSpotify : VoiceCommand
     data class OpenApp(val appName: String) : VoiceCommand
-    data class MediaControl(val action: MediaAction) : VoiceCommand
+    /** [isVideo]: the driver said video / YouTube (only changes the spoken reply). */
+    data class MediaControl(val action: MediaAction, val isVideo: Boolean = false) : VoiceCommand
     data class VolumeControl(val action: VolumeAction) : VoiceCommand
     data class SetVolumePercent(val percent: Int) : VoiceCommand
     data class QueryStatus(val topic: StatusTopic) : VoiceCommand
@@ -97,6 +98,9 @@ object VoiceCommandParser {
         if (containsAny(text, "previous song", "previous track", "lagu sebelumnya", "kembali lagu", "prev song")) {
             return VoiceCommand.MediaControl(MediaAction.PREVIOUS)
         }
+        // "matikan musik" / "stop video" = PAUSE (never mute); "nyalakan musik" = PLAY.
+        // Mute / unmute only when the driver talks about the sound itself ("matikan suara", "mute").
+        parseMediaOnOff(text)?.let { return it }
         if (containsAny(text, "pause musik", "pause music", "pause lagu", "stop musik", "stop music", "berhenti musik", "jeda musik") || text == "pause") {
             return VoiceCommand.MediaControl(MediaAction.PAUSE)
         }
@@ -114,7 +118,10 @@ object VoiceCommandParser {
         if (containsAny(text, "volume turun", "turunkan volume", "kecilkan volume", "volume down", "turn down", "quieter", "kurangi volume", "pelankan suara", "pelankan volume")) {
             return VoiceCommand.VolumeControl(VolumeAction.DOWN)
         }
-        if (containsAny(text, "mute musik", "mute music", "mute volume", "matikan suara", "senyapkan musik")) {
+        if (containsAny(text, "unmute", "nyalakan suara", "hidupkan suara", "aktifkan suara", "bunyikan lagi", "nyalakan volume", "hidupkan volume")) {
+            return VoiceCommand.VolumeControl(VolumeAction.UNMUTE)
+        }
+        if (containsAny(text, "mute", "matikan suara", "matikan volume", "senyapkan", "bisukan")) {
             return VoiceCommand.VolumeControl(VolumeAction.MUTE)
         }
 
@@ -233,7 +240,12 @@ object VoiceCommandParser {
                     ?.let { VoiceCommand.SetVolumePercent(it) }
                     ?: VoiceCommand.VolumeControl(VolumeAction.DOWN)
             }
-            "VOLUME_MUTE" -> VoiceCommand.VolumeControl(VolumeAction.MUTE)
+            // The model sometimes maps "matikan musik" here: talking about the music/video means pause
+            "VOLUME_MUTE" -> if (mentionsMedia(rawLower) && !mentionsSound(rawLower)) {
+                VoiceCommand.MediaControl(MediaAction.PAUSE, isVideo = mentionsVideo(rawLower))
+            } else {
+                VoiceCommand.VolumeControl(VolumeAction.MUTE)
+            }
             "SET_VOLUME_PERCENT" -> {
                 val pct = parseExactVolumePercent(normalized, requireVolumeKeyword = false)
                 if (pct != null) VoiceCommand.SetVolumePercent(pct)
@@ -241,8 +253,8 @@ object VoiceCommandParser {
             }
             "MEDIA_NEXT" -> VoiceCommand.MediaControl(MediaAction.NEXT)
             "MEDIA_PREVIOUS" -> VoiceCommand.MediaControl(MediaAction.PREVIOUS)
-            "MEDIA_PAUSE" -> VoiceCommand.MediaControl(MediaAction.PAUSE)
-            "MEDIA_PLAY" -> VoiceCommand.MediaControl(MediaAction.PLAY)
+            "MEDIA_PAUSE" -> VoiceCommand.MediaControl(MediaAction.PAUSE, isVideo = mentionsVideo(rawLower))
+            "MEDIA_PLAY" -> VoiceCommand.MediaControl(MediaAction.PLAY, isVideo = mentionsVideo(rawLower))
             "PLAY_SPOTIFY" -> {
                 val query = extractNaturalMusicQuery(rawLower)
                 val isPlaylist = rawLower.contains("playlist") || rawLower.contains("daftar putar") || rawLower.contains("santai")
@@ -657,4 +669,39 @@ object VoiceCommandParser {
 
     private fun containsAny(text: String, vararg phrases: String): Boolean =
         phrases.any { text.contains(it) }
+
+    private val MEDIA_NOUNS = setOf(
+        "musik", "musiknya", "music", "lagu", "lagunya", "song", "video", "videonya", "youtube", "spotify", "audio", "film", "filmnya"
+    )
+    private val VIDEO_NOUNS = setOf("video", "videonya", "youtube", "film", "filmnya")
+    private val SOUND_NOUNS = setOf("suara", "suaranya", "volume", "volumenya", "mute", "senyap", "senyapkan", "bisukan")
+    private val OFF_VERBS = setOf(
+        "matikan", "matiin", "mati", "stop", "setop", "stopkan", "hentikan", "berhentikan", "berhenti", "jeda", "jedakan",
+        "pause", "tahan", "turn off"
+    )
+    private val ON_VERBS = setOf(
+        "nyalakan", "nyalain", "hidupkan", "idupin", "lanjutkan", "lanjut", "lanjutin", "resume", "play", "putar", "puter",
+        "puterin", "mainkan", "turn on"
+    )
+    private val FILLERS = setOf("tolong", "dong", "ya", "yuk", "dulu", "lagi", "aja", "saja", "sekarang", "the", "please", "rio", "hey", "hai")
+
+    private fun words(text: String) = text.split(' ', ',', '.', '!', '?').filter { it.isNotBlank() }
+    private fun mentionsMedia(text: String) = words(text).any { it in MEDIA_NOUNS }
+    private fun mentionsVideo(text: String) = words(text).any { it in VIDEO_NOUNS }
+    private fun mentionsSound(text: String) = words(text).any { it in SOUND_NOUNS }
+
+    /**
+     * "matikan musik", "stop videonya dulu" -> PAUSE; "nyalakan musik lagi", "lanjutkan video" -> PLAY.
+     * Only short commands made of a verb + media word (+ fillers), so "putar lagu Dewa 19" still searches.
+     */
+    private fun parseMediaOnOff(text: String): VoiceCommand? {
+        val w = words(text)
+        if (w.none { it in MEDIA_NOUNS } || w.any { it in SOUND_NOUNS }) return null
+        val isOff = w.any { it in OFF_VERBS } || text.contains("turn off")
+        val isOn = w.any { it in ON_VERBS } || text.contains("turn on")
+        if (isOff == isOn) return null
+        val rest = w.filter { it !in MEDIA_NOUNS && it !in OFF_VERBS && it !in ON_VERBS && it !in FILLERS && it != "turn" && it != "off" && it != "on" }
+        if (rest.isNotEmpty()) return null
+        return VoiceCommand.MediaControl(if (isOff) MediaAction.PAUSE else MediaAction.PLAY, isVideo = mentionsVideo(text))
+    }
 }

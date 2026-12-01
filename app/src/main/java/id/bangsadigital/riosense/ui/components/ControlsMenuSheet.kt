@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -78,6 +79,9 @@ import id.bangsadigital.riosense.launcher.IconStyler
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import id.bangsadigital.riosense.data.SystemHealthSnapshot
+import id.bangsadigital.riosense.audio.VoiceReplyPolicy
+import id.bangsadigital.riosense.voice.WakeTemplateMatcher
+import id.bangsadigital.riosense.voice.WakeWordSignals
 import id.bangsadigital.riosense.data.SystemHealth
 import id.bangsadigital.riosense.data.BackgroundAppTrimmer
 import id.bangsadigital.riosense.launcher.InstalledAppsRepository
@@ -1549,6 +1553,174 @@ private fun AlarmSettingsView(
         }
         SettingsHairlineDivider()
 
+        // 3b. Spoken answers for voice commands (Android TTS)
+        val voiceReplyOn by VoiceReplyPolicy.enabled.collectAsState()
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 9.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = if (isIdLang) "Jawab dengan suara" else "Answer with voice",
+                color = ObsidianColors.PureSilver,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Medium,
+                modifier = Modifier.weight(1f)
+            )
+            ObsidianToggle(
+                checked = voiceReplyOn,
+                onCheckedChange = { VoiceReplyPolicy.setEnabled(context, it) }
+            )
+        }
+        SettingsHairlineDivider()
+
+        // 3c. "Hey Rio" wake word (offline, off by default)
+        val wakeWordOn by WakeWordSignals.enabled.collectAsState()
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 9.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = if (isIdLang) "Panggil Rio dengan suara" else "Wake Rio by voice",
+                color = ObsidianColors.PureSilver,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Medium,
+                modifier = Modifier.weight(1f)
+            )
+            ObsidianToggle(
+                checked = wakeWordOn,
+                onCheckedChange = { on ->
+                    // First time on: record the driver's own voice right away
+                    if (on && WakeWordSignals.voices.value.isEmpty()) WakeWordSignals.startEnrollment(context)
+                    else WakeWordSignals.setEnabled(context, on)
+                }
+            )
+        }
+        if (wakeWordOn) {
+            val voices by WakeWordSignals.voices.collectAsState()
+            val enrollment by WakeWordSignals.enrollment.collectAsState()
+            val phrase by WakeWordSignals.phrase.collectAsState()
+            var editPhrase by remember { mutableStateOf(false) }
+            var confirmDelete by remember { mutableStateOf<Int?>(null) }
+            val voiceLabel: (Int) -> String = { if (isIdLang) "Suara $it" else "Voice $it" }
+
+            // The one wake phrase everybody records
+            WakeVoiceRow(
+                text = (if (isIdLang) "Kata panggil: " else "Wake phrase: ") + "\"$phrase\"",
+                textColor = ObsidianColors.MutedSilver
+            ) {
+                ObsidianTextAction(
+                    text = if (isIdLang) "Ubah" else "Change",
+                    onClick = { editPhrase = true },
+                    color = ObsidianColors.MutedSilver
+                )
+            }
+            // One row per recorded person: re-record / delete
+            voices.forEach { voice ->
+                WakeVoiceRow(text = voiceLabel(voice), textColor = ObsidianColors.MutedSilver) {
+                    ObsidianTextAction(
+                        text = if (isIdLang) "Rekam ulang" else "Re-record",
+                        onClick = { WakeWordSignals.startEnrollment(context, voice) },
+                        color = ObsidianColors.MutedSilver
+                    )
+                    Spacer(modifier = Modifier.width(14.dp))
+                    ObsidianTextAction(
+                        text = if (isIdLang) "Hapus" else "Delete",
+                        onClick = { confirmDelete = voice },
+                        color = ObsidianColors.CrimsonAlert
+                    )
+                }
+            }
+            when {
+                voices.isEmpty() -> WakeVoiceRow(
+                    text = if (isIdLang) "Rekam suaramu agar Rio mengenali" else "Record your voice so Rio knows it",
+                    textColor = ObsidianColors.AmberCaution
+                ) {
+                    ObsidianTextAction(
+                        text = if (isIdLang) "Rekam" else "Record",
+                        onClick = { WakeWordSignals.startEnrollment(context) },
+                        color = permissionActionColor(false)
+                    )
+                }
+                voices.size < WakeTemplateMatcher.MAX_VOICES -> WakeVoiceRow(
+                    text = if (isIdLang) "Orang lain juga bisa memanggil" else "Let someone else call Rio too",
+                    textColor = ObsidianColors.DimSilver
+                ) {
+                    ObsidianTextAction(
+                        text = if (isIdLang) "Tambah suara" else "Add voice",
+                        onClick = { WakeWordSignals.startEnrollment(context) }
+                    )
+                }
+            }
+
+            enrollment?.let { e ->
+                VoiceEnrollDialog(
+                    enrollment = e,
+                    phrase = phrase,
+                    isIdLang = isIdLang,
+                    onCancel = { WakeWordSignals.cancelEnrollment(context) },
+                    onFinished = { WakeWordSignals.finishEnrollment() }
+                )
+            }
+            confirmDelete?.let { voice ->
+                AlertDialog(
+                    onDismissRequest = { confirmDelete = null },
+                    containerColor = ObsidianColors.ObsidianPanel,
+                    title = {
+                        Text(
+                            text = if (isIdLang) "Hapus \"${voiceLabel(voice)}\"?" else "Delete \"${voiceLabel(voice)}\"?",
+                            color = ObsidianColors.PureSilver,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    },
+                    text = {
+                        Text(
+                            text = if (isIdLang) "Rio tidak akan merespons panggilan dari suara ini lagi."
+                            else "Rio will no longer respond to this voice.",
+                            color = ObsidianColors.MutedSilver,
+                            fontSize = 12.sp
+                        )
+                    },
+                    confirmButton = {
+                        ObsidianTextAction(
+                            text = if (isIdLang) "Hapus" else "Delete",
+                            onClick = {
+                                WakeWordSignals.deleteVoice(context, voice)
+                                confirmDelete = null
+                            },
+                            color = ObsidianColors.CrimsonAlert
+                        )
+                    },
+                    dismissButton = {
+                        ObsidianTextAction(
+                            text = if (isIdLang) "Batal" else "Cancel",
+                            onClick = { confirmDelete = null },
+                            color = ObsidianColors.MutedSilver
+                        )
+                    }
+                )
+            }
+            if (editPhrase) {
+                WakePhraseDialog(
+                    current = phrase,
+                    hasVoices = voices.isNotEmpty(),
+                    isIdLang = isIdLang,
+                    onDismiss = { editPhrase = false },
+                    onSave = {
+                        editPhrase = false
+                        WakeWordSignals.setPhrase(context, it)
+                    }
+                )
+            }
+        }
+        SettingsHairlineDivider()
+
         // 4. Voice Button Style (flat row: Top Bar [default] | Floating AssistiveTouch Glass)
         Row(
             modifier = Modifier
@@ -2637,4 +2809,87 @@ private fun ThresholdSliderItem(
             modifier = Modifier.height(30.dp)
         )
     }
+}
+
+/** Indented sub-row under the "Hai Rio" toggle: a recorded voice or the recording status, plus actions. */
+@Composable
+private fun WakeVoiceRow(
+    text: String,
+    textColor: androidx.compose.ui.graphics.Color,
+    actions: @Composable RowScope.() -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 12.dp, top = 2.dp, bottom = 9.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(text = text, color = textColor, fontSize = 10.sp, modifier = Modifier.weight(1f))
+        Spacer(modifier = Modifier.width(8.dp))
+        actions()
+    }
+}
+
+/** Edit the single wake phrase; warns that existing voices must be recorded again. */
+@Composable
+private fun WakePhraseDialog(
+    current: String,
+    hasVoices: Boolean,
+    isIdLang: Boolean,
+    onDismiss: () -> Unit,
+    onSave: (String) -> Unit
+) {
+    var text by remember { mutableStateOf(current) }
+    val changed = text.trim().isNotEmpty() && text.trim() != current
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = ObsidianColors.ObsidianPanel,
+        title = {
+            Text(
+                text = if (isIdLang) "Kata panggil" else "Wake phrase",
+                color = ObsidianColors.PureSilver,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+        },
+        text = {
+            Column {
+                androidx.compose.material3.OutlinedTextField(
+                    value = text,
+                    onValueChange = { text = it.take(24) },
+                    singleLine = true,
+                    textStyle = androidx.compose.ui.text.TextStyle(color = ObsidianColors.PureSilver, fontSize = 14.sp)
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = if (isIdLang) "Pakai 2–4 suku kata yang jarang diucapkan saat ngobrol, misal \"Hey Rio\"."
+                    else "Use 2–4 syllables you rarely say in conversation, e.g. \"Hey Rio\".",
+                    color = ObsidianColors.MutedSilver,
+                    fontSize = 11.sp
+                )
+                if (hasVoices && changed) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = if (isIdLang) "Semua suara perlu direkam ulang." else "All voices will need to be recorded again.",
+                        color = ObsidianColors.AmberCaution,
+                        fontSize = 11.sp
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            ObsidianTextAction(
+                text = if (isIdLang) "Simpan" else "Save",
+                onClick = { onSave(text) },
+                enabled = changed
+            )
+        },
+        dismissButton = {
+            ObsidianTextAction(
+                text = if (isIdLang) "Batal" else "Cancel",
+                onClick = onDismiss,
+                color = ObsidianColors.MutedSilver
+            )
+        }
+    )
 }

@@ -1879,10 +1879,11 @@ fun BoxScope.AppSpotlightSearchOverlay(
                         items(matches, key = { it.packageName }) { app ->
                             val isPinned = pinnedPackages.contains(app.packageName)
                             val iconStyle by IconStyler.style.collectAsState()
+                            val iconPack by IconStyler.iconPack.collectAsState()
                             val iconBitmap by produceState<ImageBitmap?>(
                                 initialValue = null,
                                 key1 = app.packageName,
-                                key2 = iconStyle
+                                key2 = iconStyle to iconPack
                             ) {
                                 value = withContext(Dispatchers.IO) {
                                     InstalledAppsRepository
@@ -3033,9 +3034,8 @@ fun BoxScope.InAppObsidianDock(
     )
 
     val visiblePinned = remember(settings.pinnedPackages) {
-        val pm = context.packageManager
         settings.pinnedPackages
-            .filter { pkg -> pm.getLaunchIntentForPackage(pkg) != null }
+            .filter { pkg -> InstalledAppsRepository.isAppInstalled(context, pkg) }
             .take(LauncherSettings.MAX_PINNED_APPS)
     }
 
@@ -3259,7 +3259,12 @@ fun BoxScope.InAppObsidianDock(
             val tileCorner = dockSize.tileCornerDp.dp
             val iconCorner = (dockSize.tileCornerDp - 3).coerceAtLeast(6).dp
             val ghostIconStyle by IconStyler.style.collectAsState()
-            val ghostBmp by produceState<ImageBitmap?>(initialValue = null, key1 = ghostPkg, key2 = ghostIconStyle) {
+            val ghostIconPack by IconStyler.iconPack.collectAsState()
+            val ghostBmp by produceState<ImageBitmap?>(
+                initialValue = null,
+                key1 = ghostPkg,
+                key2 = ghostIconStyle to ghostIconPack
+            ) {
                 value = withContext(Dispatchers.IO) {
                     InstalledAppsRepository.getAppIconBitmap(context, ghostPkg, 128)?.asImageBitmap()
                 }
@@ -3479,7 +3484,12 @@ private fun DockPinnedAppTile(
     onEndDrag: () -> Unit
 ) {
     val iconStyle by IconStyler.style.collectAsState()
-    val bmp by produceState<ImageBitmap?>(initialValue = null, key1 = packageName, key2 = iconStyle) {
+    val iconPack by IconStyler.iconPack.collectAsState()
+    val bmp by produceState<ImageBitmap?>(
+        initialValue = null,
+        key1 = packageName,
+        key2 = iconStyle to iconPack
+    ) {
         value = withContext(Dispatchers.IO) {
             InstalledAppsRepository.getAppIconBitmap(context, packageName, 128)?.asImageBitmap()
         }

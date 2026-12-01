@@ -1,5 +1,11 @@
 package id.bangsadigital.riosense.ui.components
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import kotlinx.coroutines.launch
 import android.os.SystemClock
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
@@ -98,13 +104,15 @@ private const val AUTO_COLLAPSE_MS = 6_000L
 private const val TRACK_PEEK_MS = 3_500L
 private const val ALERT_PEEK_MS = 4_000L
 private const val STATUS_VISIBLE_MS = 3_000L
+/** Paused music leaves the island by itself after this long (it comes back when it plays again). */
+private const val PAUSED_MUSIC_AUTO_HIDE_MS = 60_000L
 private val IslandBlack = Color(0xFF000000)
 private val IslandAlertRed = Color(0xFF3A161A)
 
 /** What the island can show. Lower ordinal = higher priority. */
 enum class IslandActivity { CALL, VOICE, ALERT, STATUS, NAVIGATION, MUSIC, SERVICE }
 
-enum class DeviceStatusType { OBD_CONNECTED, OBD_DISCONNECTED, TPMS_ACTIVE, TIRE_SIGNAL_LOST, ODO_SYNCED, STORAGE_LOW, RESTART_SUGGESTED, RAM_OPTIMIZED }
+enum class DeviceStatusType { OBD_CONNECTED, OBD_DISCONNECTED, TPMS_ACTIVE, TIRE_SIGNAL_LOST, TIRE_NOT_DETECTED, ODO_SYNCED, STORAGE_LOW, RESTART_SUGGESTED, RAM_OPTIMIZED }
 
 /** A short-lived hardware status notice (shown ~3 s). [detail]: tire count, tire code or odometer km. */
 data class DeviceStatusEvent(
@@ -114,12 +122,14 @@ data class DeviceStatusEvent(
 ) {
     val isWarning: Boolean
         get() = type == DeviceStatusType.OBD_DISCONNECTED || type == DeviceStatusType.TIRE_SIGNAL_LOST ||
+            type == DeviceStatusType.TIRE_NOT_DETECTED ||
             type == DeviceStatusType.STORAGE_LOW || type == DeviceStatusType.RESTART_SUGGESTED
 
     /** Advisory notices stay a bit longer so they can be read. */
     val visibleMs: Long
         get() = when (type) {
             DeviceStatusType.STORAGE_LOW, DeviceStatusType.RESTART_SUGGESTED -> 8_000L
+            DeviceStatusType.TIRE_NOT_DETECTED -> 6_000L
             else -> 3_000L
         }
 
@@ -128,6 +138,10 @@ data class DeviceStatusEvent(
         DeviceStatusType.OBD_DISCONNECTED -> if (isId) "OBD-II terputus" else "OBD-II disconnected"
         DeviceStatusType.TPMS_ACTIVE -> if (isId) "TPMS aktif · $detail ban" else "TPMS active · $detail tires"
         DeviceStatusType.TIRE_SIGNAL_LOST -> if (isId) "Sensor ban $detail tidak terbaca" else "$detail tire sensor not responding"
+        DeviceStatusType.TIRE_NOT_DETECTED -> {
+            val where = detail.split(',').filter { it.isNotBlank() }.joinToString(", ") { tirePositionName(it, isId) }
+            if (isId) "Sensor ban $where belum terbaca" else "$where tire sensor not detected"
+        }
         DeviceStatusType.ODO_SYNCED -> {
             val km = detail.toIntOrNull()?.let {
                 java.text.NumberFormat.getIntegerInstance(if (isId) java.util.Locale("in", "ID") else java.util.Locale.US).format(it)
@@ -143,6 +157,14 @@ data class DeviceStatusEvent(
     }
 }
 
+private fun tirePositionName(code: String, isId: Boolean): String = when (code) {
+    "FL" -> if (isId) "depan kiri" else "front left"
+    "FR" -> if (isId) "depan kanan" else "front right"
+    "RL" -> if (isId) "belakang kiri" else "rear left"
+    "RR" -> if (isId) "belakang kanan" else "rear right"
+    else -> code
+}
+
 /** Short, localized vehicle alert line for the island. [critical] alerts peek open automatically. */
 data class IslandAlert(val key: String, val text: String, val critical: Boolean)
 
@@ -156,6 +178,13 @@ object IslandSignals {
     var onStopVoice: (() -> Unit)? = null
     var onDismissVoice: (() -> Unit)? = null
     val language = MutableStateFlow(AppLanguage.EN)
+
+    /**
+     * Idle items the driver swiped away (shared by the in-app and the global island). Paused music stays
+     * hidden until it plays again or the track changes; service reminders until the due list changes.
+     */
+    val dismissedMusicKey = MutableStateFlow<String?>(null)
+    val dismissedServiceKey = MutableStateFlow<String?>(null)
 }
 
 fun buildIslandAlerts(t: VehicleTelemetry, isId: Boolean): List<IslandAlert> = buildList {
@@ -276,7 +305,9 @@ fun DynamicIsland(
         val m = maintenance
         if (enabled && showServiceReminders && m != null) m.dueOrOverdueItems(System.currentTimeMillis()) else emptyList()
     }
-    val hasService = dueServices.isNotEmpty()
+    val serviceKey = remember(dueServices) { dueServices.joinToString("|") { it.toString().hashCode().toString() } }
+    val dismissedServiceKey by IslandSignals.dismissedServiceKey.collectAsState()
+    val hasService = dueServices.isNotEmpty() && dismissedServiceKey != serviceKey
     val hasOverdueService = remember(dueServices, maintenance) {
         val m = maintenance
         m != null && dueServices.any {
@@ -284,7 +315,19 @@ fun DynamicIsland(
                 MaintenanceStatus.OVERDUE
         }
     }
-    val hasMusic = musicRunning && !isSourceAppOnScreen(nowPlaying.packageName)
+    // Paused music is "idle": it can be swiped away, and hides by itself after a while
+    val trackKey = "${nowPlaying.packageName}|${nowPlaying.title}|${nowPlaying.artist}"
+    val dismissedMusicKey by IslandSignals.dismissedMusicKey.collectAsState()
+    LaunchedEffect(trackKey, nowPlaying.isPlaying, musicRunning) {
+        if (nowPlaying.isPlaying) {
+            if (IslandSignals.dismissedMusicKey.value != null) IslandSignals.dismissedMusicKey.value = null
+        } else if (musicRunning) {
+            delay(PAUSED_MUSIC_AUTO_HIDE_MS)
+            IslandSignals.dismissedMusicKey.value = trackKey
+        }
+    }
+    val hasMusic = musicRunning && !isSourceAppOnScreen(nowPlaying.packageName) &&
+        !(!nowPlaying.isPlaying && dismissedMusicKey == trackKey)
 
     // Active activities in priority order; iPhone-style: at most two visible (main pill + bubble)
     val activities = listOfNotNull(
@@ -314,7 +357,7 @@ fun DynamicIsland(
     // Voice / an incoming call take over the island: close any expanded card
     LaunchedEffect(hasVoice, isIncomingCall) { if (hasVoice || isIncomingCall) expandedActivity = null }
 
-    LaunchedEffect(hasAlert, hasStatus, hasNav, hasMusic, hasService) {
+    LaunchedEffect(hasCall, hasAlert, hasStatus, hasNav, hasMusic, hasService) {
         if (expandedActivity != null && expandedActivity !in activities) expandedActivity = null
     }
 
@@ -329,7 +372,6 @@ fun DynamicIsland(
 
     // New track -> peek open, but never on top of an active alert
     var lastTrackKey by remember { mutableStateOf<String?>(null) }
-    val trackKey = "${nowPlaying.packageName}|${nowPlaying.title}|${nowPlaying.artist}"
     LaunchedEffect(trackKey, hasMusic) {
         if (!hasMusic) return@LaunchedEffect
         // Only when music owns the main pill (never over an alert or active navigation)
@@ -393,6 +435,22 @@ fun DynamicIsland(
         }
     }
 
+    // Swipe up / left / right to dismiss, only while idle (paused music, service reminder). Anything in
+    // active use (call, voice, alert, status, navigation, playing music) can't be swiped away.
+    val isIdle = activities.isNotEmpty() && !isExpanded && activities.all {
+        (it == IslandActivity.MUSIC && !nowPlaying.isPlaying) || it == IslandActivity.SERVICE
+    }
+    val swipeScope = rememberCoroutineScope()
+    val swipeX = remember { Animatable(0f) }
+    val swipeY = remember { Animatable(0f) }
+    LaunchedEffect(visible) {
+        if (visible) { swipeX.snapTo(0f); swipeY.snapTo(0f) }
+    }
+    fun dismissIdle() {
+        if (IslandActivity.MUSIC in activities) IslandSignals.dismissedMusicKey.value = trackKey
+        if (IslandActivity.SERVICE in activities) IslandSignals.dismissedServiceKey.value = serviceKey
+    }
+
     Box(
         modifier = modifier.then(
             when {
@@ -409,7 +467,56 @@ fun DynamicIsland(
             exit = fadeOut(tween(160)) + scaleOut(targetScale = 0.6f)
         ) {
             // No spacedBy: the gap belongs to the bubble so it shrinks away together with it
-            Row(verticalAlignment = Alignment.Top) {
+            val density = LocalDensity.current
+            Row(
+                verticalAlignment = Alignment.Top,
+                modifier = Modifier
+                    .graphicsLayer {
+                        translationX = swipeX.value
+                        translationY = swipeY.value
+                        val travel = maxOf(kotlin.math.abs(swipeX.value), -swipeY.value * 2f)
+                        alpha = (1f - travel / (220.dp.toPx())).coerceIn(0f, 1f)
+                    }
+                    .pointerInput(isIdle) {
+                        if (!isIdle) return@pointerInput
+                        val dismissDistance = with(density) { 70.dp.toPx() }
+                        detectDragGestures(
+                            onDragEnd = {
+                                val x = swipeX.value
+                                val y = swipeY.value
+                                swipeScope.launch {
+                                    when {
+                                        kotlin.math.abs(x) > dismissDistance -> {
+                                            swipeX.animateTo(if (x > 0) size.width * 1.2f else -size.width * 1.2f, tween(180))
+                                            dismissIdle()
+                                        }
+                                        -y > dismissDistance * 0.6f -> {
+                                            swipeY.animateTo(-size.height * 2f, tween(160))
+                                            dismissIdle()
+                                        }
+                                        else -> {
+                                            launch { swipeX.animateTo(0f, spring(dampingRatio = 0.7f)) }
+                                            swipeY.animateTo(0f, spring(dampingRatio = 0.7f))
+                                        }
+                                    }
+                                }
+                            },
+                            onDragCancel = {
+                                swipeScope.launch {
+                                    launch { swipeX.animateTo(0f, spring(dampingRatio = 0.7f)) }
+                                    swipeY.animateTo(0f, spring(dampingRatio = 0.7f))
+                                }
+                            }
+                        ) { change, drag ->
+                            change.consume()
+                            swipeScope.launch {
+                                swipeX.snapTo(swipeX.value + drag.x)
+                                // Only upwards (down would fight the status bar / notification shade)
+                                swipeY.snapTo((swipeY.value + drag.y).coerceAtMost(0f))
+                            }
+                        }
+                    }
+            ) {
                 AnimatedContent(
                     targetState = (mainActivity ?: IslandActivity.MUSIC) to (isExpanded || isIncomingCall),
                     transitionSpec = {
@@ -533,6 +640,13 @@ fun DynamicIsland(
                         IslandActivity.SERVICE -> ServiceBubble(overdue = hasOverdueService, onClick = bubbleClick)
                         IslandActivity.ALERT -> AlertBubble(onClick = bubbleClick)
                         IslandActivity.STATUS -> StatusBubble(warning = statusEvent?.isWarning == true, onClick = { showStatus = false })
+                        IslandActivity.VOICE -> VoiceBubble(
+                            listening = voice.isListening,
+                            onClick = {
+                                if (voice.isListening) IslandSignals.onStopVoice?.invoke()
+                                else IslandSignals.onDismissVoice?.invoke()
+                            }
+                        )
                         else -> MusicBubble(state = nowPlaying, onClick = bubbleClick)
                     }
                     }
@@ -1192,6 +1306,34 @@ private fun StatusBubble(warning: Boolean, onClick: () -> Unit) {
         contentAlignment = Alignment.Center
     ) {
         if (warning) WarningGlyph() else ResultGlyph(isError = false)
+    }
+}
+
+@Composable
+private fun VoiceBubble(listening: Boolean, onClick: () -> Unit) {
+    val pulse = rememberInfiniteTransition(label = "voiceBubblePulse")
+    val pulseAlpha by pulse.animateFloat(
+        initialValue = 1f,
+        targetValue = 0.25f,
+        animationSpec = infiniteRepeatable(tween(650, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+        label = "voiceBubbleAlpha"
+    )
+    Box(
+        modifier = Modifier
+            .size(34.dp)
+            .shadow(18.dp, CircleShape, ambientColor = Color.Black, spotColor = Color.Black)
+            .clip(CircleShape)
+            .background(IslandBlack)
+            .clickable { onClick() },
+        contentAlignment = Alignment.Center
+    ) {
+        Box(
+            modifier = Modifier
+                .size(9.dp)
+                .graphicsLayer { alpha = if (listening) pulseAlpha else 1f }
+                .clip(CircleShape)
+                .background(if (listening) ObsidianColors.CobaltAccent else ObsidianColors.PureSilver)
+        )
     }
 }
 
