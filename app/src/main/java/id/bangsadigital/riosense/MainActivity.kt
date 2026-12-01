@@ -2,6 +2,11 @@ package id.bangsadigital.riosense
 
 import android.Manifest
 import android.app.PictureInPictureParams
+import id.bangsadigital.riosense.ui.components.BrandSplashOverlay
+import id.bangsadigital.riosense.ui.components.SplashPolicy
+import androidx.compose.ui.Modifier
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.Box
 import android.content.res.Configuration
 import android.content.ComponentCallbacks2
 import android.content.Context
@@ -25,6 +30,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.core.app.ActivityCompat
@@ -81,6 +87,25 @@ class MainActivity : ComponentActivity() {
     private var hasOverlayPermission by mutableStateOf(false)
     private var hasLocationPermission by mutableStateOf(false)
     private var isInPip by mutableStateOf(false)
+    /** Bumped to play the logo splash (cold start not right after boot, or waking from sleep). */
+    private var splashToken by mutableLongStateOf(0L)
+    private var screenOffAtMs = 0L
+    private val screenStateReceiver = object : android.content.BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            when (intent?.action) {
+                Intent.ACTION_SCREEN_OFF -> screenOffAtMs = android.os.SystemClock.elapsedRealtime()
+                Intent.ACTION_SCREEN_ON -> {
+                    val slept = screenOffAtMs > 0L &&
+                        android.os.SystemClock.elapsedRealtime() - screenOffAtMs >= SplashPolicy.MIN_SLEEP_MS
+                    // HU woke from sleep (no reboot -> no HU boot logo): show ours, only if RioSense is on screen
+                    if (slept && SplashPolicy.enabled.value && RioSenseVisibility.isVisible.value) {
+                        splashToken = System.currentTimeMillis()
+                    }
+                    screenOffAtMs = 0L
+                }
+            }
+        }
+    }
 
     companion object {
         const val EXTRA_LAUNCHER_PAGE = "extra_launcher_page"
@@ -168,6 +193,20 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        SplashPolicy.init(applicationContext)
+        // Cold start: skip right after a full HU boot (the HU's own boot logo was just shown -> no double logo)
+        if (savedInstanceState == null && SplashPolicy.enabled.value &&
+            android.os.SystemClock.elapsedRealtime() > SplashPolicy.JUST_BOOTED_MS
+        ) {
+            splashToken = System.currentTimeMillis()
+        }
+        registerReceiver(
+            screenStateReceiver,
+            android.content.IntentFilter().apply {
+                addAction(Intent.ACTION_SCREEN_OFF)
+                addAction(Intent.ACTION_SCREEN_ON)
+            }
+        )
 
         // Initialize repository with persistent local storage (SharedPreferences)
         vehicleRepository = VehicleRepository(applicationContext)
@@ -330,29 +369,32 @@ class MainActivity : ComponentActivity() {
 
             CompositionLocalProvider(LocalAppLanguage provides appLanguage) {
                 RioSenseObsidianTheme {
-                    RioSenseDashboardScreen(
-                        telemetry = telemetry,
-                        repository = vehicleRepository,
-                        voiceUiState = voiceUiState,
-                        voiceNavigation = voiceNavState,
-                        appWidgetController = appWidgetController,
-                        requestedLauncherPage = requestedLauncherPage,
-                        hasOverlayPermission = hasOverlayPermission,
-                        hasLocationPermission = hasLocationPermission,
-                        onRequestOverlayPermission = {
-                            InstalledAppsRepository.openOverlayPermissionSettings(this@MainActivity)
-                        },
-                        onRequestLocationPermission = {
-                            requestLocationPermission(allowSettingsFallback = true)
-                        },
-                        onOpenHomeLauncherSettings = {
-                            InstalledAppsRepository.openHomeLauncherSettings(this@MainActivity)
-                        },
-                        onToggleVoiceListening = { handleMicToggle() },
-                        onDismissVoiceFeedback = { voiceCommandController.dismissFeedback() },
-                        onEnterPipMode = { enterFloatingPipWindow() },
-                        isInPip = isInPip
-                    )
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        RioSenseDashboardScreen(
+                            telemetry = telemetry,
+                            repository = vehicleRepository,
+                            voiceUiState = voiceUiState,
+                            voiceNavigation = voiceNavState,
+                            appWidgetController = appWidgetController,
+                            requestedLauncherPage = requestedLauncherPage,
+                            hasOverlayPermission = hasOverlayPermission,
+                            hasLocationPermission = hasLocationPermission,
+                            onRequestOverlayPermission = {
+                                InstalledAppsRepository.openOverlayPermissionSettings(this@MainActivity)
+                            },
+                            onRequestLocationPermission = {
+                                requestLocationPermission(allowSettingsFallback = true)
+                            },
+                            onOpenHomeLauncherSettings = {
+                                InstalledAppsRepository.openHomeLauncherSettings(this@MainActivity)
+                            },
+                            onToggleVoiceListening = { handleMicToggle() },
+                            onDismissVoiceFeedback = { voiceCommandController.dismissFeedback() },
+                            onEnterPipMode = { enterFloatingPipWindow() },
+                            isInPip = isInPip
+                        )
+                        BrandSplashOverlay(showToken = splashToken)
+                    }
                 }
             }
         }

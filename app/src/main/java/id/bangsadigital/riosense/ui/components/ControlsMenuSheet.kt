@@ -56,6 +56,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
@@ -1655,11 +1656,13 @@ private fun AlarmSettingsView(
                         onClick = { onTopBarBrandLogoChange(logo) }
                     ) {
                         when (logo) {
-                            TopBarBrandLogo.RIOSENSE -> Text(
-                                text = "RioSense",
-                                color = obsidianSegmentTextColor(selected),
-                                fontSize = 10.sp,
-                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+                            // Single-colour tint so the silver wordmark stays readable on the silver "selected" pill
+                            TopBarBrandLogo.RIOSENSE -> Image(
+                                painter = painterResource(id = R.drawable.riosense_wordmark),
+                                contentDescription = "RioSense",
+                                contentScale = ContentScale.Fit,
+                                colorFilter = ColorFilter.tint(obsidianSegmentTextColor(selected)),
+                                modifier = Modifier.height(10.dp)
                             )
 
                             TopBarBrandLogo.KIA_CLASSIC -> Image(
@@ -1681,6 +1684,29 @@ private fun AlarmSettingsView(
                     }
                 }
             }
+        }
+        SettingsHairlineDivider()
+
+        // 7b. RioSense logo splash on wake (smart: skipped after a full HU boot)
+        val splashOn by SplashPolicy.enabled.collectAsState()
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 9.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = if (isIdLang) "Logo saat menyala" else "Logo on wake",
+                color = ObsidianColors.PureSilver,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Medium,
+                modifier = Modifier.weight(1f)
+            )
+            ObsidianToggle(
+                checked = splashOn,
+                onCheckedChange = { SplashPolicy.setEnabled(context, it) }
+            )
         }
         SettingsHairlineDivider()
 

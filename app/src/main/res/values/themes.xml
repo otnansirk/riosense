@@ -3,7 +3,7 @@
     <style name="Theme.RioSense" parent="android:Theme.Material.NoActionBar">
         <item name="android:statusBarColor">#08090C</item>
         <item name="android:navigationBarColor">#08090C</item>
-        <item name="android:windowBackground">#08090C</item>
+        <item name="android:windowBackground">#050507</item>
         <item name="android:windowFullscreen">true</item>
     </style>
 </resources>

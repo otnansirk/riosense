@@ -2449,12 +2449,11 @@ private fun TopObsidianBar(
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             when (telemetry.topBarBrandLogo) {
-                TopBarBrandLogo.RIOSENSE -> Text(
-                    text = "RioSense",
-                    color = ObsidianColors.PureSilver,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    letterSpacing = 0.5.sp
+                TopBarBrandLogo.RIOSENSE -> Image(
+                    painter = painterResource(id = R.drawable.riosense_wordmark),
+                    contentDescription = "RioSense",
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier.height(16.dp)
                 )
 
                 TopBarBrandLogo.KIA_CLASSIC -> Image(
