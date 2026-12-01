@@ -118,10 +118,10 @@ object VoiceCommandParser {
         if (containsAny(text, "volume turun", "turunkan volume", "kecilkan volume", "volume down", "turn down", "quieter", "kurangi volume", "pelankan suara", "pelankan volume")) {
             return VoiceCommand.VolumeControl(VolumeAction.DOWN)
         }
-        if (containsAny(text, "unmute", "nyalakan suara", "hidupkan suara", "aktifkan suara", "bunyikan lagi", "nyalakan volume", "hidupkan volume")) {
+        if (!text.contains("alarm") && containsAny(text, "unmute", "nyalakan suara", "hidupkan suara", "aktifkan suara", "bunyikan lagi", "nyalakan volume", "hidupkan volume")) {
             return VoiceCommand.VolumeControl(VolumeAction.UNMUTE)
         }
-        if (containsAny(text, "mute", "matikan suara", "matikan volume", "senyapkan", "bisukan")) {
+        if (!text.contains("alarm") && containsAny(text, "mute", "matikan suara", "matikan volume", "senyapkan", "bisukan")) {
             return VoiceCommand.VolumeControl(VolumeAction.MUTE)
         }
 
@@ -531,8 +531,10 @@ object VoiceCommandParser {
         val explicitMusicContext = preferredApp != MusicAppPreference.AUTO ||
             text.contains("musik") || text.contains("music") ||
             text.contains("lagu") || text.contains("song") || isPlaylist
+        // Bare "putar dewa 19 pangeran" = a song. Only skip phrases that clearly mean something else.
         if (!explicitMusicContext && (matchedTrigger == "play " || matchedTrigger == "putar ")) {
-            return null
+            val first = after.substringBefore(' ')
+            if (first in NOT_A_SONG_FIRST_WORDS) return null
         }
 
         return VoiceCommand.PlayMusic(
@@ -670,6 +672,12 @@ object VoiceCommandParser {
     private fun containsAny(text: String, vararg phrases: String): Boolean =
         phrases.any { text.contains(it) }
 
+    /** "putar balik", "putar video ...", "play radio" etc. are not song requests. */
+    private val NOT_A_SONG_FIRST_WORDS = setOf(
+        "balik", "arah", "kanan", "kiri", "ke", "video", "videonya", "film", "youtube", "radio", "volume", "suara",
+        "lagi", "dulu", "aja", "saja", "sekarang"
+    )
+
     private val MEDIA_NOUNS = setOf(
         "musik", "musiknya", "music", "lagu", "lagunya", "song", "video", "videonya", "youtube", "spotify", "audio", "film", "filmnya"
     )
@@ -700,6 +708,8 @@ object VoiceCommandParser {
         val isOff = w.any { it in OFF_VERBS } || text.contains("turn off")
         val isOn = w.any { it in ON_VERBS } || text.contains("turn on")
         if (isOff == isOn) return null
+        // "putar spotify" / "play youtube" keep opening the app (handled further down)
+        if (isOn && w.any { it == "spotify" || it == "youtube" }) return null
         val rest = w.filter { it !in MEDIA_NOUNS && it !in OFF_VERBS && it !in ON_VERBS && it !in FILLERS && it != "turn" && it != "off" && it != "on" }
         if (rest.isNotEmpty()) return null
         return VoiceCommand.MediaControl(if (isOff) MediaAction.PAUSE else MediaAction.PLAY, isVideo = mentionsVideo(text))

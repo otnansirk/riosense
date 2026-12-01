@@ -564,6 +564,9 @@ class MainActivity : ComponentActivity() {
             semanticNluEngine.markActive(lifecycleScope)
             val parsed = VoiceCommandParser.parseHybrid(transcript, semanticNluEngine)
             val command = parsed.command
+            if (BuildConfig.DEBUG) {
+                android.util.Log.d("RioSenseVoice", "heard=\"$transcript\" -> $command (ai=${parsed.matchedByAi}, conf=${parsed.confidence})")
+            }
             val lang = vehicleRepository.appLanguage.value
             val now = System.currentTimeMillis()
 

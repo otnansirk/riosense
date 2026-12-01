@@ -44,6 +44,7 @@ android {
 
     buildFeatures {
         compose = true
+        buildConfig = true // BuildConfig.DEBUG gates diagnostic logs (voice transcripts stay out of release logcat)
     }
 
     composeOptions {

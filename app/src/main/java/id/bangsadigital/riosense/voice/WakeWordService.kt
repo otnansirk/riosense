@@ -274,7 +274,10 @@ class WakeWordService : Service() {
         return if (others.isNotEmpty()) "otherRecorder(source=${others.first().clientAudioSource})" else null
     }
 
-    private fun log(msg: String) = android.util.Log.i("RioSenseWakeWord", msg)
+    /** Diagnostics for tuning the match threshold: debug builds only. */
+    private fun log(msg: String) {
+        if (id.bangsadigital.riosense.BuildConfig.DEBUG) android.util.Log.d("RioSenseWakeWord", msg)
+    }
 
     private fun listenLoop() {
         val audioManager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
