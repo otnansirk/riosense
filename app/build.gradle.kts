@@ -13,6 +13,11 @@ android {
         targetSdk = 34
         versionCode = 1
         versionName = "1.0.0-obsidian"
+        // Head units (and phones used for testing) are ARM. Dropping x86/x86_64 removes ~45 MB of unused
+        // native libraries.
+        ndk {
+            abiFilters += listOf("arm64-v8a", "armeabi-v7a")
+        }
     }
 
     buildTypes {
@@ -49,6 +54,10 @@ android {
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
         }
+        // Head units are ARM: drop x86 native libs (also avoids the duplicate x86 libonnxruntime.so)
+        jniLibs {
+            excludes += listOf("lib/x86/**", "lib/x86_64/**")
+        }
     }
 
     androidResources {
@@ -73,4 +82,5 @@ dependencies {
 
     // On-device Offline Semantic AI (ONNX Runtime Android)
     implementation("com.microsoft.onnxruntime:onnxruntime-android:1.19.2")
+
 }

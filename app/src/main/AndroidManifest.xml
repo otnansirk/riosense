@@ -11,6 +11,8 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <!-- Microphone permission for RioSense Voice Command -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- "Hey Rio" wake word: microphone foreground service (Android 14+) -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
     <!-- Network state & Internet permissions for Online/Offline Voice Auto-Switch & Dark Map Tiles -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.INTERNET" />
@@ -127,6 +129,11 @@
         </service>
 
         <!-- Zero-polling MediaSession Bridge for live Spotify / YouTube Music metadata & art -->
+        <service
+            android:name=".voice.WakeWordService"
+            android:exported="false"
+            android:foregroundServiceType="microphone" />
+
         <service
             android:name=".launcher.RioSenseMediaListenerService"
             android:exported="true"
