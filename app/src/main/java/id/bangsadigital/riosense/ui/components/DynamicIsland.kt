@@ -104,8 +104,8 @@ private const val AUTO_COLLAPSE_MS = 6_000L
 private const val TRACK_PEEK_MS = 3_500L
 private const val ALERT_PEEK_MS = 4_000L
 private const val STATUS_VISIBLE_MS = 3_000L
-/** Paused music leaves the island by itself after this long (it comes back when it plays again). */
-private const val PAUSED_MUSIC_AUTO_HIDE_MS = 60_000L
+/** An idle island (paused music, service reminder) flies up by itself after this long without use. */
+private const val IDLE_AUTO_HIDE_MS = 60_000L
 private val IslandBlack = Color(0xFF000000)
 private val IslandAlertRed = Color(0xFF3A161A)
 
@@ -315,16 +315,11 @@ fun DynamicIsland(
                 MaintenanceStatus.OVERDUE
         }
     }
-    // Paused music is "idle": it can be swiped away, and hides by itself after a while
+    // Paused music is "idle": swiped away by hand or automatically (see IDLE_AUTO_HIDE_MS); playing again brings it back
     val trackKey = "${nowPlaying.packageName}|${nowPlaying.title}|${nowPlaying.artist}"
     val dismissedMusicKey by IslandSignals.dismissedMusicKey.collectAsState()
-    LaunchedEffect(trackKey, nowPlaying.isPlaying, musicRunning) {
-        if (nowPlaying.isPlaying) {
-            if (IslandSignals.dismissedMusicKey.value != null) IslandSignals.dismissedMusicKey.value = null
-        } else if (musicRunning) {
-            delay(PAUSED_MUSIC_AUTO_HIDE_MS)
-            IslandSignals.dismissedMusicKey.value = trackKey
-        }
+    LaunchedEffect(nowPlaying.isPlaying) {
+        if (nowPlaying.isPlaying && IslandSignals.dismissedMusicKey.value != null) IslandSignals.dismissedMusicKey.value = null
     }
     val hasMusic = musicRunning && !isSourceAppOnScreen(nowPlaying.packageName) &&
         !(!nowPlaying.isPlaying && dismissedMusicKey == trackKey)
@@ -451,6 +446,18 @@ fun DynamicIsland(
     fun dismissIdle() {
         if (IslandActivity.MUSIC in activities) IslandSignals.dismissedMusicKey.value = trackKey
         if (IslandActivity.SERVICE in activities) IslandSignals.dismissedServiceKey.value = serviceKey
+    }
+    // Idle for a minute (paused music, a service reminder; not touched): fly up by itself, like a swipe
+    LaunchedEffect(isIdle, visible, trackKey, serviceKey, lastInteractionMs) {
+        if (!isIdle || !visible || swipeGone) return@LaunchedEffect
+        delay(IDLE_AUTO_HIDE_MS)
+        val density = context.resources.displayMetrics.density
+        val fromY = swipeY
+        androidx.compose.animation.core.animate(0f, 1f, animationSpec = tween(320, easing = FastOutSlowInEasing)) { t, _ ->
+            swipeY = fromY + (-90f * density - fromY) * t
+        }
+        swipeGone = true
+        dismissIdle()
     }
 
     Box(
