@@ -1,6 +1,6 @@
 package id.bangsadigital.riosense.ui.components
 
-import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.input.pointer.pointerInput
@@ -440,11 +440,13 @@ fun DynamicIsland(
     val isIdle = activities.isNotEmpty() && !isExpanded && activities.all {
         (it == IslandActivity.MUSIC && !nowPlaying.isPlaying) || it == IslandActivity.SERVICE
     }
+    // Plain float state (no coroutine per drag event): the pill follows the finger on the very same frame
     val swipeScope = rememberCoroutineScope()
-    val swipeX = remember { Animatable(0f) }
-    val swipeY = remember { Animatable(0f) }
+    var swipeX by remember { mutableFloatStateOf(0f) }
+    var swipeY by remember { mutableFloatStateOf(0f) }
+    var swipeGone by remember { mutableStateOf(false) } // flown away; stays invisible until shown again
     LaunchedEffect(visible) {
-        if (visible) { swipeX.snapTo(0f); swipeY.snapTo(0f) }
+        if (visible) { swipeX = 0f; swipeY = 0f; swipeGone = false }
     }
     fun dismissIdle() {
         if (IslandActivity.MUSIC in activities) IslandSignals.dismissedMusicKey.value = trackKey
@@ -472,47 +474,82 @@ fun DynamicIsland(
                 verticalAlignment = Alignment.Top,
                 modifier = Modifier
                     .graphicsLayer {
-                        translationX = swipeX.value
-                        translationY = swipeY.value
-                        val travel = maxOf(kotlin.math.abs(swipeX.value), -swipeY.value * 2f)
-                        alpha = (1f - travel / (220.dp.toPx())).coerceIn(0f, 1f)
+                        translationX = swipeX
+                        translationY = swipeY
+                        // Fade + shrink a little with the distance, fully gone well before the window edge
+                        val fadeDistance = 130.dp.toPx()
+                        val travel = maxOf(kotlin.math.abs(swipeX), -swipeY * 1.8f)
+                        val progress = (travel / fadeDistance).coerceIn(0f, 1f)
+                        alpha = if (swipeGone) 0f else 1f - progress
+                        val scale = 1f - 0.12f * progress
+                        scaleX = scale
+                        scaleY = scale
                     }
                     .pointerInput(isIdle) {
                         if (!isIdle) return@pointerInput
-                        val dismissDistance = with(density) { 70.dp.toPx() }
+                        val dismissDistance = with(density) { 64.dp.toPx() }
+                        val flingVelocity = with(density) { 700.dp.toPx() }
+                        val flyDistance = with(density) { 150.dp.toPx() }
+                        val tracker = androidx.compose.ui.input.pointer.util.VelocityTracker()
+                        var horizontal: Boolean? = null // axis locked after the first movement
+
+                        fun settleBack() {
+                            swipeScope.launch {
+                                val fromX = swipeX
+                                val fromY = swipeY
+                                androidx.compose.animation.core.animate(
+                                    1f, 0f, animationSpec = spring(dampingRatio = 0.72f, stiffness = 500f)
+                                ) { v, _ -> swipeX = fromX * v; swipeY = fromY * v }
+                            }
+                        }
+
                         detectDragGestures(
+                            onDragStart = {
+                                tracker.resetTracking()
+                                horizontal = null
+                            },
                             onDragEnd = {
-                                val x = swipeX.value
-                                val y = swipeY.value
-                                swipeScope.launch {
-                                    when {
-                                        kotlin.math.abs(x) > dismissDistance -> {
-                                            swipeX.animateTo(if (x > 0) size.width * 1.2f else -size.width * 1.2f, tween(180))
-                                            dismissIdle()
+                                val velocity = tracker.calculateVelocity()
+                                val isHorizontal = horizontal ?: true
+                                val toX: Float
+                                val toY: Float
+                                val dismiss = if (isHorizontal) {
+                                    val dir = if (swipeX + velocity.x * 0.1f >= 0f) 1f else -1f
+                                    toX = dir * flyDistance
+                                    toY = swipeY
+                                    kotlin.math.abs(swipeX) > dismissDistance || kotlin.math.abs(velocity.x) > flingVelocity
+                                } else {
+                                    toX = swipeX
+                                    toY = -flyDistance * 0.6f
+                                    -swipeY > dismissDistance * 0.5f || -velocity.y > flingVelocity
+                                }
+                                if (!dismiss) {
+                                    settleBack()
+                                } else {
+                                    swipeScope.launch {
+                                        val fromX = swipeX
+                                        val fromY = swipeY
+                                        androidx.compose.animation.core.animate(
+                                            0f, 1f, animationSpec = tween(200, easing = LinearOutSlowInEasing)
+                                        ) { t, _ ->
+                                            swipeX = fromX + (toX - fromX) * t
+                                            swipeY = fromY + (toY - fromY) * t
                                         }
-                                        -y > dismissDistance * 0.6f -> {
-                                            swipeY.animateTo(-size.height * 2f, tween(160))
-                                            dismissIdle()
-                                        }
-                                        else -> {
-                                            launch { swipeX.animateTo(0f, spring(dampingRatio = 0.7f)) }
-                                            swipeY.animateTo(0f, spring(dampingRatio = 0.7f))
-                                        }
+                                        swipeGone = true
+                                        dismissIdle()
                                     }
                                 }
                             },
-                            onDragCancel = {
-                                swipeScope.launch {
-                                    launch { swipeX.animateTo(0f, spring(dampingRatio = 0.7f)) }
-                                    swipeY.animateTo(0f, spring(dampingRatio = 0.7f))
-                                }
-                            }
+                            onDragCancel = { settleBack() }
                         ) { change, drag ->
                             change.consume()
-                            swipeScope.launch {
-                                swipeX.snapTo(swipeX.value + drag.x)
-                                // Only upwards (down would fight the status bar / notification shade)
-                                swipeY.snapTo((swipeY.value + drag.y).coerceAtMost(0f))
+                            tracker.addPosition(change.uptimeMillis, change.position)
+                            if (horizontal == null) horizontal = kotlin.math.abs(drag.x) >= kotlin.math.abs(drag.y)
+                            if (horizontal == true) {
+                                swipeX += drag.x
+                            } else {
+                                // Only upwards (down would fight the notification shade)
+                                swipeY = (swipeY + drag.y).coerceAtMost(0f)
                             }
                         }
                     }
