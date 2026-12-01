@@ -54,7 +54,6 @@ import kotlin.math.sin
 @Composable
 fun VoiceEnrollDialog(
     enrollment: WakeWordSignals.Enrollment,
-    phrase: String,
     isIdLang: Boolean,
     onCancel: () -> Unit,
     onFinished: () -> Unit
@@ -101,15 +100,18 @@ fun VoiceEnrollDialog(
             verticalArrangement = Arrangement.Center
         ) {
             Text(
-                text = if (isIdLang) "Ucapkan" else "Say",
-                color = ObsidianColors.MutedSilver,
-                fontSize = 11.sp
-            )
-            Text(
-                text = "\"$phrase\"",
+                text = if (isIdLang) "Ucapkan kata panggil ${enrollment.needed}×" else "Say your wake phrase ${enrollment.needed}×",
                 color = ObsidianColors.PureSilver,
-                fontSize = 20.sp,
+                fontSize = 17.sp,
                 fontWeight = FontWeight.SemiBold,
+                textAlign = TextAlign.Center
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = if (isIdLang) "Bebas pakai kata apa saja, misal \"Hey Rio\" (2–4 suku kata)"
+                else "Use any 2–4 syllable phrase you like, e.g. \"Hey Rio\"",
+                color = ObsidianColors.MutedSilver,
+                fontSize = 11.sp,
                 textAlign = TextAlign.Center
             )
             Spacer(modifier = Modifier.height(16.dp))

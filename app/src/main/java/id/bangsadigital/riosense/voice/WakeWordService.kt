@@ -48,12 +48,6 @@ object WakeWordSignals {
     private val _voices = MutableStateFlow<List<Int>>(emptyList())
     val voices: StateFlow<List<Int>> = _voices.asStateFlow()
 
-    /** The phrase everyone records (one for all voices), shown in the recording modal. */
-    private const val KEY_PHRASE = "wake_word_phrase"
-    const val DEFAULT_PHRASE = "Hey Rio"
-    private val _phrase = MutableStateFlow(DEFAULT_PHRASE)
-    val phrase: StateFlow<String> = _phrase.asStateFlow()
-
     /** Live mic loudness 0..1 while recording a voice (drives the modal animation). */
     private val _micLevel = MutableStateFlow(0f)
     val micLevel: StateFlow<Float> = _micLevel.asStateFlow()
@@ -80,21 +74,6 @@ object WakeWordSignals {
     fun init(context: Context) {
         _enabled.value = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY_ENABLED, false)
         refreshVoices(context)
-        _phrase.value = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            .getString(KEY_PHRASE, null)?.takeIf { it.isNotBlank() } ?: DEFAULT_PHRASE
-    }
-
-    /** Changing the phrase drops the recorded voices (they said the old phrase). */
-    fun setPhrase(context: Context, value: String) {
-        val clean = value.trim().replace(Regex("\\s+"), " ").ifBlank { DEFAULT_PHRASE }
-        if (clean == _phrase.value) return
-        _phrase.value = clean
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY_PHRASE, clean).apply()
-        cancelEnrollment(context)
-        _voices.value.forEach { deleteVoice(context, it) }
-        if (_enabled.value && WakeWordService.isRunning) {
-            WakeWordService.start(context)
-        }
     }
 
     /** Record a voice: [voice] = re-record that person, null = add a new person. Turns the wake word on. */
@@ -231,7 +210,7 @@ class WakeWordService : Service() {
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             nm.createNotificationChannel(
-                NotificationChannel(CHANNEL_ID, "RioSense \"Hai Rio\"", NotificationManager.IMPORTANCE_MIN).apply {
+                NotificationChannel(CHANNEL_ID, "RioSense Panggil Suara", NotificationManager.IMPORTANCE_MIN).apply {
                     setShowBadge(false)
                 }
             )
@@ -246,7 +225,7 @@ class WakeWordService : Service() {
             @Suppress("DEPRECATION") Notification.Builder(this)
         })
             .setSmallIcon(R.drawable.ic_launcher_monochrome)
-            .setContentTitle("\"${WakeWordSignals.phrase.value}\" aktif")
+            .setContentTitle("Panggil suara aktif")
             .setContentText("Mendengarkan kata panggil secara offline")
             .setContentIntent(pi)
             .setOngoing(true)

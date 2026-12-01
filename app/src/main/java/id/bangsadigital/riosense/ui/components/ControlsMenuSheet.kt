@@ -41,6 +41,7 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.ImageBitmap
@@ -51,6 +52,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -77,6 +79,8 @@ import id.bangsadigital.riosense.launcher.IconPackManager
 import id.bangsadigital.riosense.launcher.IconStyle
 import id.bangsadigital.riosense.launcher.IconStyler
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import id.bangsadigital.riosense.data.SystemHealthSnapshot
 import id.bangsadigital.riosense.audio.VoiceReplyPolicy
@@ -1604,28 +1608,48 @@ private fun AlarmSettingsView(
         if (wakeWordOn) {
             val voices by WakeWordSignals.voices.collectAsState()
             val enrollment by WakeWordSignals.enrollment.collectAsState()
-            val phrase by WakeWordSignals.phrase.collectAsState()
-            var editPhrase by remember { mutableStateOf(false) }
             var confirmDelete by remember { mutableStateOf<Int?>(null) }
+            val previewScope = rememberCoroutineScope()
+            var playingVoice by remember { mutableStateOf<Int?>(null) }
+            var previewJob by remember { mutableStateOf<Job?>(null) }
+            fun stopPreview() {
+                previewJob?.cancel()
+                previewJob = null
+                playingVoice = null
+            }
+            DisposableEffect(Unit) { onDispose { stopPreview() } }
             val voiceLabel: (Int) -> String = { if (isIdLang) "Suara $it" else "Voice $it" }
 
-            // The one wake phrase everybody records
-            WakeVoiceRow(
-                text = (if (isIdLang) "Kata panggil: " else "Wake phrase: ") + "\"$phrase\"",
-                textColor = ObsidianColors.MutedSilver
-            ) {
-                ObsidianTextAction(
-                    text = if (isIdLang) "Ubah" else "Change",
-                    onClick = { editPhrase = true },
-                    color = ObsidianColors.MutedSilver
-                )
-            }
-            // One row per recorded person: re-record / delete
+            // One row per recorded person: play preview / re-record / delete
             voices.forEach { voice ->
+                val isPlaying = playingVoice == voice
                 WakeVoiceRow(text = voiceLabel(voice), textColor = ObsidianColors.MutedSilver) {
                     ObsidianTextAction(
+                        text = if (isPlaying) "Stop" else if (isIdLang) "Putar" else "Play",
+                        onClick = {
+                            if (isPlaying) {
+                                stopPreview()
+                            } else {
+                                stopPreview()
+                                playingVoice = voice
+                                previewJob = previewScope.launch {
+                                    try {
+                                        WakeTemplateMatcher.playPreview(context, voice)
+                                    } finally {
+                                        if (playingVoice == voice) playingVoice = null
+                                    }
+                                }
+                            }
+                        },
+                        color = if (isPlaying) ObsidianColors.EmeraldNominal else ObsidianColors.ChampagneAccent
+                    )
+                    Spacer(modifier = Modifier.width(14.dp))
+                    ObsidianTextAction(
                         text = if (isIdLang) "Rekam ulang" else "Re-record",
-                        onClick = { WakeWordSignals.startEnrollment(context, voice) },
+                        onClick = {
+                            stopPreview()
+                            WakeWordSignals.startEnrollment(context, voice)
+                        },
                         color = ObsidianColors.MutedSilver
                     )
                     Spacer(modifier = Modifier.width(14.dp))
@@ -1661,7 +1685,6 @@ private fun AlarmSettingsView(
             enrollment?.let { e ->
                 VoiceEnrollDialog(
                     enrollment = e,
-                    phrase = phrase,
                     isIdLang = isIdLang,
                     onCancel = { WakeWordSignals.cancelEnrollment(context) },
                     onFinished = { WakeWordSignals.finishEnrollment() }
@@ -1691,6 +1714,7 @@ private fun AlarmSettingsView(
                         ObsidianTextAction(
                             text = if (isIdLang) "Hapus" else "Delete",
                             onClick = {
+                                stopPreview()
                                 WakeWordSignals.deleteVoice(context, voice)
                                 confirmDelete = null
                             },
@@ -1703,18 +1727,6 @@ private fun AlarmSettingsView(
                             onClick = { confirmDelete = null },
                             color = ObsidianColors.MutedSilver
                         )
-                    }
-                )
-            }
-            if (editPhrase) {
-                WakePhraseDialog(
-                    current = phrase,
-                    hasVoices = voices.isNotEmpty(),
-                    isIdLang = isIdLang,
-                    onDismiss = { editPhrase = false },
-                    onSave = {
-                        editPhrase = false
-                        WakeWordSignals.setPhrase(context, it)
                     }
                 )
             }
@@ -2828,68 +2840,4 @@ private fun WakeVoiceRow(
         Spacer(modifier = Modifier.width(8.dp))
         actions()
     }
-}
-
-/** Edit the single wake phrase; warns that existing voices must be recorded again. */
-@Composable
-private fun WakePhraseDialog(
-    current: String,
-    hasVoices: Boolean,
-    isIdLang: Boolean,
-    onDismiss: () -> Unit,
-    onSave: (String) -> Unit
-) {
-    var text by remember { mutableStateOf(current) }
-    val changed = text.trim().isNotEmpty() && text.trim() != current
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = ObsidianColors.ObsidianPanel,
-        title = {
-            Text(
-                text = if (isIdLang) "Kata panggil" else "Wake phrase",
-                color = ObsidianColors.PureSilver,
-                fontSize = 14.sp,
-                fontWeight = FontWeight.SemiBold
-            )
-        },
-        text = {
-            Column {
-                androidx.compose.material3.OutlinedTextField(
-                    value = text,
-                    onValueChange = { text = it.take(24) },
-                    singleLine = true,
-                    textStyle = androidx.compose.ui.text.TextStyle(color = ObsidianColors.PureSilver, fontSize = 14.sp)
-                )
-                Spacer(modifier = Modifier.height(8.dp))
-                Text(
-                    text = if (isIdLang) "Pakai 2–4 suku kata yang jarang diucapkan saat ngobrol, misal \"Hey Rio\"."
-                    else "Use 2–4 syllables you rarely say in conversation, e.g. \"Hey Rio\".",
-                    color = ObsidianColors.MutedSilver,
-                    fontSize = 11.sp
-                )
-                if (hasVoices && changed) {
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Text(
-                        text = if (isIdLang) "Semua suara perlu direkam ulang." else "All voices will need to be recorded again.",
-                        color = ObsidianColors.AmberCaution,
-                        fontSize = 11.sp
-                    )
-                }
-            }
-        },
-        confirmButton = {
-            ObsidianTextAction(
-                text = if (isIdLang) "Simpan" else "Save",
-                onClick = { onSave(text) },
-                enabled = changed
-            )
-        },
-        dismissButton = {
-            ObsidianTextAction(
-                text = if (isIdLang) "Batal" else "Cancel",
-                onClick = onDismiss,
-                color = ObsidianColors.MutedSilver
-            )
-        }
-    )
 }

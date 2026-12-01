@@ -1,15 +1,25 @@
 package id.bangsadigital.riosense.voice
 
 import android.content.Context
+import android.media.AudioAttributes
+import android.media.AudioFormat
+import android.media.AudioTrack
+import android.os.SystemClock
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.ln
 import kotlin.math.log10
 import kotlin.math.min
 import kotlin.math.pow
+import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
 /**
@@ -74,6 +84,82 @@ object WakeTemplateMatcher {
         val bb = ByteBuffer.allocate(pcm.size * 2).order(ByteOrder.LITTLE_ENDIAN)
         pcm.forEach { bb.putShort(it) }
         File(d, "v${voice}_t$index.pcm").writeBytes(bb.array())
+    }
+
+    private val previewSeq = AtomicLong(0L)
+
+    fun loadSamplePcm(context: Context, voice: Int): ShortArray? {
+        val d = dir(context)
+        val file = File(d, "v${voice}_t0.pcm").takeIf { it.exists() }
+            ?: d.listFiles { f -> NAME.matchEntire(f.name)?.groupValues?.get(1)?.toInt() == voice }
+                ?.minByOrNull { it.name }
+            ?: return null
+        return runCatching {
+            val sb = ByteBuffer.wrap(file.readBytes()).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
+            ShortArray(sb.remaining()).also { sb.get(it) }
+        }.getOrNull()
+    }
+
+    /** Plays the first recorded sample of [voice] while pausing wake-word listening so echo doesn't trigger it. */
+    suspend fun playPreview(context: Context, voice: Int) = withContext(Dispatchers.IO) {
+        val raw = loadSamplePcm(context, voice)?.takeIf { it.isNotEmpty() } ?: return@withContext
+        val peak = raw.maxOf { s ->
+            val v = kotlin.math.abs(s.toInt())
+            if (v > Short.MAX_VALUE) Short.MAX_VALUE.toInt() else v
+        }
+        val pcm = if (peak in 1..20_000) {
+            val gain = minOf(24_000f / peak, 3.0f)
+            ShortArray(raw.size) { i ->
+                (raw[i] * gain).roundToInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
+            }
+        } else {
+            raw
+        }
+
+        val token = previewSeq.incrementAndGet()
+        WakeWordSignals.pausedByRioSense = true
+
+        val minBuf = AudioTrack.getMinBufferSize(
+            SAMPLE_RATE,
+            AudioFormat.CHANNEL_OUT_MONO,
+            AudioFormat.ENCODING_PCM_16BIT
+        ).coerceAtLeast(4096)
+
+        val track = AudioTrack.Builder()
+            .setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_MEDIA)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                    .build()
+            )
+            .setAudioFormat(
+                AudioFormat.Builder()
+                    .setSampleRate(SAMPLE_RATE)
+                    .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                    .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                    .build()
+            )
+            .setBufferSizeInBytes(maxOf(minBuf, 4096))
+            .setTransferMode(AudioTrack.MODE_STREAM)
+            .build()
+
+        try {
+            val durationMs = (pcm.size * 1000L) / SAMPLE_RATE
+            val startMs = SystemClock.elapsedRealtime()
+            track.play()
+            track.write(pcm, 0, pcm.size, AudioTrack.WRITE_BLOCKING)
+            val remainingMs = (durationMs + 180L) - (SystemClock.elapsedRealtime() - startMs)
+            if (remainingMs > 0L) delay(remainingMs)
+        } finally {
+            runCatching { track.stop() }
+            runCatching { track.release() }
+            withContext(NonCancellable) {
+                delay(250L)
+                if (previewSeq.get() == token) {
+                    WakeWordSignals.pausedByRioSense = false
+                }
+            }
+        }
     }
 
     /** Features of every complete voice's samples (empty if none recorded yet). */
