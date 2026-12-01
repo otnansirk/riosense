@@ -23,8 +23,9 @@ elif [ -n "$1" ] && [ -n "$2" ]; then
   echo "✅ Pairing selesai! Sekarang jalankan: ./run-on-phone.sh <IP:PORT_UTAMA_DI_HALAMAN_WIRELESS_DEBUGGING>"
   exit 0
 elif [ -n "$1" ]; then
-  echo "📡 Menyambungkan Wireless ADB ke $1..."
-  "$ADB" connect "$1"
+  TARGET_ARG="$1"
+  echo "📡 Menyambungkan Wireless ADB ke $TARGET_ARG..."
+  "$ADB" connect "$TARGET_ARG" || true
 fi
 
 echo "🔍 Mengecek koneksi HP Android..."
@@ -35,6 +36,9 @@ if ! echo "$DEVICES_OUT" | grep -qE $'\tdevice$'; then
   "$ADB" kill-server >/dev/null 2>&1 || true
   "$ADB" start-server >/dev/null 2>&1 || true
   sleep 1
+  if [ -n "$TARGET_ARG" ]; then
+    "$ADB" connect "$TARGET_ARG" >/dev/null 2>&1 || true
+  fi
   DEVICES_OUT=$("$ADB" devices)
 fi
 
@@ -57,13 +61,35 @@ if ! echo "$DEVICES_OUT" | grep -qE $'\tdevice$'; then
   exit 1
 fi
 
+if [ -n "$TARGET_ARG" ] && echo "$DEVICES_OUT" | grep -q "^${TARGET_ARG}[[:space:]]*device$"; then
+  TARGET_SERIAL="$TARGET_ARG"
+else
+  TARGET_SERIAL=$(echo "$DEVICES_OUT" | awk '$2=="device"{print $1; exit}')
+fi
+
 echo ""
-echo "📲 Menginstall RioSense ke HP Android..."
-"$ADB" install -r "$APK_PATH"
+echo "📲 Menginstall RioSense ke HP Android ($TARGET_SERIAL)..."
+install_apk() {
+  "$ADB" -s "$TARGET_SERIAL" install -r "$@" "$APK_PATH" 2>&1 | tee /tmp/riosense_install.log
+  grep -q "^Success" /tmp/riosense_install.log
+}
+# Play Protect / XOS sometimes rejects the (large) APK once with INSTALL_FAILED_VERIFICATION_FAILURE,
+# e.g. when another install was running. Retry: first normally, then without streaming.
+if ! install_apk; then
+  echo "⚠️  Install ditolak verifikasi HP, mencoba ulang dalam 3 detik..."
+  sleep 3
+  if ! install_apk --no-streaming; then
+    echo ""
+    echo "❌ Install masih gagal. Di HP: buka layar (jangan terkunci), lalu di"
+    echo "   Pengaturan > Sistem > Opsi pengembang: matikan 'Verifikasi aplikasi melalui USB'"
+    echo "   (Verify apps over USB), kemudian jalankan script ini lagi."
+    exit 1
+  fi
+fi
 
 echo ""
 echo "🚀 Membuka aplikasi RioSense di layar HP..."
-"$ADB" shell am start -n id.bangsadigital.riosense/.MainActivity
+"$ADB" -s "$TARGET_SERIAL" shell am start -n id.bangsadigital.riosense/.MainActivity
 
 echo ""
 echo "✅ Selesai! Aplikasi RioSense sudah tampil di layar HP kamu."
