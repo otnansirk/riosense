@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -20,11 +21,13 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -48,15 +51,16 @@ import kotlin.math.cos
 import kotlin.math.sin
 
 /**
- * Voice recording modal, like fingerprint enrollment: a ring of sound bars moves with your voice and fills
- * green as each sample is accepted; a sample that doesn't match flashes the next part red, then it stays grey.
+ * Inline voice recording UI, like fingerprint enrollment: a ring of sound bars moves with your voice
+ * and fills green as each sample is accepted; a sample that doesn't match flashes red, then stays grey.
  */
 @Composable
-fun VoiceEnrollDialog(
+fun VoiceEnrollContent(
     enrollment: WakeWordSignals.Enrollment,
     isIdLang: Boolean,
     onCancel: () -> Unit,
-    onFinished: () -> Unit
+    onFinished: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     val micLevel by WakeWordSignals.micLevel.collectAsState()
     val fill by animateFloatAsState(
@@ -76,9 +80,6 @@ fun VoiceEnrollDialog(
             redFlash.animateTo(0f, tween(900))
         }
     }
-    // Settings closed mid-recording: stop recording too
-    val latestCancel by androidx.compose.runtime.rememberUpdatedState(onCancel)
-    androidx.compose.runtime.DisposableEffect(Unit) { onDispose { latestCancel() } }
     // Finished: hold the full green ring briefly, then close (the voice is already saved)
     LaunchedEffect(enrollment.done) {
         if (enrollment.done) {
@@ -87,70 +88,98 @@ fun VoiceEnrollDialog(
         }
     }
 
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 24.dp, vertical = 20.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        Text(
+            text = if (isIdLang) "Ucapkan kata panggil ${enrollment.needed}×" else "Say your wake phrase ${enrollment.needed}×",
+            color = ObsidianColors.PureSilver,
+            fontSize = 17.sp,
+            fontWeight = FontWeight.SemiBold,
+            textAlign = TextAlign.Center
+        )
+        Spacer(modifier = Modifier.height(4.dp))
+        Text(
+            text = if (isIdLang) "Bebas pakai kata apa saja, misal \"Hey Rio\" (2–4 suku kata)"
+            else "Use any 2–4 syllable phrase you like, e.g. \"Hey Rio\"",
+            color = ObsidianColors.MutedSilver,
+            fontSize = 11.sp,
+            textAlign = TextAlign.Center
+        )
+        Spacer(modifier = Modifier.height(16.dp))
+        Box(contentAlignment = Alignment.Center) {
+            VoiceRing(
+                fill = fill,
+                level = if (enrollment.done) 0f else level,
+                redSegment = if (enrollment.done) null else enrollment.captured.toFloat() / enrollment.needed to
+                    (enrollment.captured + 1f) / enrollment.needed,
+                redAlpha = redFlash.value,
+                modifier = Modifier.size(170.dp)
+            )
+            CenterGlyph(done = enrollment.done, modifier = Modifier.size(44.dp))
+        }
+        Spacer(modifier = Modifier.height(14.dp))
+        Text(
+            text = when {
+                enrollment.done -> if (isIdLang) "Suara dikenali" else "Voice learned"
+                redFlash.value > 0.05f -> if (isIdLang) "Kurang jelas, ulangi" else "Not clear, say it again"
+                enrollment.captured == 0 -> if (isIdLang) "Bicara dengan suara biasa" else "Speak normally"
+                else -> if (isIdLang) "Bagus, ucapkan lagi" else "Good, say it again"
+            },
+            color = when {
+                enrollment.done -> ObsidianColors.EmeraldNominal
+                redFlash.value > 0.05f -> ObsidianColors.CrimsonAlert
+                else -> ObsidianColors.MutedSilver
+            },
+            fontSize = 12.sp
+        )
+        Spacer(modifier = Modifier.height(14.dp))
+        if (!enrollment.done) {
+            ObsidianTextAction(
+                text = if (isIdLang) "Batal" else "Cancel",
+                onClick = onCancel,
+                color = ObsidianColors.MutedSilver
+            )
+        } else {
+            Spacer(modifier = Modifier.height(18.dp))
+        }
+    }
+}
+
+/**
+ * Voice recording modal wrapper around [VoiceEnrollContent].
+ */
+@Composable
+fun VoiceEnrollDialog(
+    enrollment: WakeWordSignals.Enrollment,
+    isIdLang: Boolean,
+    onCancel: () -> Unit,
+    onFinished: () -> Unit
+) {
+    // Modal closed mid-recording: stop recording too
+    val latestCancel by rememberUpdatedState(onCancel)
+    DisposableEffect(Unit) { onDispose { latestCancel() } }
+
     Dialog(
         onDismissRequest = onCancel,
         properties = DialogProperties(dismissOnClickOutside = false)
     ) {
-        Column(
+        Box(
             modifier = Modifier
                 .widthIn(max = 340.dp)
                 .background(ObsidianColors.ObsidianPanel, RoundedCornerShape(16.dp))
-                .padding(horizontal = 24.dp, vertical = 22.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center
+                .padding(vertical = 2.dp)
         ) {
-            Text(
-                text = if (isIdLang) "Ucapkan kata panggil ${enrollment.needed}×" else "Say your wake phrase ${enrollment.needed}×",
-                color = ObsidianColors.PureSilver,
-                fontSize = 17.sp,
-                fontWeight = FontWeight.SemiBold,
-                textAlign = TextAlign.Center
+            VoiceEnrollContent(
+                enrollment = enrollment,
+                isIdLang = isIdLang,
+                onCancel = onCancel,
+                onFinished = onFinished
             )
-            Spacer(modifier = Modifier.height(4.dp))
-            Text(
-                text = if (isIdLang) "Bebas pakai kata apa saja, misal \"Hey Rio\" (2–4 suku kata)"
-                else "Use any 2–4 syllable phrase you like, e.g. \"Hey Rio\"",
-                color = ObsidianColors.MutedSilver,
-                fontSize = 11.sp,
-                textAlign = TextAlign.Center
-            )
-            Spacer(modifier = Modifier.height(16.dp))
-            Box(contentAlignment = Alignment.Center) {
-                VoiceRing(
-                    fill = fill,
-                    level = if (enrollment.done) 0f else level,
-                    redSegment = if (enrollment.done) null else enrollment.captured.toFloat() / enrollment.needed to
-                        (enrollment.captured + 1f) / enrollment.needed,
-                    redAlpha = redFlash.value,
-                    modifier = Modifier.size(170.dp)
-                )
-                CenterGlyph(done = enrollment.done, modifier = Modifier.size(44.dp))
-            }
-            Spacer(modifier = Modifier.height(14.dp))
-            Text(
-                text = when {
-                    enrollment.done -> if (isIdLang) "Suara dikenali" else "Voice learned"
-                    redFlash.value > 0.05f -> if (isIdLang) "Kurang jelas, ulangi" else "Not clear, say it again"
-                    enrollment.captured == 0 -> if (isIdLang) "Bicara dengan suara biasa" else "Speak normally"
-                    else -> if (isIdLang) "Bagus, ucapkan lagi" else "Good, say it again"
-                },
-                color = when {
-                    enrollment.done -> ObsidianColors.EmeraldNominal
-                    redFlash.value > 0.05f -> ObsidianColors.CrimsonAlert
-                    else -> ObsidianColors.MutedSilver
-                },
-                fontSize = 12.sp
-            )
-            Spacer(modifier = Modifier.height(14.dp))
-            if (!enrollment.done) {
-                ObsidianTextAction(
-                    text = if (isIdLang) "Batal" else "Cancel",
-                    onClick = onCancel,
-                    color = ObsidianColors.MutedSilver
-                )
-            } else {
-                Spacer(modifier = Modifier.height(18.dp))
-            }
         }
     }
 }
