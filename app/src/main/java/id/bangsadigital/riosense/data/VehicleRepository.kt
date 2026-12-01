@@ -991,6 +991,7 @@ class VehicleRepository(context: Context? = null) {
 
     fun onLiveTpmsDisconnected() {
         liveHardwareTpmsActive = false
+        tireLastSeenMs.clear()
         synchronized(lastLoggedTpmsSignature) {
             lastLoggedTpmsSignature.clear()
         }
@@ -1006,6 +1007,7 @@ class VehicleRepository(context: Context? = null) {
         val prevTire = getTire(_telemetry.value.tpms, code)
         val clampedPsi = pressurePsi.coerceIn(0f, 65f)
         val clampedTemp = tempC.coerceIn(-20, 90)
+        tireLastSeenMs[code] = System.currentTimeMillis()
 
         updateWithAutoWake { state ->
             val t = state.tpms

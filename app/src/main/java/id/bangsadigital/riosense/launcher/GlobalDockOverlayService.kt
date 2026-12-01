@@ -40,6 +40,7 @@ import android.widget.ScrollView
 import androidx.core.content.ContextCompat
 import id.bangsadigital.riosense.MainActivity
 import id.bangsadigital.riosense.R
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 import id.bangsadigital.riosense.data.RioSensePreferences
@@ -114,12 +115,14 @@ class GlobalDockOverlayService : Service() {
         windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
         startForegroundNotification()
         dynamicIsland = DynamicIslandOverlay(this, windowManager)
-        // Redraw the dock icons when the user switches icon style (Original <-> Obsidian)
+        // Redraw the dock icons when the user switches icon style or icon pack
         IconStyler.init(this)
         iconStyleJob = serviceScope.launch {
-            IconStyler.style.drop(1).collect {
-                if (builtForSettings != null) rebuildOverlays()
-            }
+            combine(IconStyler.style, IconStyler.iconPack) { style, pack -> style to pack }
+                .drop(1)
+                .collect {
+                    if (builtForSettings != null) rebuildOverlays()
+                }
         }
     }
 
@@ -501,7 +504,7 @@ class GlobalDockOverlayService : Service() {
 
         // 2. Fixed App Drawer Button (always visible; filter out uninstalled packages)
         val pinned = currentSettings.pinnedPackages
-            .filter { pkg -> packageManager.getLaunchIntentForPackage(pkg) != null }
+            .filter { pkg -> InstalledAppsRepository.isAppInstalled(this, pkg) }
             .take(LauncherSettings.MAX_PINNED_APPS)
         outerRow.addView(
             createDockIconButton(

@@ -48,20 +48,51 @@ class DeviceStatusWatcher(
             }
         }
 
-        // OBD + TPMS transitions
+        // OBD transitions
         scope.launch {
             var prevObd: Boolean? = null
-            var prevTpms: Boolean? = null
             repository.telemetry.collect { t ->
                 if (prevObd != null && prevObd != t.obdConnected) {
                     emit(if (t.obdConnected) DeviceStatusType.OBD_CONNECTED else DeviceStatusType.OBD_DISCONNECTED)
                 }
-                if (prevTpms != null && prevTpms == false && t.tpmsSignalAvailable) {
-                    val seen = repository.tireLastSeenSnapshot().size
-                    emit(DeviceStatusType.TPMS_ACTIVE, detail = (if (seen > 0) seen else 4).toString())
-                }
                 prevObd = t.obdConnected
-                prevTpms = t.tpmsSignalAvailable
+            }
+        }
+
+        // TPMS: ONE summary per activation. Sensors report one by one (and many sleep while parked), so:
+        // all 4 seen -> "TPMS active · 4 tires" right away; otherwise, after ~2 min of real driving,
+        // name the tires that never reported ("rear right sensor not detected").
+        scope.launch {
+            var wasActive = repository.telemetry.value.tpmsSignalAvailable // initial state is never reported
+            var pending = false
+            var drivenMs = 0L
+            while (true) {
+                delay(TPMS_TICK_MS)
+                val t = repository.telemetry.value
+                if (!t.tpmsSignalAvailable) {
+                    wasActive = false
+                    pending = false
+                    continue
+                }
+                if (!wasActive) {
+                    wasActive = true
+                    pending = true
+                    drivenMs = 0L
+                }
+                if (!pending) continue
+                if (t.speedKmh > 20) drivenMs += TPMS_TICK_MS
+                val seen = repository.tireLastSeenSnapshot().keys
+                val missing = ALL_TIRES.filter { it !in seen }
+                when {
+                    missing.isEmpty() -> {
+                        emit(DeviceStatusType.TPMS_ACTIVE, detail = ALL_TIRES.size.toString())
+                        pending = false
+                    }
+                    drivenMs >= TPMS_CHECK_DRIVE_MS -> {
+                        emit(DeviceStatusType.TIRE_NOT_DETECTED, detail = missing.joinToString(","))
+                        pending = false
+                    }
+                }
             }
         }
 
@@ -104,6 +135,10 @@ class DeviceStatusWatcher(
 
     private companion object {
         const val TIRE_SILENT_MS = 10 * 60_000L
+        const val TPMS_TICK_MS = 5_000L
+        /** Real driving (> 20 km/h) before a never-seen tire sensor is reported (sleeping sensors wake on rolling). */
+        const val TPMS_CHECK_DRIVE_MS = 2 * 60_000L
+        val ALL_TIRES = listOf("FL", "FR", "RL", "RR")
         const val KEY_STORAGE_LOW_NOTIFIED = "storage_low_notified"
         const val KEY_RESTART_NOTIFIED_BOOT = "restart_suggest_boot_id"
         const val RESTART_SUGGEST_MS = 14L * 24 * 60 * 60_000L

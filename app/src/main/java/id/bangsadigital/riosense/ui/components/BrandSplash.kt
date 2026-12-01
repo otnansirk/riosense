@@ -1,6 +1,7 @@
 package id.bangsadigital.riosense.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -72,8 +73,11 @@ fun BrandSplashOverlay(showToken: Long) {
                 .background(ObsidianColors.DeepObsidian),
             contentAlignment = Alignment.Center
         ) {
+            val logoState = remember(showToken) {
+                MutableTransitionState(false).apply { targetState = true }
+            }
             AnimatedVisibility(
-                visible = true,
+                visibleState = logoState,
                 enter = fadeIn(tween(380)) + scaleIn(initialScale = 0.94f, animationSpec = tween(520))
             ) {
                 Image(

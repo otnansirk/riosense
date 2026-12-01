@@ -153,6 +153,19 @@ object InstalledAppsRepository {
         return bmp
     }
 
+    fun isAppInstalled(context: Context, appKey: String): Boolean = runCatching {
+        val pm = context.packageManager
+        if (appKey.contains('/')) {
+            val sepIdx = appKey.indexOf('/')
+            val pkg = appKey.substring(0, sepIdx)
+            val cls = appKey.substring(sepIdx + 1)
+            pm.getActivityInfo(ComponentName(pkg, cls), 0)
+            true
+        } else {
+            pm.getLaunchIntentForPackage(appKey) != null
+        }
+    }.getOrDefault(false)
+
     fun launchApp(context: Context, packageName: String): Boolean {
         return runCatching {
             val pm = context.packageManager

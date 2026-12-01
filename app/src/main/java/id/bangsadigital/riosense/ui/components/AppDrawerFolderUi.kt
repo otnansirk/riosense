@@ -115,11 +115,12 @@ internal fun AppIconBitmapImage(
 ) {
     val context = LocalContext.current
     val iconStyle by IconStyler.style.collectAsState()
+    val iconPack by IconStyler.iconPack.collectAsState()
     val iconBitmap by produceState<ImageBitmap?>(
         initialValue = null,
         key1 = packageName,
         key2 = iconSizePx,
-        key3 = iconStyle
+        key3 = iconStyle to iconPack
     ) {
         value = withContext(Dispatchers.IO) {
             InstalledAppsRepository

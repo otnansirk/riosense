@@ -2,6 +2,10 @@ package id.bangsadigital.riosense
 
 import android.Manifest
 import android.app.PictureInPictureParams
+import id.bangsadigital.riosense.voice.WakeWordSignals
+import id.bangsadigital.riosense.voice.WakeWordService
+import id.bangsadigital.riosense.audio.VoiceReplyPolicy
+import id.bangsadigital.riosense.audio.VoiceReplyEngine
 import id.bangsadigital.riosense.ui.components.BrandSplashOverlay
 import id.bangsadigital.riosense.ui.components.SplashPolicy
 import androidx.compose.ui.Modifier
@@ -75,6 +79,7 @@ class MainActivity : ComponentActivity() {
 
     private lateinit var vehicleRepository: VehicleRepository
     private lateinit var voiceReminderEngine: VoiceReminderEngine
+    private lateinit var voiceReplyEngine: VoiceReplyEngine
     private lateinit var voiceActionExecutor: VoiceActionExecutor
     private lateinit var voiceCommandController: VoiceCommandController
     private lateinit var semanticNluEngine: SemanticNluEngine
@@ -245,6 +250,9 @@ class MainActivity : ComponentActivity() {
             }
         }
         voiceReminderEngine = VoiceReminderEngine(applicationContext)
+        voiceReplyEngine = VoiceReplyEngine(applicationContext)
+        VoiceReplyPolicy.init(applicationContext)
+        WakeWordSignals.init(applicationContext)
         voiceActionExecutor = VoiceActionExecutor(applicationContext, vehicleRepository)
         // 0 MB startup RAM: ONNX voice NLU lazy-loads on first microphone tap and auto-unloads when idle/backgrounded
         semanticNluEngine = SemanticNluEngine(applicationContext)
@@ -253,6 +261,40 @@ class MainActivity : ComponentActivity() {
         }
         // Voice command is shown in the Dynamic Island (in-app and global overlay)
         lifecycleScope.launch { voiceCommandController.uiState.collect { IslandSignals.voice.value = it } }
+        // "Hey Rio": start a voice command when the wake word is heard
+        lifecycleScope.launch {
+            WakeWordSignals.detected.collect {
+                if (!voiceCommandController.uiState.value.isListening) handleMicToggle()
+                // Safety net: if listening never started (e.g. no permission), give the mic back to the wake word
+                delay(4_000L)
+                if (!voiceCommandController.uiState.value.isListening) WakeWordSignals.pausedByRioSense = false
+            }
+        }
+        // Keep the wake word off the mic while RioSense listens, then resume shortly after (spoken reply)
+        lifecycleScope.launch {
+            var wasListening = false
+            voiceCommandController.uiState.collect { state ->
+                if (state.isListening) {
+                    WakeWordSignals.pausedByRioSense = true
+                } else if (wasListening) {
+                    launch {
+                        delay(2_500L)
+                        if (!voiceCommandController.uiState.value.isListening) WakeWordSignals.pausedByRioSense = false
+                    }
+                }
+                wasListening = state.isListening
+            }
+        }
+        // Wake word toggle: ask for the mic permission when needed, start / stop the listener
+        lifecycleScope.launch {
+            WakeWordSignals.enabled.collect { on ->
+                if (!on) return@collect
+                val hasMic = ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.RECORD_AUDIO) ==
+                    PackageManager.PERMISSION_GRANTED
+                if (hasMic) WakeWordService.start(applicationContext)
+                else wakeWordMicPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+            }
+        }
         IslandSignals.onStopVoice = { if (voiceCommandController.uiState.value.isListening) handleMicToggle() }
         IslandSignals.onDismissVoice = { voiceCommandController.dismissFeedback() }
         tripGpsTracker = TripGpsTracker(applicationContext) { point, deltaKm ->
@@ -411,6 +453,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        // A mic foreground service may only be started while RioSense is in front
+        WakeWordService.start(applicationContext)
         val prevLoc = hasLocationPermission
         hasOverlayPermission = Settings.canDrawOverlays(this)
         hasLocationPermission = checkLocationPermission()
@@ -467,12 +511,21 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        runCatching { unregisterReceiver(screenStateReceiver) }
         tripGpsTracker.stopTracking()
         usbHardwareManager.stop()
         voiceCommandController.destroy()
         semanticNluEngine.close()
         voiceReminderEngine.shutdown()
+        voiceReplyEngine.release()
         super.onDestroy()
+    }
+
+    private val wakeWordMicPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) WakeWordService.start(applicationContext)
+        else WakeWordSignals.setEnabled(applicationContext, false)
     }
 
     private fun handleMicToggle() {
@@ -528,13 +581,26 @@ class MainActivity : ComponentActivity() {
             }
 
             val finalCard = baseCard
+            voiceCommandController.showFeedback(finalCard)
 
-            if (!finalCard.isError && !vehicleRepository.telemetry.value.audioAlarmMuted) {
+            // Spoken answer (the reply itself is the acknowledgement); chime only when voice replies are off
+            // or no TTS voice is available for the language.
+            val spoken = VoiceReplyPolicy.enabled.value &&
+                voiceReplyEngine.speak(spokenTextFor(finalCard), lang)
+            if (!spoken && !finalCard.isError && !vehicleRepository.telemetry.value.audioAlarmMuted) {
                 voiceReminderEngine.playAckChime()
             }
-            voiceCommandController.showFeedback(finalCard)
         }
     }
+
+    /** What to say for a result card: title + summary + up to 3 data lines (status reports). */
+    private fun spokenTextFor(card: VoiceFeedbackCard): String =
+        buildList {
+            add(card.title)
+            if (card.subtitle.isNotBlank() && !card.subtitle.startsWith("\"")) add(card.subtitle)
+            // Errors: just say what went wrong (the on-screen tips would be too long to listen to while driving)
+            if (!card.isError) addAll(card.detailLines.take(3))
+        }.joinToString(". ")
 
     private fun enterFloatingPipWindow() {
         val supported = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
