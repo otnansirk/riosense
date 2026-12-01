@@ -10,6 +10,9 @@ import android.os.Looper
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import id.bangsadigital.riosense.ui.i18n.AppLanguage
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import java.util.Locale
 
 /**
@@ -44,6 +47,8 @@ class VoiceReplyEngine(private val context: Context) {
     private var ready = false
     private var pending: Pair<String, AppLanguage>? = null
     private var focusRequest: AudioFocusRequest? = null
+    private val _isSpeaking = MutableStateFlow(false)
+    val isSpeaking: StateFlow<Boolean> = _isSpeaking.asStateFlow()
 
     private val releaseRunnable = Runnable { release() }
 
@@ -57,6 +62,7 @@ class VoiceReplyEngine(private val context: Context) {
         val spoken = normalizeForSpeech(text, language).trim()
         if (spoken.isEmpty()) return false
         main.removeCallbacks(releaseRunnable)
+        _isSpeaking.value = true
         val engine = tts
         if (engine == null || !ready) {
             pending = spoken to language
@@ -67,12 +73,15 @@ class VoiceReplyEngine(private val context: Context) {
     }
 
     fun stop() {
+        pending = null
+        _isSpeaking.value = false
         tts?.stop()
         abandonFocus()
     }
 
     fun release() {
         main.removeCallbacks(releaseRunnable)
+        _isSpeaking.value = false
         abandonFocus()
         tts?.shutdown()
         tts = null
@@ -110,16 +119,19 @@ class VoiceReplyEngine(private val context: Context) {
         val locale = if (language == AppLanguage.ID) Locale("id", "ID") else Locale.US
         val result = engine.setLanguage(locale)
         if (result == TextToSpeech.LANG_MISSING_DATA || result == TextToSpeech.LANG_NOT_SUPPORTED) {
+            _isSpeaking.value = false
             scheduleRelease()
             return false
         }
         engine.setSpeechRate(1.05f)
         requestFocus()
+        _isSpeaking.value = true
         engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, "riosense_reply_${System.currentTimeMillis()}")
         return true
     }
 
     private fun onFinished() {
+        _isSpeaking.value = false
         abandonFocus()
         scheduleRelease()
     }

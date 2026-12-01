@@ -92,12 +92,15 @@ object WakeWordSignals {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY_PHRASE, clean).apply()
         cancelEnrollment(context)
         _voices.value.forEach { deleteVoice(context, it) }
+        if (_enabled.value && WakeWordService.isRunning) {
+            WakeWordService.start(context)
+        }
     }
 
     /** Record a voice: [voice] = re-record that person, null = add a new person. Turns the wake word on. */
     fun startEnrollment(context: Context, voice: Int? = null) {
         cancelEnrollment(context)
-        // Re-recording overwrites the samples one by one, so cancelling keeps the person's voice working
+        // Re-recording buffers new samples in memory until all 3 pass, so cancelling keeps the existing voice untouched
         val id = voice ?: WakeTemplateMatcher.nextVoiceId(context)
         _enrollment.value = Enrollment(voice = id, captured = 0)
         if (_enabled.value) WakeWordService.start(context) else setEnabled(context, true)
@@ -284,6 +287,7 @@ class WakeWordService : Service() {
         var templates = WakeTemplateMatcher.loadTemplates(this)
         var templatesVersion = WakeWordSignals.templatesVersion
         var enrolled = ArrayList<Array<FloatArray>>()
+        var enrolledPcm = ArrayList<ShortArray>()
         var enrollVoice = -1
         var lastReason: String? = "init"
         var recorder: AudioRecord? = null
@@ -295,6 +299,11 @@ class WakeWordService : Service() {
             while (running) {
                 val enrollment = WakeWordSignals.enrollment.value?.takeIf { !it.done }
                 val enrolling = enrollment != null
+                if (enrollment == null) {
+                    enrollVoice = -1
+                    if (enrolled.isNotEmpty()) enrolled.clear()
+                    if (enrolledPcm.isNotEmpty()) enrolledPcm.clear()
+                }
                 val ownSession = recorder?.audioSessionId ?: -1
                 val reason = if (enrolling) null else pauseReason(audioManager, ownSession)
                 if (reason != lastReason) {
@@ -326,21 +335,30 @@ class WakeWordService : Service() {
                 if (feats.isEmpty()) continue
 
                 if (enrollment != null) {
-                    if (enrollment.voice != enrollVoice) { enrollVoice = enrollment.voice; enrolled = ArrayList() }
+                    if (enrollment.voice != enrollVoice) {
+                        enrollVoice = enrollment.voice
+                        enrolled = ArrayList()
+                        enrolledPcm = ArrayList()
+                    }
                     // Each new sample must resemble the earlier ones (skips coughs / door slams)
                     val d = if (enrolled.isEmpty()) 0f else WakeTemplateMatcher.bestDistance(feats, enrolled)
                     val ok = d <= WakeTemplateMatcher.ENROLL_CONSISTENCY
                     log("enroll voice=$enrollVoice sample len=${utterance.size} d=$d ok=$ok")
                     if (ok) {
-                        WakeTemplateMatcher.save(this, enrollVoice, enrolled.size, utterance)
                         enrolled.add(feats)
+                        enrolledPcm.add(utterance)
                     }
-                    WakeWordSignals.onEnrollProgress(this, enrollVoice, enrolled.size, rejected = !ok)
-                    if (enrolled.size >= WakeTemplateMatcher.SAMPLES_NEEDED) enrolled = ArrayList()
+                    val capturedCount = enrolled.size
+                    if (capturedCount >= WakeTemplateMatcher.SAMPLES_NEEDED) {
+                        enrolledPcm.forEachIndexed { idx, pcm ->
+                            WakeTemplateMatcher.save(this, enrollVoice, idx, pcm)
+                        }
+                        enrolled.clear()
+                        enrolledPcm.clear()
+                    }
+                    WakeWordSignals.onEnrollProgress(this, enrollVoice, capturedCount, rejected = !ok)
                     continue
                 }
-                enrollVoice = -1
-                if (enrolled.isNotEmpty()) enrolled = ArrayList() // enrollment cancelled midway
                 if (templatesVersion != WakeWordSignals.templatesVersion) {
                     templatesVersion = WakeWordSignals.templatesVersion
                     templates = WakeTemplateMatcher.loadTemplates(this)

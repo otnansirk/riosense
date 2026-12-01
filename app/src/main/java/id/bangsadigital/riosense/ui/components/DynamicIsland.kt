@@ -16,7 +16,6 @@ import id.bangsadigital.riosense.model.MaintenanceState
 import id.bangsadigital.riosense.model.MaintenanceStatus
 import id.bangsadigital.riosense.model.VehicleTelemetry
 import id.bangsadigital.riosense.voice.VoiceUiState
-import id.bangsadigital.riosense.voice.tirePositionName
 import id.bangsadigital.riosense.ui.i18n.AppLanguage
 import id.bangsadigital.riosense.ui.i18n.LocalAppLanguage
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -137,7 +136,11 @@ data class DeviceStatusEvent(
         DeviceStatusType.OBD_CONNECTED -> if (isId) "OBD-II terhubung" else "OBD-II connected"
         DeviceStatusType.OBD_DISCONNECTED -> if (isId) "OBD-II terputus" else "OBD-II disconnected"
         DeviceStatusType.TPMS_ACTIVE -> if (isId) "TPMS aktif · $detail ban" else "TPMS active · $detail tires"
-        DeviceStatusType.TIRE_SIGNAL_LOST -> if (isId) "Sensor ban $detail tidak terbaca" else "$detail tire sensor not responding"
+        DeviceStatusType.TIRE_SIGNAL_LOST -> {
+            val pos = tirePositionName(detail, isId)
+            if (isId) "Sensor ban $pos tidak terbaca"
+            else "${pos.replaceFirstChar { it.uppercase() }} tire sensor not responding"
+        }
         DeviceStatusType.TIRE_NOT_DETECTED -> {
             val where = detail.split(',').filter { it.isNotBlank() }.joinToString(", ") { tirePositionName(it, isId) }
             if (isId) "Sensor ban $where belum terbaca" else "$where tire sensor not detected"
@@ -440,8 +443,20 @@ fun DynamicIsland(
     var swipeX by remember { mutableFloatStateOf(0f) }
     var swipeY by remember { mutableFloatStateOf(0f) }
     var swipeGone by remember { mutableStateOf(false) } // flown away; stays invisible until shown again
+    var swipeAnimJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     LaunchedEffect(visible) {
-        if (visible) { swipeX = 0f; swipeY = 0f; swipeGone = false }
+        if (visible) { swipeAnimJob?.cancel(); swipeX = 0f; swipeY = 0f; swipeGone = false }
+    }
+    LaunchedEffect(isIdle) {
+        if (!isIdle && (swipeX != 0f || swipeY != 0f || swipeGone)) {
+            swipeAnimJob?.cancel()
+            swipeGone = false
+            val fromX = swipeX
+            val fromY = swipeY
+            androidx.compose.animation.core.animate(
+                1f, 0f, animationSpec = spring(dampingRatio = 0.72f, stiffness = 500f)
+            ) { v, _ -> swipeX = fromX * v; swipeY = fromY * v }
+        }
     }
     fun dismissIdle() {
         if (IslandActivity.MUSIC in activities) IslandSignals.dismissedMusicKey.value = trackKey
@@ -501,7 +516,8 @@ fun DynamicIsland(
                         var horizontal: Boolean? = null // axis locked after the first movement
 
                         fun settleBack() {
-                            swipeScope.launch {
+                            swipeAnimJob?.cancel()
+                            swipeAnimJob = swipeScope.launch {
                                 val fromX = swipeX
                                 val fromY = swipeY
                                 androidx.compose.animation.core.animate(
@@ -512,6 +528,7 @@ fun DynamicIsland(
 
                         detectDragGestures(
                             onDragStart = {
+                                swipeAnimJob?.cancel()
                                 tracker.resetTracking()
                                 horizontal = null
                             },
@@ -533,7 +550,8 @@ fun DynamicIsland(
                                 if (!dismiss) {
                                     settleBack()
                                 } else {
-                                    swipeScope.launch {
+                                    swipeAnimJob?.cancel()
+                                    swipeAnimJob = swipeScope.launch {
                                         val fromX = swipeX
                                         val fromY = swipeY
                                         androidx.compose.animation.core.animate(
@@ -660,7 +678,7 @@ fun DynamicIsland(
                 // Width animates with the same spring as the main pill's morph, so the centered group slides
                 // smoothly instead of the main pill jumping when the bubble's space is released at once.
                 AnimatedVisibility(
-                    visible = secondary != null && !isExpanded,
+                    visible = secondary != null && !isExpanded && !isIncomingCall && !voiceReportShown,
                     enter = fadeIn(tween(200, delayMillis = 60)) +
                         expandHorizontally(
                             expandFrom = Alignment.Start,

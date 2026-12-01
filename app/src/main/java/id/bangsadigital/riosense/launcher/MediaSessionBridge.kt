@@ -42,6 +42,7 @@ object MediaSessionBridge {
     private val _nowPlaying = MutableStateFlow(NowPlayingState())
     val nowPlaying: StateFlow<NowPlayingState> = _nowPlaying.asStateFlow()
 
+    private val lock = Any()
     private var boundController: MediaController? = null
     private var controllerCallback: MediaController.Callback? = null
 
@@ -69,7 +70,7 @@ object MediaSessionBridge {
         val appCtx = context.applicationContext
         val hasPerm = hasListenerPermission(appCtx)
         if (!hasPerm) {
-            unbindController()
+            clearWatchers()
             _nowPlaying.value = NowPlayingState(hasListenerPermission = false)
             return
         }
@@ -84,7 +85,8 @@ object MediaSessionBridge {
     internal fun updateFromSessions(controllers: List<MediaController>?, hasPerm: Boolean) {
         val list = controllers.orEmpty()
         watchAllSessions(list, hasPerm)
-        bindController(pickPreferred(list), hasPerm)
+        val preferred = synchronized(lock) { pickPreferred(list) }
+        bindController(preferred, hasPerm)
     }
 
     private fun pickPreferred(list: List<MediaController>): MediaController? =
@@ -101,63 +103,98 @@ object MediaSessionBridge {
     private var watchedList: List<MediaController> = emptyList()
 
     private fun watchAllSessions(list: List<MediaController>, hasPerm: Boolean) {
-        watchedList = list
-        val tokens = list.map { it.sessionToken }.toSet()
-        sessionWatchers.keys.filter { it !in tokens }.forEach { token ->
-            sessionWatchers.remove(token)?.let { (ctrl, cb) -> runCatching { ctrl.unregisterCallback(cb) } }
-        }
-        list.forEach { ctrl ->
-            if (ctrl.sessionToken in sessionWatchers) return@forEach
-            val cb = object : MediaController.Callback() {
-                override fun onPlaybackStateChanged(state: PlaybackState?) {
-                    val boundPlaying = boundController?.playbackState?.state == PlaybackState.STATE_PLAYING
-                    // Another player started while ours isn't playing -> switch to it
-                    if (state?.state == PlaybackState.STATE_PLAYING &&
-                        ctrl.sessionToken != boundController?.sessionToken && !boundPlaying
-                    ) {
-                        bindController(ctrl, hasPerm)
+        synchronized(lock) {
+            watchedList = list
+            val tokens = list.map { it.sessionToken }.toSet()
+            sessionWatchers.keys.filter { it !in tokens }.forEach { token ->
+                sessionWatchers.remove(token)?.let { (ctrl, cb) -> runCatching { ctrl.unregisterCallback(cb) } }
+            }
+            list.forEach { ctrl ->
+                if (ctrl.sessionToken in sessionWatchers) return@forEach
+                val cb = object : MediaController.Callback() {
+                    override fun onPlaybackStateChanged(state: PlaybackState?) {
+                        val shouldSwitch = synchronized(lock) {
+                            val boundPlaying = boundController?.playbackState?.state == PlaybackState.STATE_PLAYING
+                            state?.state == PlaybackState.STATE_PLAYING &&
+                                ctrl.sessionToken != boundController?.sessionToken && !boundPlaying
+                        }
+                        // Another player started while ours isn't playing -> switch to it
+                        if (shouldSwitch) {
+                            bindController(ctrl, hasPerm)
+                        }
                     }
                 }
+                runCatching { ctrl.registerCallback(cb) }
+                sessionWatchers[ctrl.sessionToken] = ctrl to cb
             }
-            runCatching { ctrl.registerCallback(cb) }
-            sessionWatchers[ctrl.sessionToken] = ctrl to cb
+        }
+    }
+
+    internal fun clearWatchers() {
+        synchronized(lock) {
+            sessionWatchers.values.forEach { (ctrl, cb) ->
+                runCatching { ctrl.unregisterCallback(cb) }
+            }
+            sessionWatchers.clear()
+            watchedList = emptyList()
+            unbindControllerLocked()
         }
     }
 
     private fun bindController(controller: MediaController?, hasPerm: Boolean) {
-        if (boundController?.sessionToken != controller?.sessionToken) {
-            unbindController()
-            boundController = controller
-            if (controller != null) {
-                val cb = object : MediaController.Callback() {
-                    override fun onMetadataChanged(metadata: MediaMetadata?) {
-                        publishState(controller, hasPerm)
-                    }
+        synchronized(lock) {
+            if (boundController?.sessionToken != controller?.sessionToken) {
+                unbindControllerLocked()
+                boundController = controller
+                if (controller != null) {
+                    val cb = object : MediaController.Callback() {
+                        override fun onMetadataChanged(metadata: MediaMetadata?) {
+                            publishState(controller, hasPerm)
+                        }
 
-                    override fun onPlaybackStateChanged(state: PlaybackState?) {
-                        publishState(controller, hasPerm)
-                        // Our player paused/stopped while another one is already playing -> follow that one
-                        if (state?.state != PlaybackState.STATE_PLAYING) {
-                            watchedList.firstOrNull {
-                                it.sessionToken != controller.sessionToken &&
-                                    it.playbackState?.state == PlaybackState.STATE_PLAYING
-                            }?.let { bindController(it, hasPerm) }
+                        override fun onPlaybackStateChanged(state: PlaybackState?) {
+                            publishState(controller, hasPerm)
+                            // Our player paused/stopped while another one is already playing -> follow that one
+                            if (state?.state != PlaybackState.STATE_PLAYING) {
+                                val nextPlaying = synchronized(lock) {
+                                    watchedList.firstOrNull {
+                                        it.sessionToken != controller.sessionToken &&
+                                            it.playbackState?.state == PlaybackState.STATE_PLAYING
+                                    }
+                                }
+                                if (nextPlaying != null) {
+                                    bindController(nextPlaying, hasPerm)
+                                }
+                            }
+                        }
+
+                        override fun onSessionDestroyed() {
+                            val fallback = synchronized(lock) {
+                                unbindControllerLocked()
+                                watchedList.firstOrNull { it.sessionToken != controller.sessionToken }
+                            }
+                            if (fallback != null) {
+                                bindController(fallback, hasPerm)
+                            } else {
+                                _nowPlaying.value = NowPlayingState(hasListenerPermission = hasPerm)
+                            }
                         }
                     }
-
-                    override fun onSessionDestroyed() {
-                        unbindController()
-                        _nowPlaying.value = NowPlayingState(hasListenerPermission = hasPerm)
-                    }
+                    controllerCallback = cb
+                    runCatching { controller.registerCallback(cb) }
                 }
-                controllerCallback = cb
-                runCatching { controller.registerCallback(cb) }
             }
         }
         publishState(controller, hasPerm)
     }
 
     private fun unbindController() {
+        synchronized(lock) {
+            unbindControllerLocked()
+        }
+    }
+
+    private fun unbindControllerLocked() {
         val old = boundController
         val cb = controllerCallback
         if (old != null && cb != null) {
@@ -313,6 +350,7 @@ class RioSenseMediaListenerService : NotificationListenerService() {
             runCatching { msm?.removeOnActiveSessionsChangedListener(listener) }
         }
         sessionsListener = null
+        MediaSessionBridge.clearWatchers()
         NavigationBridge.clear()
         CallBridge.clear()
         super.onListenerDisconnected()

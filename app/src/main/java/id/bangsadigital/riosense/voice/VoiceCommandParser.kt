@@ -514,7 +514,7 @@ object VoiceCommandParser {
         val after = text.substringAfter(matchedTrigger)
             .replace(Regex("\\s+(?:di|on|in|from|dari)\\s+(?:spotify|youtube\\s+music|yt\\s+music|youtube|yt)$"), "")
             .replace(Regex("\\s+(?:lalu|terus|dan|then|and)\\s+(?:play|putar)$"), "")
-            .replace(Regex("^(?:spotify|youtube\\s+music|yt\\s+music)\\s+"), "")
+            .replace(Regex("^(?:spotify|youtube\\s+music|yt\\s+music|youtube|yt)(?:\\s+|$)"), "")
             .replace(Regex("\\b(tolong|dong|ya|deh|please)\\b"), " ")
             .replace(Regex("\\s+"), " ")
             .trim()

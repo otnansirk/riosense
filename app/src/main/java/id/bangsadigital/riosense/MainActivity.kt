@@ -66,7 +66,9 @@ import id.bangsadigital.riosense.voice.VoiceCommandController
 import id.bangsadigital.riosense.voice.VoiceCommandParser
 import id.bangsadigital.riosense.voice.VoiceFeedbackCard
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -270,19 +272,27 @@ class MainActivity : ComponentActivity() {
                 if (!voiceCommandController.uiState.value.isListening) WakeWordSignals.pausedByRioSense = false
             }
         }
-        // Keep the wake word off the mic while RioSense listens, then resume shortly after (spoken reply)
+        // Keep the wake word off the mic while RioSense listens or speaks, then resume cleanly afterwards
         lifecycleScope.launch {
-            var wasListening = false
-            voiceCommandController.uiState.collect { state ->
-                if (state.isListening) {
+            var wasBusy = false
+            var resumeWakeJob: Job? = null
+            combine(voiceCommandController.uiState, voiceReplyEngine.isSpeaking) { ui, speaking ->
+                ui.isListening || speaking
+            }.collect { busy ->
+                if (busy) {
+                    resumeWakeJob?.cancel()
+                    resumeWakeJob = null
                     WakeWordSignals.pausedByRioSense = true
-                } else if (wasListening) {
-                    launch {
-                        delay(2_500L)
-                        if (!voiceCommandController.uiState.value.isListening) WakeWordSignals.pausedByRioSense = false
+                } else if (wasBusy) {
+                    resumeWakeJob?.cancel()
+                    resumeWakeJob = launch {
+                        delay(600L)
+                        if (!voiceCommandController.uiState.value.isListening && !voiceReplyEngine.isSpeaking.value) {
+                            WakeWordSignals.pausedByRioSense = false
+                        }
                     }
                 }
-                wasListening = state.isListening
+                wasBusy = busy
             }
         }
         // Wake word toggle: ask for the mic permission when needed, start / stop the listener
@@ -545,6 +555,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun beginVoiceListening() {
+        voiceReplyEngine.stop()
         val state = vehicleRepository.telemetry.value
         if (!state.audioAlarmMuted) {
             voiceReminderEngine.playListenChime()
@@ -586,10 +597,12 @@ class MainActivity : ComponentActivity() {
             val finalCard = baseCard
             voiceCommandController.showFeedback(finalCard)
 
+            // Re-read language after execute() so SetLanguage replies use the new TTS locale
+            val replyLang = vehicleRepository.appLanguage.value
             // Spoken answer (the reply itself is the acknowledgement); chime only when voice replies are off
             // or no TTS voice is available for the language.
             val spoken = VoiceReplyPolicy.enabled.value &&
-                voiceReplyEngine.speak(spokenTextFor(finalCard), lang)
+                voiceReplyEngine.speak(spokenTextFor(finalCard), replyLang)
             if (!spoken && !finalCard.isError && !vehicleRepository.telemetry.value.audioAlarmMuted) {
                 voiceReminderEngine.playAckChime()
             }
@@ -601,8 +614,8 @@ class MainActivity : ComponentActivity() {
         buildList {
             add(card.title)
             if (card.subtitle.isNotBlank() && !card.subtitle.startsWith("\"")) add(card.subtitle)
-            // Errors: just say what went wrong (the on-screen tips would be too long to listen to while driving)
-            if (!card.isError) addAll(card.detailLines.take(3))
+            // Keep spoken alerts detailed, while skipping long on-screen help tips on Unknown commands
+            if (card.speakDetails) addAll(card.detailLines.take(3))
         }.joinToString(". ")
 
     private fun enterFloatingPipWindow() {

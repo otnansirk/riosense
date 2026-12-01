@@ -254,7 +254,8 @@ class VoiceActionExecutor(
                         "Try: \"Navigate to...\", \"Play ... on Spotify\", \"Next song\", \"Check car status\""
                     }
                 ),
-                isError = true
+                isError = true,
+                speakDetails = false
             )
         }
     }
