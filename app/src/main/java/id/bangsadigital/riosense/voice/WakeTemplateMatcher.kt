@@ -21,8 +21,8 @@ object WakeTemplateMatcher {
     const val SAMPLE_RATE = 16_000
     const val SAMPLES_NEEDED = 3
 
-    /** Max DTW distance that counts as "Hai Rio" (tuned on real recordings: match ~1.1–1.7, other speech 2.2+). */
-    const val MATCH_THRESHOLD = 1.8f
+    /** Max DTW distance that counts as the wake phrase (real car-mic data: match ~1.1–1.8, other speech 2.2+). */
+    const val MATCH_THRESHOLD = 2.0f
 
     /** An enrollment sample must resemble the earlier ones this much (else: "say it again"). */
     const val ENROLL_CONSISTENCY = 2.4f

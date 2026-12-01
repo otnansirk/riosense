@@ -349,6 +349,7 @@ class WakeWordService : Service() {
 
                 val d = WakeTemplateMatcher.bestDistance(feats, templates)
                 log("utterance len=${utterance.size} d=$d")
+                if (id.bangsadigital.riosense.BuildConfig.DEBUG) dumpUtterance(utterance, d)
                 if (d <= WakeTemplateMatcher.MATCH_THRESHOLD) {
                     log("DETECTED Hai Rio")
                     // Free the mic right away so the voice command recognizer can use it
@@ -362,6 +363,17 @@ class WakeWordService : Service() {
             // service stopping
         } finally {
             recorder?.let { runCatching { it.stop() }; it.release() }
+        }
+    }
+
+    /** Debug builds: keep the last heard utterances (files/wake_debug) for offline threshold tuning. */
+    private fun dumpUtterance(pcm: ShortArray, d: Float) {
+        runCatching {
+            val dir = java.io.File(filesDir, "wake_debug").apply { mkdirs() }
+            val bb = java.nio.ByteBuffer.allocate(pcm.size * 2).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+            pcm.forEach { bb.putShort(it) }
+            java.io.File(dir, "u_${System.currentTimeMillis()}_${"%.2f".format(d)}.pcm").writeBytes(bb.array())
+            dir.listFiles()?.sortedBy { it.name }?.dropLast(60)?.forEach { it.delete() }
         }
     }
 
