@@ -258,7 +258,7 @@ class WakeWordService : Service() {
 
     /** Diagnostics for tuning the match threshold: debug builds only. */
     private fun log(msg: String) {
-        if (id.bangsadigital.riosense.BuildConfig.DEBUG) android.util.Log.d("RioSenseWakeWord", msg)
+        if (id.bangsadigital.riosense.BuildConfig.DEBUG) android.util.Log.i("RioSenseWakeWord", msg)
     }
 
     private fun listenLoop() {
@@ -268,6 +268,8 @@ class WakeWordService : Service() {
         var enrolled = ArrayList<Array<FloatArray>>()
         var enrolledPcm = ArrayList<ShortArray>()
         var enrollVoice = -1
+        var wasEnrolling = false
+        var readErrors = 0
         var lastReason: String? = "init"
         var recorder: AudioRecord? = null
         val shorts = ShortArray(CHUNK_SAMPLES)
@@ -278,11 +280,19 @@ class WakeWordService : Service() {
             while (running) {
                 val enrollment = WakeWordSignals.enrollment.value?.takeIf { !it.done }
                 val enrolling = enrollment != null
-                if (enrollment == null) {
+                if (enrolling && (!wasEnrolling || enrollment!!.voice != enrollVoice)) {
+                    enrollVoice = enrollment!!.voice
+                    enrolled = ArrayList()
+                    enrolledPcm = ArrayList()
+                    heard = null
+                    segmenter.reset(resetNoiseFloor = true)
+                    log("enroll started voice=$enrollVoice")
+                } else if (!enrolling) {
                     enrollVoice = -1
                     if (enrolled.isNotEmpty()) enrolled.clear()
                     if (enrolledPcm.isNotEmpty()) enrolledPcm.clear()
                 }
+                wasEnrolling = enrolling
                 val ownSession = recorder?.audioSessionId ?: -1
                 val reason = if (enrolling) null else pauseReason(audioManager, ownSession)
                 if (reason != lastReason) {
@@ -298,15 +308,26 @@ class WakeWordService : Service() {
                 }
                 if (recorder == null) {
                     recorder = openRecorder() ?: run { log("mic open failed"); Thread.sleep(1_000); null } ?: continue
-                    segmenter.reset()
+                    segmenter.reset(resetNoiseFloor = enrolling)
+                    readErrors = 0
                 }
                 val read = recorder.read(shorts, 0, shorts.size)
-                if (read <= 0) continue
-                segmenter.accept(shorts, read)
+                if (read <= 0) {
+                    if (++readErrors >= 5) {
+                        log("AudioRecord read=$read repeatedly, reopening")
+                        recorder.let { runCatching { it.stop() }; it.release() }
+                        recorder = null
+                        readErrors = 0
+                        Thread.sleep(200)
+                    }
+                    continue
+                }
+                readErrors = 0
+                segmenter.accept(shorts, read, minThreshold = if (enrolling) 700 else 1_300)
                 if (enrolling) {
                     var peak = 0
                     for (i in 0 until read) peak = maxOf(peak, kotlin.math.abs(shorts[i].toInt()))
-                    WakeWordSignals.setMicLevel((peak / 12_000f).coerceIn(0f, 1f))
+                    WakeWordSignals.setMicLevel((peak / 6_000f).coerceIn(0f, 1f))
                 }
                 val utterance = heard ?: continue
                 heard = null

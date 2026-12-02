@@ -60,7 +60,8 @@ fun VoiceEnrollContent(
     isIdLang: Boolean,
     onCancel: () -> Unit,
     onFinished: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    compact: Boolean = false
 ) {
     val micLevel by WakeWordSignals.micLevel.collectAsState()
     val fill by animateFloatAsState(
@@ -91,26 +92,30 @@ fun VoiceEnrollContent(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 24.dp, vertical = 20.dp),
+            .padding(
+                horizontal = if (compact) 20.dp else 24.dp,
+                vertical = if (compact) 14.dp else 20.dp
+            ),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
         Text(
             text = if (isIdLang) "Ucapkan kata panggil ${enrollment.needed}×" else "Say your wake phrase ${enrollment.needed}×",
             color = ObsidianColors.PureSilver,
-            fontSize = 17.sp,
+            fontSize = if (compact) 14.5.sp else 17.sp,
             fontWeight = FontWeight.SemiBold,
             textAlign = TextAlign.Center
         )
-        Spacer(modifier = Modifier.height(4.dp))
+        Spacer(modifier = Modifier.height(if (compact) 2.dp else 4.dp))
         Text(
             text = if (isIdLang) "Bebas pakai kata apa saja, misal \"Hey Rio\" (2–4 suku kata)"
             else "Use any 2–4 syllable phrase you like, e.g. \"Hey Rio\"",
             color = ObsidianColors.MutedSilver,
-            fontSize = 11.sp,
+            fontSize = if (compact) 10.5.sp else 11.sp,
+            lineHeight = 14.sp,
             textAlign = TextAlign.Center
         )
-        Spacer(modifier = Modifier.height(16.dp))
+        Spacer(modifier = Modifier.height(if (compact) 10.dp else 16.dp))
         Box(contentAlignment = Alignment.Center) {
             VoiceRing(
                 fill = fill,
@@ -118,11 +123,14 @@ fun VoiceEnrollContent(
                 redSegment = if (enrollment.done) null else enrollment.captured.toFloat() / enrollment.needed to
                     (enrollment.captured + 1f) / enrollment.needed,
                 redAlpha = redFlash.value,
-                modifier = Modifier.size(170.dp)
+                modifier = Modifier.size(if (compact) 120.dp else 170.dp)
             )
-            CenterGlyph(done = enrollment.done, modifier = Modifier.size(44.dp))
+            CenterGlyph(
+                done = enrollment.done,
+                modifier = Modifier.size(if (compact) 32.dp else 44.dp)
+            )
         }
-        Spacer(modifier = Modifier.height(14.dp))
+        Spacer(modifier = Modifier.height(if (compact) 8.dp else 14.dp))
         Text(
             text = when {
                 enrollment.done -> if (isIdLang) "Suara dikenali" else "Voice learned"
@@ -135,9 +143,9 @@ fun VoiceEnrollContent(
                 redFlash.value > 0.05f -> ObsidianColors.CrimsonAlert
                 else -> ObsidianColors.MutedSilver
             },
-            fontSize = 12.sp
+            fontSize = if (compact) 11.5.sp else 12.sp
         )
-        Spacer(modifier = Modifier.height(14.dp))
+        Spacer(modifier = Modifier.height(if (compact) 8.dp else 14.dp))
         if (!enrollment.done) {
             ObsidianTextAction(
                 text = if (isIdLang) "Batal" else "Cancel",
@@ -145,7 +153,7 @@ fun VoiceEnrollContent(
                 color = ObsidianColors.MutedSilver
             )
         } else {
-            Spacer(modifier = Modifier.height(18.dp))
+            Spacer(modifier = Modifier.height(if (compact) 14.dp else 18.dp))
         }
     }
 }

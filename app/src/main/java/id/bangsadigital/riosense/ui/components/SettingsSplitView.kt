@@ -1,11 +1,6 @@
 package id.bangsadigital.riosense.ui.components
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -25,6 +20,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -38,6 +35,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -171,10 +169,6 @@ internal fun IPadSettingsContainer(
     var selectedCategory by remember { mutableStateOf(SettingsCategory.GENERAL) }
     var activeSubPage by remember { mutableStateOf<SettingsSubPage?>(null) }
     val wakeEnrollment by WakeWordSignals.enrollment.collectAsState()
-    var lastEnrollment by remember { mutableStateOf<WakeWordSignals.Enrollment?>(null) }
-    if (wakeEnrollment != null) {
-        lastEnrollment = wakeEnrollment
-    }
 
     DisposableEffect(Unit) {
         onDispose { WakeWordSignals.cancelEnrollment(context) }
@@ -438,117 +432,102 @@ internal fun IPadSettingsContainer(
 
             Spacer(modifier = Modifier.height(10.dp))
 
-            AnimatedContent(
-                targetState = selectedCategory to activeSubPage,
-                transitionSpec = {
-                    fadeIn(tween(150)) togetherWith fadeOut(tween(120))
-                },
-                label = "iPadSettingsPane",
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f)
-            ) { (category, subPage) ->
-                Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(14.dp)
-                ) {
-                    when {
-                        subPage == SettingsSubPage.ICON_STYLE -> IconStyleSubPage(
-                            isIdLang = isIdLang,
-                            appIconSize = launcherSettings.appIconSize,
-                            onAppIconSizeChange = onAppIconSizeChange
-                        )
-                        subPage == SettingsSubPage.WAKE_WORD -> WakeWordSubPage(isIdLang = isIdLang)
-                        subPage == SettingsSubPage.WAKE_WORD_ENROLL -> {
-                            val currentEnroll = wakeEnrollment ?: lastEnrollment
-                            if (currentEnroll != null) {
-                                SettingsInsetCard {
-                                    VoiceEnrollContent(
-                                        enrollment = currentEnroll,
-                                        isIdLang = isIdLang,
-                                        onCancel = {
-                                            WakeWordSignals.cancelEnrollment(context)
-                                            activeSubPage = SettingsSubPage.WAKE_WORD
-                                        },
-                                        onFinished = {
-                                            WakeWordSignals.finishEnrollment()
-                                            activeSubPage = SettingsSubPage.WAKE_WORD
-                                        }
-                                    )
-                                }
+            ) {
+                if (activeSubPage == SettingsSubPage.WAKE_WORD_ENROLL) {
+                    WakeWordEnrollSubPage(
+                        isIdLang = isIdLang,
+                        onBackToWakeWord = { activeSubPage = SettingsSubPage.WAKE_WORD }
+                    )
+                } else {
+                    key(selectedCategory, activeSubPage) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .verticalScroll(rememberScrollState()),
+                            verticalArrangement = Arrangement.spacedBy(14.dp)
+                        ) {
+                            when {
+                                activeSubPage == SettingsSubPage.ICON_STYLE -> IconStyleSubPage(
+                                    isIdLang = isIdLang,
+                                    appIconSize = launcherSettings.appIconSize,
+                                    onAppIconSizeChange = onAppIconSizeChange
+                                )
+                                activeSubPage == SettingsSubPage.WAKE_WORD -> WakeWordSubPage(isIdLang = isIdLang)
+                                activeSubPage == SettingsSubPage.TPMS_ALARMS -> TpmsAlarmsSubPage(
+                                    telemetry = telemetry,
+                                    onTpmsLowPsiChange = onTpmsLowPsiChange,
+                                    onTpmsHighPsiChange = onTpmsHighPsiChange,
+                                    onTpmsHighTempChange = onTpmsHighTempChange,
+                                    sliderColors = sliderColors
+                                )
+                                activeSubPage == SettingsSubPage.BATTERY_ALARMS -> BatteryAlarmsSubPage(
+                                    telemetry = telemetry,
+                                    onBatteryLowChange = onBatteryLowChange,
+                                    onBatteryHighChange = onBatteryHighChange,
+                                    sliderColors = sliderColors
+                                )
+                                selectedCategory == SettingsCategory.GENERAL -> GeneralSettingsPane(
+                                    currentLanguage = currentLanguage,
+                                    onLanguageChange = onLanguageChange,
+                                    tripRecordingEnabled = telemetry.tripRecordingEnabled,
+                                    hasLocationPermission = hasLocationPermission,
+                                    onTripRecordingEnabledChange = onTripRecordingEnabledChange,
+                                    onOpenHomeLauncherSettings = onOpenHomeLauncherSettings,
+                                    onReplayAppTour = onReplayAppTour
+                                )
+                                selectedCategory == SettingsCategory.DISPLAY -> DisplaySettingsPane(
+                                    telemetry = telemetry,
+                                    launcherSettings = launcherSettings,
+                                    isIdLang = isIdLang,
+                                    onRoadEffectEnabledChange = onRoadEffectEnabledChange,
+                                    onTopBarBrandLogoChange = onTopBarBrandLogoChange,
+                                    onOpenIconSubPage = { activeSubPage = SettingsSubPage.ICON_STYLE },
+                                    onOpenBackgroundPicker = onOpenBackgroundPicker
+                                )
+                                selectedCategory == SettingsCategory.DOCK_ISLAND -> DockIslandSettingsPane(
+                                    launcherSettings = launcherSettings,
+                                    hasOverlayPermission = hasOverlayPermission,
+                                    onDockEnabledChange = onDockEnabledChange,
+                                    onDockDisplayModeChange = onDockDisplayModeChange,
+                                    onDockPositionChange = onDockPositionChange,
+                                    onDockSizeChange = onDockSizeChange,
+                                    onRequestOverlayPermission = onRequestOverlayPermission
+                                )
+                                selectedCategory == SettingsCategory.VOICE_AUDIO -> VoiceAudioSettingsPane(
+                                    telemetry = telemetry,
+                                    isIdLang = isIdLang,
+                                    offlinePackStatus = offlinePackStatus,
+                                    offlinePackReady = offlinePackReady,
+                                    onOfflinePackUpdate = { statusText, allReady ->
+                                        offlinePackStatus = statusText
+                                        offlinePackReady = allReady
+                                    },
+                                    onWelcomeSoundModeChange = onWelcomeSoundModeChange,
+                                    onEngineOffVoiceReminderChange = onEngineOffVoiceReminderChange,
+                                    onVoiceButtonStyleChange = onVoiceButtonStyleChange,
+                                    onOpenWakeWordSubPage = { activeSubPage = SettingsSubPage.WAKE_WORD }
+                                )
+                                selectedCategory == SettingsCategory.VEHICLE_ALERTS -> VehicleAlertsSettingsPane(
+                                    telemetry = telemetry,
+                                    isIdLang = isIdLang,
+                                    sliderColors = sliderColors,
+                                    onSpeedLockThresholdChange = onSpeedLockThresholdChange,
+                                    onCoolantOverheatChange = onCoolantOverheatChange,
+                                    onOpenTpmsSubPage = { activeSubPage = SettingsSubPage.TPMS_ALARMS },
+                                    onOpenBatterySubPage = { activeSubPage = SettingsSubPage.BATTERY_ALARMS }
+                                )
+                                selectedCategory == SettingsCategory.SYSTEM_DIAGNOSTICS -> SystemDiagnosticsPane(
+                                    healthSnapshot = healthSnapshot,
+                                    isIdLang = isIdLang
+                                )
                             }
+                            Spacer(modifier = Modifier.height(6.dp))
                         }
-                        subPage == SettingsSubPage.TPMS_ALARMS -> TpmsAlarmsSubPage(
-                            telemetry = telemetry,
-                            onTpmsLowPsiChange = onTpmsLowPsiChange,
-                            onTpmsHighPsiChange = onTpmsHighPsiChange,
-                            onTpmsHighTempChange = onTpmsHighTempChange,
-                            sliderColors = sliderColors
-                        )
-                        subPage == SettingsSubPage.BATTERY_ALARMS -> BatteryAlarmsSubPage(
-                            telemetry = telemetry,
-                            onBatteryLowChange = onBatteryLowChange,
-                            onBatteryHighChange = onBatteryHighChange,
-                            sliderColors = sliderColors
-                        )
-                        category == SettingsCategory.GENERAL -> GeneralSettingsPane(
-                            currentLanguage = currentLanguage,
-                            onLanguageChange = onLanguageChange,
-                            tripRecordingEnabled = telemetry.tripRecordingEnabled,
-                            hasLocationPermission = hasLocationPermission,
-                            onTripRecordingEnabledChange = onTripRecordingEnabledChange,
-                            onOpenHomeLauncherSettings = onOpenHomeLauncherSettings,
-                            onReplayAppTour = onReplayAppTour
-                        )
-                        category == SettingsCategory.DISPLAY -> DisplaySettingsPane(
-                            telemetry = telemetry,
-                            launcherSettings = launcherSettings,
-                            isIdLang = isIdLang,
-                            onRoadEffectEnabledChange = onRoadEffectEnabledChange,
-                            onTopBarBrandLogoChange = onTopBarBrandLogoChange,
-                            onOpenIconSubPage = { activeSubPage = SettingsSubPage.ICON_STYLE },
-                            onOpenBackgroundPicker = onOpenBackgroundPicker
-                        )
-                        category == SettingsCategory.DOCK_ISLAND -> DockIslandSettingsPane(
-                            launcherSettings = launcherSettings,
-                            hasOverlayPermission = hasOverlayPermission,
-                            onDockEnabledChange = onDockEnabledChange,
-                            onDockDisplayModeChange = onDockDisplayModeChange,
-                            onDockPositionChange = onDockPositionChange,
-                            onDockSizeChange = onDockSizeChange,
-                            onRequestOverlayPermission = onRequestOverlayPermission
-                        )
-                        category == SettingsCategory.VOICE_AUDIO -> VoiceAudioSettingsPane(
-                            telemetry = telemetry,
-                            isIdLang = isIdLang,
-                            offlinePackStatus = offlinePackStatus,
-                            offlinePackReady = offlinePackReady,
-                            onOfflinePackUpdate = { statusText, allReady ->
-                                offlinePackStatus = statusText
-                                offlinePackReady = allReady
-                            },
-                            onWelcomeSoundModeChange = onWelcomeSoundModeChange,
-                            onEngineOffVoiceReminderChange = onEngineOffVoiceReminderChange,
-                            onVoiceButtonStyleChange = onVoiceButtonStyleChange,
-                            onOpenWakeWordSubPage = { activeSubPage = SettingsSubPage.WAKE_WORD }
-                        )
-                        category == SettingsCategory.VEHICLE_ALERTS -> VehicleAlertsSettingsPane(
-                            telemetry = telemetry,
-                            isIdLang = isIdLang,
-                            sliderColors = sliderColors,
-                            onSpeedLockThresholdChange = onSpeedLockThresholdChange,
-                            onCoolantOverheatChange = onCoolantOverheatChange,
-                            onOpenTpmsSubPage = { activeSubPage = SettingsSubPage.TPMS_ALARMS },
-                            onOpenBatterySubPage = { activeSubPage = SettingsSubPage.BATTERY_ALARMS }
-                        )
-                        category == SettingsCategory.SYSTEM_DIAGNOSTICS -> SystemDiagnosticsPane(
-                            healthSnapshot = healthSnapshot,
-                            isIdLang = isIdLang
-                        )
                     }
-                    Spacer(modifier = Modifier.height(6.dp))
                 }
             }
         }
@@ -1281,6 +1260,47 @@ private fun WakeWordSubPage(isIdLang: Boolean) {
                 )
             }
         )
+    }
+}
+
+@Composable
+private fun WakeWordEnrollSubPage(
+    isIdLang: Boolean,
+    onBackToWakeWord: () -> Unit
+) {
+    val context = LocalContext.current
+    val enrollment by WakeWordSignals.enrollment.collectAsState()
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState()),
+        contentAlignment = Alignment.Center
+    ) {
+        val current = enrollment
+        if (current != null) {
+            Box(
+                modifier = Modifier
+                    .widthIn(min = 260.dp, max = 330.dp)
+                    .wrapContentHeight()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(InsetCardBg)
+            ) {
+                VoiceEnrollContent(
+                    enrollment = current,
+                    isIdLang = isIdLang,
+                    compact = true,
+                    onCancel = {
+                        WakeWordSignals.cancelEnrollment(context)
+                        onBackToWakeWord()
+                    },
+                    onFinished = {
+                        WakeWordSignals.finishEnrollment()
+                        onBackToWakeWord()
+                    }
+                )
+            }
+        }
     }
 }
 
