@@ -377,9 +377,8 @@ class MainActivity : ComponentActivity() {
             }
 
             // Track offline GPS breadcrumbs & GPS ODO accumulation automatically when needed
-            val activeTrip by vehicleRepository.activeTrip.collectAsState()
             val maintenance by vehicleRepository.maintenance.collectAsState()
-            val needsGpsTracking = (activeTrip != null && telemetry.tripRecordingEnabled) ||
+            val needsGpsTracking = telemetry.tripRecordingEnabled ||
                 (!telemetry.obdConnected && maintenance.odometerSynced)
             // GPS permission is asked by the tour's last setup step (and on demand by GPS features)
             LaunchedEffect(needsGpsTracking, hasLocationPermission) {

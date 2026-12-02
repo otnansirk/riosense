@@ -203,7 +203,7 @@ class VoiceCommandController(
         runCatching {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 if (listenFocusRequest == null) {
-                    val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
+                    val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
                         .setAudioAttributes(
                             AudioAttributes.Builder()
                                 .setUsage(AudioAttributes.USAGE_ASSISTANT)
@@ -216,7 +216,7 @@ class VoiceCommandController(
                 }
             } else if (!hasLegacyListenFocus) {
                 @Suppress("DEPRECATION")
-                val res = am.requestAudioFocus(null, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
+                val res = am.requestAudioFocus(null, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
                 hasLegacyListenFocus = res == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
             }
         }

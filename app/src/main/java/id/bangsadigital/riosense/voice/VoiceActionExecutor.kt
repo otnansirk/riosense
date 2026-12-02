@@ -5,12 +5,15 @@ import android.content.Context
 import android.content.Intent
 import android.media.AudioManager
 import android.net.Uri
+import android.os.SystemClock
 import android.provider.MediaStore
 import android.view.KeyEvent
 import id.bangsadigital.riosense.data.VehicleRepository
+import id.bangsadigital.riosense.launcher.MediaSessionBridge
 import id.bangsadigital.riosense.launcher.WeatherRepository
 import id.bangsadigital.riosense.ui.components.ControlsTab
 import id.bangsadigital.riosense.ui.i18n.AppLanguage
+import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Locale
@@ -154,15 +157,24 @@ class VoiceActionExecutor(
             }
 
             is VoiceCommand.MediaControl -> {
-                val keyCode = when (command.action) {
-                    MediaAction.NEXT -> KeyEvent.KEYCODE_MEDIA_NEXT
-                    MediaAction.PREVIOUS -> KeyEvent.KEYCODE_MEDIA_PREVIOUS
-                    MediaAction.PLAY -> KeyEvent.KEYCODE_MEDIA_PLAY
-                    MediaAction.PAUSE -> KeyEvent.KEYCODE_MEDIA_PAUSE
+                when (command.action) {
+                    MediaAction.NEXT -> MediaSessionBridge.skipNext(context)
+                    MediaAction.PREVIOUS -> MediaSessionBridge.skipPrevious(context)
+                    MediaAction.PLAY -> {
+                        // Playing again while muted would look broken: bring the sound back too
+                        unmuteMediaIfMuted()
+                        MediaSessionBridge.play(context)
+                    }
+                    MediaAction.PAUSE -> {
+                        MediaSessionBridge.pause(context)
+                        delay(350L)
+                        val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+                        if (runCatching { am?.isMusicActive == true }.getOrDefault(false)) {
+                            MediaSessionBridge.pause(context)
+                            dispatchMediaKey(KeyEvent.KEYCODE_MEDIA_PAUSE)
+                        }
+                    }
                 }
-                // Playing again while muted would look broken: bring the sound back too
-                if (command.action == MediaAction.PLAY) unmuteMediaIfMuted()
-                dispatchMediaKey(keyCode)
                 val what = if (command.isVideo) (if (isId) "Video" else "Video") else (if (isId) "Musik" else "Music")
                 val label = when (command.action) {
                     MediaAction.NEXT -> if (isId) "Lagu berikutnya" else "Next track"
@@ -885,8 +897,9 @@ class VoiceActionExecutor(
 
     private fun dispatchMediaKey(keyCode: Int) {
         val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
-        audioManager.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, keyCode))
-        audioManager.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_UP, keyCode))
+        val now = SystemClock.uptimeMillis()
+        audioManager.dispatchMediaKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_DOWN, keyCode, 0))
+        audioManager.dispatchMediaKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_UP, keyCode, 0))
     }
 
     private fun adjustMediaVolume(action: VolumeAction) {

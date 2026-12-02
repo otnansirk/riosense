@@ -267,6 +267,34 @@ object MediaSessionBridge {
         }
     }
 
+    fun pause(context: Context) {
+        val targets = synchronized(lock) {
+            val active = watchedList.filter { it.playbackState?.state == PlaybackState.STATE_PLAYING }
+            val bound = boundController
+            if (bound != null && active.none { it.sessionToken == bound.sessionToken }) {
+                active + bound
+            } else {
+                active
+            }
+        }
+        if (targets.isNotEmpty()) {
+            targets.forEach { ctrl ->
+                runCatching { ctrl.transportControls.pause() }
+            }
+        } else {
+            dispatchMediaKey(context, KeyEvent.KEYCODE_MEDIA_PAUSE)
+        }
+    }
+
+    fun play(context: Context) {
+        val ctrl = synchronized(lock) { boundController }
+        if (ctrl != null) {
+            runCatching { ctrl.transportControls.play() }
+        } else {
+            dispatchMediaKey(context, KeyEvent.KEYCODE_MEDIA_PLAY)
+        }
+    }
+
     fun skipNext(context: Context) {
         val ctrl = boundController
         if (ctrl != null) {

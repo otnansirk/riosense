@@ -26,12 +26,20 @@ class TripGpsTracker(
 
     private var isTracking = false
     private var lastLocation: Location? = null
+    private var lastGpsFixMs = 0L
 
     private val listener = object : LocationListener {
         override fun onLocationChanged(location: Location) {
             if (location.accuracy > 65f) return
+            val nowMs = System.currentTimeMillis()
+            if (location.provider == LocationManager.GPS_PROVIDER) {
+                lastGpsFixMs = nowMs
+            } else if (location.provider == LocationManager.NETWORK_PROVIDER && nowMs - lastGpsFixMs < 15_000L) {
+                return
+            }
+
             val prev = lastLocation
-            if (prev != null && prev.distanceTo(location) < 18f) return
+            if (prev != null && prev.distanceTo(location) < 15f) return
 
             val deltaKm = if (prev != null) {
                 val km = prev.distanceTo(location) / 1000f
@@ -77,13 +85,14 @@ class TripGpsTracker(
         val lm = locationManager ?: return
         isTracking = true
         lastLocation = null
+        lastGpsFixMs = 0L
 
         runCatching {
             if (lm.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
                 lm.requestLocationUpdates(
                     LocationManager.GPS_PROVIDER,
-                    3000L,
-                    20f,
+                    2500L,
+                    15f,
                     listener,
                     Looper.getMainLooper()
                 )
@@ -105,5 +114,6 @@ class TripGpsTracker(
         isTracking = false
         runCatching { locationManager?.removeUpdates(listener) }
         lastLocation = null
+        lastGpsFixMs = 0L
     }
 }

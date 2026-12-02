@@ -1200,12 +1200,33 @@ class VehicleRepository(context: Context? = null) {
     fun recordGpsUpdate(point: TripRoutePoint, deltaKm: Float) {
         val state = _telemetry.value
         if (state.tripRecordingEnabled) {
-            val current = _activeTrip.value
-            if (current != null && current.routePoints.size < 1200) {
-                val speed = if (point.speedKmh > 0) point.speedKmh else state.speedKmh
-                _activeTrip.value = current.copy(
-                    routePoints = current.routePoints + point.copy(speedKmh = speed)
+            val gpsDrivenTrip = !state.obdConnected && !state.simulatorMode
+            val now = System.currentTimeMillis()
+            val current = _activeTrip.value ?: if (gpsDrivenTrip && (deltaKm >= 0.01f || point.speedKmh >= 4)) {
+                ActiveTripState(
+                    startTimeMs = now,
+                    maxCoolantTempC = state.coolantTempC,
+                    minBatteryV = state.batteryVoltage
                 )
+            } else null
+
+            if (current != null) {
+                val speed = if (point.speedKmh > 0) point.speedKmh else state.speedKmh
+                val updatedPoints = if (current.routePoints.size < 1200) {
+                    current.routePoints + point.copy(speedKmh = speed)
+                } else {
+                    current.routePoints
+                }
+                _activeTrip.value = if (gpsDrivenTrip) {
+                    current.copy(
+                        distanceKm = current.distanceKm + deltaKm.coerceAtLeast(0f),
+                        durationSec = ((now - current.startTimeMs) / 1000L).coerceAtLeast(1L),
+                        maxSpeedKmh = maxOf(current.maxSpeedKmh, point.speedKmh),
+                        routePoints = updatedPoints
+                    )
+                } else {
+                    current.copy(routePoints = updatedPoints)
+                }
             }
         }
 
