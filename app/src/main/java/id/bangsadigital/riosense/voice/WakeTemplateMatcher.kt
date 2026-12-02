@@ -197,8 +197,8 @@ object WakeTemplateMatcher {
 
     /**
      * Scores a segmented utterance against enrolled voice groups.
-     * In noisy cabin / active music, allows a slightly looser single-best threshold when the top 2
-     * samples of the same person agree, keeping false triggers low.
+     * Enforces duration-ratio sanity (~0.55x..1.70x template length) and multi-sample consensus
+     * so brief noises ("eh", coughs, door clicks) cannot false-trigger.
      */
     fun evaluateUtterance(
         utterance: Array<FloatArray>,
@@ -209,34 +209,12 @@ object WakeTemplateMatcher {
         var bestD1 = Float.MAX_VALUE
         var bestTop2 = Float.MAX_VALUE
         for (group in groups) {
-            val ds = group.templates.map { dtw(utterance, it) }.sorted()
-            if (ds.isEmpty()) continue
-            val d1 = ds[0]
-            val top2 = if (ds.size >= 2) (ds[0] + ds[1]) * 0.5f else ds[0]
-            if (d1 < bestD1) {
-                bestD1 = d1
-                bestTop2 = top2
-            }
-        }
-        val matched = bestD1 <= 2.05f || (noisy && bestD1 <= 2.15f && bestTop2 <= 2.22f)
-        return MatchScore(matched = matched, best = bestD1, top2Avg = bestTop2)
-    }
-
-    /**
-     * Evaluates a continuous sliding feature window via subsequence DTW so the wake phrase can be
-     * detected even when road noise or music keeps the microphone continuously active.
-     */
-    fun evaluateStream(
-        window: Array<FloatArray>,
-        groups: List<VoiceTemplateGroup>,
-        noisy: Boolean
-    ): MatchScore {
-        if (window.isEmpty() || groups.isEmpty()) return MatchScore(false, Float.MAX_VALUE, Float.MAX_VALUE)
-        var bestD1 = Float.MAX_VALUE
-        var bestTop2 = Float.MAX_VALUE
-        for (group in groups) {
-            val ds = group.templates.map { subsequenceDtw(window, it) }.sorted()
-            if (ds.isEmpty()) continue
+            val ds = group.templates.map { t ->
+                val minLen = (t.size * 0.55f).toInt().coerceAtLeast(15)
+                val maxLen = (t.size * 1.70f).toInt().coerceAtLeast(minLen)
+                if (utterance.size in minLen..maxLen) dtw(utterance, t) else Float.MAX_VALUE
+            }.sorted()
+            if (ds.isEmpty() || ds[0] >= Float.MAX_VALUE * 0.5f) continue
             val d1 = ds[0]
             val top2 = if (ds.size >= 2) (ds[0] + ds[1]) * 0.5f else ds[0]
             if (d1 < bestD1) {
@@ -245,7 +223,70 @@ object WakeTemplateMatcher {
             }
         }
         val matched = (bestD1 <= 1.85f && bestTop2 <= 1.98f) ||
-            (noisy && bestD1 <= 1.96f && bestTop2 <= 2.08f)
+            (noisy && bestD1 <= 1.98f && bestTop2 <= 2.10f)
+        return MatchScore(matched = matched, best = bestD1, top2Avg = bestTop2)
+    }
+
+    private data class SubsequenceHit(val distance: Float, val startIdx: Int, val endIdx: Int)
+
+    /**
+     * 2-stage continuous sliding-window detector (used when cabin noise / music is active):
+     * 1) Subsequence DTW over window-normalized features locates a span matching wake phrase duration.
+     * 2) Verifies the candidate span has real speech energy (rejects silence-padded grunts like "eh")
+     *    and passes exact local-CMVN DTW consensus across that person's recorded templates.
+     */
+    fun evaluateStream(
+        rawWindow: StreamingMfccBuffer.RawWindow,
+        groups: List<VoiceTemplateGroup>
+    ): MatchScore {
+        val rawFrames = rawWindow.rawFrames
+        val energies = rawWindow.energies
+        val n = rawFrames.size
+        if (n < 45 || energies.size != n || groups.isEmpty()) {
+            return MatchScore(false, Float.MAX_VALUE, Float.MAX_VALUE)
+        }
+        val windowNorm = normalizeWindow(rawFrames)
+        val sortedE = energies.sortedArray()
+        val floor25 = sortedE[n / 4]
+        val activeThreshold = maxOf(0.006f, floor25 * 1.45f)
+
+        var bestD1 = Float.MAX_VALUE
+        var bestTop2 = Float.MAX_VALUE
+        for (group in groups) {
+            var bestHit: SubsequenceHit? = null
+            for (t in group.templates) {
+                val hit = subsequenceDtwHit(windowNorm, t)
+                if (bestHit == null || hit.distance < bestHit.distance) {
+                    bestHit = hit
+                }
+            }
+            val hit = bestHit ?: continue
+            if (hit.distance > 2.00f || hit.endIdx <= hit.startIdx || hit.endIdx > n) continue
+
+            var activeFrames = 0
+            for (k in hit.startIdx until hit.endIdx) {
+                if (energies[k] >= activeThreshold) activeFrames++
+            }
+            val spanLen = hit.endIdx - hit.startIdx
+            val activeRatio = activeFrames.toFloat() / spanLen
+            if (activeRatio < 0.55f) continue
+
+            val sliceRaw = rawFrames.copyOfRange(hit.startIdx, hit.endIdx)
+            val localNorm = normalizeWindow(sliceRaw)
+            val ds = group.templates.map { t ->
+                val minLen = (t.size * 0.58f).toInt().coerceAtLeast(15)
+                val maxLen = (t.size * 1.60f).toInt().coerceAtLeast(minLen)
+                if (localNorm.size in minLen..maxLen) dtw(localNorm, t) else Float.MAX_VALUE
+            }.sorted()
+            if (ds.isEmpty() || ds[0] >= Float.MAX_VALUE * 0.5f) continue
+            val d1 = ds[0]
+            val top2 = if (ds.size >= 2) (ds[0] + ds[1]) * 0.5f else ds[0]
+            if (d1 < bestD1) {
+                bestD1 = d1
+                bestTop2 = top2
+            }
+        }
+        val matched = bestD1 <= 1.92f && bestTop2 <= 2.05f
         return MatchScore(matched = matched, best = bestD1, top2Avg = bestTop2)
     }
 
@@ -324,13 +365,12 @@ object WakeTemplateMatcher {
         return out
     }
 
-    private fun subsequenceDtw(stream: Array<FloatArray>, template: Array<FloatArray>): Float {
+    private fun subsequenceDtwHit(stream: Array<FloatArray>, template: Array<FloatArray>): SubsequenceHit {
         val n = stream.size
         val m = template.size
-        if (n < (m * 0.55f).toInt().coerceAtLeast(6) || m == 0) return Float.MAX_VALUE
-
-        val minSpan = (m * 0.55f).toInt().coerceAtLeast(6)
-        val maxSpan = (m * 1.75f).toInt().coerceAtLeast(minSpan)
+        val minSpan = (m * 0.60f).toInt().coerceAtLeast(18)
+        if (n < minSpan || m == 0) return SubsequenceHit(Float.MAX_VALUE, 0, 0)
+        val maxSpan = (m * 1.55f).toInt().coerceAtLeast(minSpan)
 
         var prevCost = FloatArray(m + 1) { Float.POSITIVE_INFINITY }
         var curCost = FloatArray(m + 1)
@@ -340,6 +380,8 @@ object WakeTemplateMatcher {
         prevStart[0] = 0
 
         var best = Float.MAX_VALUE
+        var bestStart = 0
+        var bestEnd = 0
         for (i in 1..n) {
             curCost[0] = 0f
             curStart[0] = i
@@ -378,16 +420,21 @@ object WakeTemplateMatcher {
             }
             val endCost = curCost[m]
             if (endCost < Float.POSITIVE_INFINITY) {
-                val span = i - curStart[m]
+                val startIdx = curStart[m]
+                val span = i - startIdx
                 if (span in minSpan..maxSpan) {
                     val norm = endCost / (span + m)
-                    if (norm < best) best = norm
+                    if (norm < best) {
+                        best = norm
+                        bestStart = startIdx
+                        bestEnd = i
+                    }
                 }
             }
             val tmpC = prevCost; prevCost = curCost; curCost = tmpC
             val tmpS = prevStart; prevStart = curStart; curStart = tmpS
         }
-        return best
+        return SubsequenceHit(best, bestStart, bestEnd)
     }
 
     private fun dtw(a: Array<FloatArray>, b: Array<FloatArray>): Float {
@@ -475,7 +522,10 @@ object WakeTemplateMatcher {
  * when road noise or cabin music prevents clean silence-based segmentation.
  */
 class StreamingMfccBuffer(private val capacityFrames: Int = 180) {
+    data class RawWindow(val rawFrames: Array<FloatArray>, val energies: FloatArray)
+
     private val ring = Array(capacityFrames) { FloatArray(WakeTemplateMatcher.NCEP - 1) }
+    private val energyRing = FloatArray(capacityFrames)
     private var writePos = 0
     private var frameCount = 0
 
@@ -529,6 +579,11 @@ class StreamingMfccBuffer(private val capacityFrames: Int = 180) {
 
         var pos = 0
         while (pos + WakeTemplateMatcher.FRAME <= sampleCount) {
+            var sumAbs = 0f
+            for (k in 0 until WakeTemplateMatcher.FRAME) {
+                sumAbs += kotlin.math.abs(sampleBuf[pos + k])
+            }
+            energyRing[writePos] = sumAbs / WakeTemplateMatcher.FRAME
             WakeTemplateMatcher.extractRawFrame(sampleBuf, pos, re, im, power, logMel, ring[writePos])
             writePos = (writePos + 1) % capacityFrames
             if (frameCount < capacityFrames) frameCount++
@@ -542,25 +597,26 @@ class StreamingMfccBuffer(private val capacityFrames: Int = 180) {
         return hpPeak
     }
 
-    /** Returns CMVN-normalized features for the last [maxFrames] (or null if < 40 frames captured). */
-    fun snapshotNormalized(maxFrames: Int = 160): Array<FloatArray>? {
+    /** Returns raw MFCC frames + energies for the last [maxFrames] (or null if < 45 frames captured). */
+    fun snapshotRaw(maxFrames: Int = 160): RawWindow? {
         val count = minOf(frameCount, maxFrames)
-        if (count < 40) return null
+        if (count < 45) return null
         val start = (writePos - count + capacityFrames) % capacityFrames
-        val windowRaw = Array(count) { i -> ring[(start + i) % capacityFrames] }
-        return WakeTemplateMatcher.normalizeWindow(windowRaw)
+        val windowRaw = Array(count) { i -> ring[(start + i) % capacityFrames].copyOf() }
+        val energies = FloatArray(count) { i -> energyRing[(start + i) % capacityFrames] }
+        return RawWindow(windowRaw, energies)
     }
 }
 
 /**
- * Cuts the mic stream into short utterances (0.25–2.5 s of sound followed by ~0.3 s of quiet).
+ * Cuts the mic stream into short utterances (0.36–2.5 s of sound followed by ~0.3 s of quiet).
  * Uses a ~270 Hz high-pass filter so low-frequency car engine rumble / music bass does not drown out voice onset.
  */
 class UtteranceSegmenter(private val onUtterance: (ShortArray) -> Unit) {
     private companion object {
         const val FRAME = 320 // 20 ms
         const val END_QUIET_FRAMES = 15 // 300 ms
-        const val MIN_FRAMES = 12 // 240 ms
+        const val MIN_FRAMES = 18 // 360 ms (rejects short grunts like "eh")
         const val MAX_FRAMES = 125 // 2.5 s
         const val PAD = 800 // 50 ms kept before/after
         const val HISTORY = 16_000 * 4

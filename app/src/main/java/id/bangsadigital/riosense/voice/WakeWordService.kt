@@ -427,18 +427,23 @@ class WakeWordService : Service() {
                     }
                 }
 
-                // Path B: continuous sliding-window subsequence DTW (handles cabin road noise & music playback)
-                if (nowMs >= cooldownUntilMs && recentActiveChunks > 0 && chunksSinceStreamCheck >= 3) {
+                // Path B: continuous sliding-window subsequence DTW (active only in cabin road noise or music playback)
+                if (isNoisy && nowMs >= cooldownUntilMs && recentActiveChunks > 0 && chunksSinceStreamCheck >= 3) {
                     chunksSinceStreamCheck = 0
-                    val window = streamBuf.snapshotNormalized(160)
-                    if (window != null) {
-                        val score = WakeTemplateMatcher.evaluateStream(window, voiceGroups, noisy = isNoisy)
+                    val rawWindow = streamBuf.snapshotRaw(160)
+                    if (rawWindow != null) {
+                        val score = WakeTemplateMatcher.evaluateStream(rawWindow, voiceGroups)
                         if (score.matched) {
                             log(
                                 "DETECTED Hai Rio (stream) d1=${"%.2f".format(score.best)} " +
                                     "top2=${"%.2f".format(score.top2Avg)} noisy=$isNoisy music=$isMusic"
                             )
                             triggerWake()
+                        } else if (score.best <= 2.15f) {
+                            log(
+                                "stream near-miss d1=${"%.2f".format(score.best)} " +
+                                    "top2=${"%.2f".format(score.top2Avg)} noisy=$isNoisy music=$isMusic"
+                            )
                         }
                     }
                 }
