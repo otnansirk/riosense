@@ -14,8 +14,11 @@ import android.media.AudioFormat
 import android.media.AudioManager
 import android.media.AudioRecord
 import android.media.MediaRecorder
+import android.media.audiofx.AcousticEchoCanceler
+import android.media.audiofx.NoiseSuppressor
 import android.os.Build
 import android.os.IBinder
+import android.os.SystemClock
 import androidx.core.content.ContextCompat
 import id.bangsadigital.riosense.MainActivity
 import id.bangsadigital.riosense.R
@@ -180,6 +183,8 @@ class WakeWordService : Service() {
 
     @Volatile private var running = false
     private var worker: Thread? = null
+    private var aec: AcousticEchoCanceler? = null
+    private var ns: NoiseSuppressor? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -263,7 +268,7 @@ class WakeWordService : Service() {
 
     private fun listenLoop() {
         val audioManager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
-        var templates = WakeTemplateMatcher.loadTemplates(this)
+        var voiceGroups = WakeTemplateMatcher.loadVoiceTemplates(this)
         var templatesVersion = WakeWordSignals.templatesVersion
         var enrolled = ArrayList<Array<FloatArray>>()
         var enrolledPcm = ArrayList<ShortArray>()
@@ -275,6 +280,22 @@ class WakeWordService : Service() {
         val shorts = ShortArray(CHUNK_SAMPLES)
         var heard: ShortArray? = null
         val segmenter = UtteranceSegmenter { heard = it }
+        val streamBuf = StreamingMfccBuffer()
+        var chunksSinceStreamCheck = 0
+        var recentActiveChunks = 0
+        var cooldownUntilMs = 0L
+
+        fun triggerWake() {
+            cooldownUntilMs = SystemClock.elapsedRealtime() + 2_500L
+            streamBuf.clear()
+            segmenter.reset()
+            chunksSinceStreamCheck = 0
+            recentActiveChunks = 0
+            WakeWordSignals.pausedByRioSense = true
+            releaseRecorder(recorder)
+            recorder = null
+            WakeWordSignals.emitDetected()
+        }
 
         try {
             while (running) {
@@ -286,6 +307,9 @@ class WakeWordService : Service() {
                     enrolledPcm = ArrayList()
                     heard = null
                     segmenter.reset(resetNoiseFloor = true)
+                    streamBuf.clear()
+                    chunksSinceStreamCheck = 0
+                    recentActiveChunks = 0
                     log("enroll started voice=$enrollVoice")
                 } else if (!enrolling) {
                     enrollVoice = -1
@@ -296,26 +320,33 @@ class WakeWordService : Service() {
                 val ownSession = recorder?.audioSessionId ?: -1
                 val reason = if (enrolling) null else pauseReason(audioManager, ownSession)
                 if (reason != lastReason) {
-                    log(if (reason == null) "listening (samples=${templates.size})" else "paused: $reason")
+                    val sampleCount = voiceGroups.sumOf { it.templates.size }
+                    log(if (reason == null) "listening (samples=$sampleCount)" else "paused: $reason")
                     lastReason = reason
                 }
                 if (reason != null) {
                     // Hand the mic back while paused
-                    recorder?.let { runCatching { it.stop() }; it.release() }
+                    releaseRecorder(recorder)
                     recorder = null
+                    streamBuf.clear()
+                    chunksSinceStreamCheck = 0
+                    recentActiveChunks = 0
                     Thread.sleep(400)
                     continue
                 }
                 if (recorder == null) {
                     recorder = openRecorder() ?: run { log("mic open failed"); Thread.sleep(1_000); null } ?: continue
                     segmenter.reset(resetNoiseFloor = enrolling)
+                    streamBuf.clear()
+                    chunksSinceStreamCheck = 0
+                    recentActiveChunks = 0
                     readErrors = 0
                 }
-                val read = recorder.read(shorts, 0, shorts.size)
+                val read = recorder!!.read(shorts, 0, shorts.size)
                 if (read <= 0) {
                     if (++readErrors >= 5) {
                         log("AudioRecord read=$read repeatedly, reopening")
-                        recorder.let { runCatching { it.stop() }; it.release() }
+                        releaseRecorder(recorder)
                         recorder = null
                         readErrors = 0
                         Thread.sleep(200)
@@ -328,13 +359,25 @@ class WakeWordService : Service() {
                     var peak = 0
                     for (i in 0 until read) peak = maxOf(peak, kotlin.math.abs(shorts[i].toInt()))
                     WakeWordSignals.setMicLevel((peak / 6_000f).coerceIn(0f, 1f))
+                } else {
+                    if (templatesVersion != WakeWordSignals.templatesVersion) {
+                        templatesVersion = WakeWordSignals.templatesVersion
+                        voiceGroups = WakeTemplateMatcher.loadVoiceTemplates(this)
+                    }
+                    if (voiceGroups.isNotEmpty()) {
+                        val hpPeak = streamBuf.push(shorts, read)
+                        if (hpPeak > 450) recentActiveChunks = 5 else if (recentActiveChunks > 0) recentActiveChunks--
+                        chunksSinceStreamCheck++
+                    }
                 }
-                val utterance = heard ?: continue
+
+                val utterance = heard
                 heard = null
-                val feats = WakeTemplateMatcher.features(utterance)
-                if (feats.isEmpty()) continue
 
                 if (enrollment != null) {
+                    if (utterance == null) continue
+                    val feats = WakeTemplateMatcher.features(utterance)
+                    if (feats.isEmpty()) continue
                     if (enrollment.voice != enrollVoice) {
                         enrollVoice = enrollment.voice
                         enrolled = ArrayList()
@@ -359,28 +402,51 @@ class WakeWordService : Service() {
                     WakeWordSignals.onEnrollProgress(this, enrollVoice, capturedCount, rejected = !ok)
                     continue
                 }
-                if (templatesVersion != WakeWordSignals.templatesVersion) {
-                    templatesVersion = WakeWordSignals.templatesVersion
-                    templates = WakeTemplateMatcher.loadTemplates(this)
-                }
-                if (templates.isEmpty()) continue
 
-                val d = WakeTemplateMatcher.bestDistance(feats, templates)
-                log("utterance len=${utterance.size} d=$d")
-                if (id.bangsadigital.riosense.BuildConfig.DEBUG) dumpUtterance(utterance, d)
-                if (d <= WakeTemplateMatcher.MATCH_THRESHOLD) {
-                    log("DETECTED Hai Rio")
-                    // Free the mic right away so the voice command recognizer can use it
-                    WakeWordSignals.pausedByRioSense = true
-                    recorder.let { runCatching { it.stop() }; it.release() }
-                    recorder = null
-                    WakeWordSignals.emitDetected()
+                if (voiceGroups.isEmpty()) continue
+
+                val isMusic = runCatching { audioManager.isMusicActive }.getOrDefault(false)
+                val isNoisy = isMusic || segmenter.currentNoiseFloor > 650f
+                val nowMs = SystemClock.elapsedRealtime()
+
+                // Path A: segmented utterance match (clean & low-CPU)
+                if (utterance != null) {
+                    val feats = WakeTemplateMatcher.features(utterance)
+                    if (feats.isNotEmpty()) {
+                        val score = WakeTemplateMatcher.evaluateUtterance(feats, voiceGroups, noisy = isNoisy)
+                        log(
+                            "utterance len=${utterance.size} d1=${"%.2f".format(score.best)} " +
+                                "top2=${"%.2f".format(score.top2Avg)} noisy=$isNoisy music=$isMusic"
+                        )
+                        if (id.bangsadigital.riosense.BuildConfig.DEBUG) dumpUtterance(utterance, score.best)
+                        if (score.matched && nowMs >= cooldownUntilMs) {
+                            log("DETECTED Hai Rio (utterance)")
+                            triggerWake()
+                            continue
+                        }
+                    }
+                }
+
+                // Path B: continuous sliding-window subsequence DTW (handles cabin road noise & music playback)
+                if (nowMs >= cooldownUntilMs && recentActiveChunks > 0 && chunksSinceStreamCheck >= 3) {
+                    chunksSinceStreamCheck = 0
+                    val window = streamBuf.snapshotNormalized(160)
+                    if (window != null) {
+                        val score = WakeTemplateMatcher.evaluateStream(window, voiceGroups, noisy = isNoisy)
+                        if (score.matched) {
+                            log(
+                                "DETECTED Hai Rio (stream) d1=${"%.2f".format(score.best)} " +
+                                    "top2=${"%.2f".format(score.top2Avg)} noisy=$isNoisy music=$isMusic"
+                            )
+                            triggerWake()
+                        }
+                    }
                 }
             }
         } catch (_: InterruptedException) {
             // service stopping
         } finally {
-            recorder?.let { runCatching { it.stop() }; it.release() }
+            releaseRecorder(recorder)
         }
     }
 
@@ -392,6 +458,17 @@ class WakeWordService : Service() {
             pcm.forEach { bb.putShort(it) }
             java.io.File(dir, "u_${System.currentTimeMillis()}_${"%.2f".format(d)}.pcm").writeBytes(bb.array())
             dir.listFiles()?.sortedBy { it.name }?.dropLast(60)?.forEach { it.delete() }
+        }
+    }
+
+    private fun releaseRecorder(recorder: AudioRecord?) {
+        runCatching { aec?.release() }
+        aec = null
+        runCatching { ns?.release() }
+        ns = null
+        recorder?.let {
+            runCatching { it.stop() }
+            runCatching { it.release() }
         }
     }
 
@@ -411,6 +488,18 @@ class WakeWordService : Service() {
             rec.release()
             return@runCatching null
         }
+        val sessionId = rec.audioSessionId
+        aec = if (runCatching { AcousticEchoCanceler.isAvailable() }.getOrDefault(false)) {
+            runCatching {
+                AcousticEchoCanceler.create(sessionId)?.apply { enabled = true }
+            }.getOrNull()
+        } else null
+        ns = if (runCatching { NoiseSuppressor.isAvailable() }.getOrDefault(false)) {
+            runCatching {
+                NoiseSuppressor.create(sessionId)?.apply { enabled = true }
+            }.getOrNull()
+        } else null
+        log("mic opened session=$sessionId aec=${aec != null} ns=${ns != null}")
         rec.startRecording()
         rec
     }.getOrNull()

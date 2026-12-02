@@ -37,11 +37,14 @@ object WakeTemplateMatcher {
     /** An enrollment sample must resemble the earlier ones this much (else: "say it again"). */
     const val ENROLL_CONSISTENCY = 2.4f
 
-    private const val FRAME = 400
-    private const val HOP = 160
+    const val FRAME = 400
+    const val HOP = 160
     private const val NFFT = 512
     private const val NMEL = 26
-    private const val NCEP = 13
+    const val NCEP = 13
+
+    data class VoiceTemplateGroup(val voiceId: Int, val templates: List<Array<FloatArray>>)
+    data class MatchScore(val matched: Boolean, val best: Float, val top2Avg: Float)
 
     private val window = FloatArray(FRAME) { (0.54 - 0.46 * cos(2 * PI * it / (FRAME - 1))).toFloat() }
     private val melBank: Array<FloatArray> = buildMelBank()
@@ -163,18 +166,27 @@ object WakeTemplateMatcher {
     }
 
     /** Features of every complete voice's samples (empty if none recorded yet). */
-    fun loadTemplates(context: Context): List<Array<FloatArray>> {
-        val voices = voiceIds(context).toSet()
-        return dir(context).listFiles().orEmpty()
-            .filter { f -> NAME.matchEntire(f.name)?.groupValues?.get(1)?.toInt() in voices }
-            .sortedBy { it.name }
-            .mapNotNull { f ->
-                runCatching {
-                    val sb = ByteBuffer.wrap(f.readBytes()).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
-                    val pcm = ShortArray(sb.remaining()).also { sb.get(it) }
-                    features(pcm)
-                }.getOrNull()
-            }
+    fun loadTemplates(context: Context): List<Array<FloatArray>> =
+        loadVoiceTemplates(context).flatMap { it.templates }
+
+    /** Complete voice templates grouped per enrolled person (enables multi-sample consensus). */
+    fun loadVoiceTemplates(context: Context): List<VoiceTemplateGroup> {
+        val voices = voiceIds(context)
+        if (voices.isEmpty()) return emptyList()
+        val files = dir(context).listFiles().orEmpty()
+        return voices.mapNotNull { voiceId ->
+            val templates = files
+                .filter { f -> NAME.matchEntire(f.name)?.groupValues?.get(1)?.toInt() == voiceId }
+                .sortedBy { it.name }
+                .mapNotNull { f ->
+                    runCatching {
+                        val sb = ByteBuffer.wrap(f.readBytes()).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
+                        val pcm = ShortArray(sb.remaining()).also { sb.get(it) }
+                        features(pcm)
+                    }.getOrNull()?.takeIf { it.isNotEmpty() }
+                }
+            if (templates.isEmpty()) null else VoiceTemplateGroup(voiceId = voiceId, templates = templates)
+        }
     }
 
     // ---- Matching ----
@@ -182,6 +194,107 @@ object WakeTemplateMatcher {
     /** Smallest distance between [utterance] and any template (lower = more alike). */
     fun bestDistance(utterance: Array<FloatArray>, templates: List<Array<FloatArray>>): Float =
         templates.minOfOrNull { dtw(utterance, it) } ?: Float.MAX_VALUE
+
+    /**
+     * Scores a segmented utterance against enrolled voice groups.
+     * In noisy cabin / active music, allows a slightly looser single-best threshold when the top 2
+     * samples of the same person agree, keeping false triggers low.
+     */
+    fun evaluateUtterance(
+        utterance: Array<FloatArray>,
+        groups: List<VoiceTemplateGroup>,
+        noisy: Boolean
+    ): MatchScore {
+        if (utterance.isEmpty() || groups.isEmpty()) return MatchScore(false, Float.MAX_VALUE, Float.MAX_VALUE)
+        var bestD1 = Float.MAX_VALUE
+        var bestTop2 = Float.MAX_VALUE
+        for (group in groups) {
+            val ds = group.templates.map { dtw(utterance, it) }.sorted()
+            if (ds.isEmpty()) continue
+            val d1 = ds[0]
+            val top2 = if (ds.size >= 2) (ds[0] + ds[1]) * 0.5f else ds[0]
+            if (d1 < bestD1) {
+                bestD1 = d1
+                bestTop2 = top2
+            }
+        }
+        val matched = bestD1 <= 2.05f || (noisy && bestD1 <= 2.15f && bestTop2 <= 2.22f)
+        return MatchScore(matched = matched, best = bestD1, top2Avg = bestTop2)
+    }
+
+    /**
+     * Evaluates a continuous sliding feature window via subsequence DTW so the wake phrase can be
+     * detected even when road noise or music keeps the microphone continuously active.
+     */
+    fun evaluateStream(
+        window: Array<FloatArray>,
+        groups: List<VoiceTemplateGroup>,
+        noisy: Boolean
+    ): MatchScore {
+        if (window.isEmpty() || groups.isEmpty()) return MatchScore(false, Float.MAX_VALUE, Float.MAX_VALUE)
+        var bestD1 = Float.MAX_VALUE
+        var bestTop2 = Float.MAX_VALUE
+        for (group in groups) {
+            val ds = group.templates.map { subsequenceDtw(window, it) }.sorted()
+            if (ds.isEmpty()) continue
+            val d1 = ds[0]
+            val top2 = if (ds.size >= 2) (ds[0] + ds[1]) * 0.5f else ds[0]
+            if (d1 < bestD1) {
+                bestD1 = d1
+                bestTop2 = top2
+            }
+        }
+        val matched = (bestD1 <= 1.85f && bestTop2 <= 1.98f) ||
+            (noisy && bestD1 <= 1.96f && bestTop2 <= 2.08f)
+        return MatchScore(matched = matched, best = bestD1, top2Avg = bestTop2)
+    }
+
+    internal fun extractRawFrame(
+        preEmph: FloatArray,
+        offset: Int,
+        re: FloatArray,
+        im: FloatArray,
+        power: FloatArray,
+        logMel: FloatArray,
+        out: FloatArray
+    ) {
+        re.fill(0f); im.fill(0f)
+        for (i in 0 until FRAME) re[i] = preEmph[offset + i] * window[i]
+        fft(re, im)
+        for (k in power.indices) power[k] = re[k] * re[k] + im[k] * im[k]
+        for (m in 0 until NMEL) {
+            var s = 0f
+            val bank = melBank[m]
+            for (k in bank.indices) s += bank[k] * power[k]
+            logMel[m] = ln(s + 1e-6f)
+        }
+        for (c in 1 until NCEP) {
+            var s = 0f
+            val row = dct[c]
+            for (n in 0 until NMEL) s += row[n] * logMel[n]
+            out[c - 1] = s
+        }
+    }
+
+    internal fun normalizeWindow(rawFrames: Array<FloatArray>): Array<FloatArray> {
+        val frames = rawFrames.size
+        if (frames == 0) return emptyArray()
+        val dim = NCEP - 1
+        val out = Array(frames) { FloatArray(dim) }
+        for (c in 0 until dim) {
+            var mean = 0f
+            for (f in 0 until frames) mean += rawFrames[f][c]
+            mean /= frames
+            var v = 0f
+            for (f in 0 until frames) {
+                val d = rawFrames[f][c] - mean
+                v += d * d
+            }
+            val sd = sqrt(v / frames) + 1e-6f
+            for (f in 0 until frames) out[f][c] = (rawFrames[f][c] - mean) / sd
+        }
+        return out
+    }
 
     /** 12 MFCCs per 10 ms frame, normalized per utterance (so loudness and mic distance don't matter). */
     fun features(pcm: ShortArray): Array<FloatArray> {
@@ -196,23 +309,7 @@ object WakeTemplateMatcher {
         val logMel = FloatArray(NMEL)
         val out = Array(frames) { FloatArray(NCEP - 1) }
         for (f in 0 until frames) {
-            val off = f * HOP
-            re.fill(0f); im.fill(0f)
-            for (i in 0 until FRAME) re[i] = x[off + i] * window[i]
-            fft(re, im)
-            for (k in power.indices) power[k] = re[k] * re[k] + im[k] * im[k]
-            for (m in 0 until NMEL) {
-                var s = 0f
-                val bank = melBank[m]
-                for (k in bank.indices) s += bank[k] * power[k]
-                logMel[m] = ln(s + 1e-6f)
-            }
-            for (c in 1 until NCEP) {
-                var s = 0f
-                val row = dct[c]
-                for (n in 0 until NMEL) s += row[n] * logMel[n]
-                out[f][c - 1] = s
-            }
+            extractRawFrame(x, f * HOP, re, im, power, logMel, out[f])
         }
         // Per-utterance mean/variance normalization
         for (c in 0 until NCEP - 1) {
@@ -225,6 +322,72 @@ object WakeTemplateMatcher {
             for (f in 0 until frames) out[f][c] = (out[f][c] - mean) / sd
         }
         return out
+    }
+
+    private fun subsequenceDtw(stream: Array<FloatArray>, template: Array<FloatArray>): Float {
+        val n = stream.size
+        val m = template.size
+        if (n < (m * 0.55f).toInt().coerceAtLeast(6) || m == 0) return Float.MAX_VALUE
+
+        val minSpan = (m * 0.55f).toInt().coerceAtLeast(6)
+        val maxSpan = (m * 1.75f).toInt().coerceAtLeast(minSpan)
+
+        var prevCost = FloatArray(m + 1) { Float.POSITIVE_INFINITY }
+        var curCost = FloatArray(m + 1)
+        var prevStart = IntArray(m + 1)
+        var curStart = IntArray(m + 1)
+        prevCost[0] = 0f
+        prevStart[0] = 0
+
+        var best = Float.MAX_VALUE
+        for (i in 1..n) {
+            curCost[0] = 0f
+            curStart[0] = i
+            val ai = stream[i - 1]
+            for (j in 1..m) {
+                val bj = template[j - 1]
+                var d = 0f
+                for (k in ai.indices) {
+                    val t = ai[k] - bj[k]
+                    d += t * t
+                }
+                val step = sqrt(d)
+                val cDiag = prevCost[j - 1]
+                val cUp = prevCost[j]
+                if (j == 1) {
+                    if (cDiag <= cUp) {
+                        curCost[1] = step + cDiag
+                        curStart[1] = prevStart[0]
+                    } else {
+                        curCost[1] = step + cUp
+                        curStart[1] = prevStart[1]
+                    }
+                } else {
+                    val cLeft = curCost[j - 1]
+                    if (cDiag <= cUp && cDiag <= cLeft) {
+                        curCost[j] = step + cDiag
+                        curStart[j] = prevStart[j - 1]
+                    } else if (cUp <= cLeft) {
+                        curCost[j] = step + cUp
+                        curStart[j] = prevStart[j]
+                    } else {
+                        curCost[j] = step + cLeft
+                        curStart[j] = curStart[j - 1]
+                    }
+                }
+            }
+            val endCost = curCost[m]
+            if (endCost < Float.POSITIVE_INFINITY) {
+                val span = i - curStart[m]
+                if (span in minSpan..maxSpan) {
+                    val norm = endCost / (span + m)
+                    if (norm < best) best = norm
+                }
+            }
+            val tmpC = prevCost; prevCost = curCost; curCost = tmpC
+            val tmpS = prevStart; prevStart = curStart; curStart = tmpS
+        }
+        return best
     }
 
     private fun dtw(a: Array<FloatArray>, b: Array<FloatArray>): Float {
@@ -251,8 +414,9 @@ object WakeTemplateMatcher {
     private fun buildMelBank(): Array<FloatArray> {
         fun mel(f: Double) = 2595 * log10(1 + f / 700)
         fun hz(m: Double) = 700 * (10.0.pow(m / 2595) - 1)
-        val lo = mel(100.0)
-        val hi = mel(7600.0)
+        // Speech band (250-4500 Hz) ignores car engine/road rumble (<250 Hz) and music hi-hat hiss (>4.5 kHz)
+        val lo = mel(250.0)
+        val hi = mel(4500.0)
         val bins = IntArray(NMEL + 2) { i ->
             val f = hz(lo + (hi - lo) * i / (NMEL + 1))
             ((NFFT + 1) * f / SAMPLE_RATE).toInt()
@@ -307,13 +471,95 @@ object WakeTemplateMatcher {
 }
 
 /**
- * Cuts the mic stream into short utterances (0.25–2.5 s of sound followed by ~0.4 s of quiet).
- * The loudness threshold follows the background noise (road / AC), so it works in a moving car.
+ * Incremental raw MFCC circular buffer (~1.8 s window) for continuous subsequence DTW detection
+ * when road noise or cabin music prevents clean silence-based segmentation.
+ */
+class StreamingMfccBuffer(private val capacityFrames: Int = 180) {
+    private val ring = Array(capacityFrames) { FloatArray(WakeTemplateMatcher.NCEP - 1) }
+    private var writePos = 0
+    private var frameCount = 0
+
+    private var sampleBuf = FloatArray(4096)
+    private var sampleCount = 0
+    private var prevRawSample = 0f
+    private var hasPrevSample = false
+
+    private var hpState = 0f
+    private var hpPrevIn = 0f
+
+    private val re = FloatArray(512)
+    private val im = FloatArray(512)
+    private val power = FloatArray(257)
+    private val logMel = FloatArray(26)
+
+    fun clear() {
+        writePos = 0
+        frameCount = 0
+        sampleCount = 0
+        prevRawSample = 0f
+        hasPrevSample = false
+        hpState = 0f
+        hpPrevIn = 0f
+    }
+
+    /** Appends [count] PCM samples, extracts all complete MFCC frames, and returns high-pass (~270 Hz) peak. */
+    fun push(pcm: ShortArray, count: Int): Int {
+        if (count <= 0) return 0
+        if (sampleCount + count > sampleBuf.size) {
+            sampleBuf = sampleBuf.copyOf(sampleCount + count + 1024)
+        }
+        var hpPeak = 0
+        for (i in 0 until count) {
+            val raw = pcm[i].toFloat()
+            val hp = 0.90f * (hpState + raw - hpPrevIn)
+            hpState = hp
+            hpPrevIn = raw
+            val hpAbs = kotlin.math.abs(hp.roundToInt())
+            if (hpAbs > hpPeak) hpPeak = hpAbs
+
+            val pre = if (!hasPrevSample) {
+                hasPrevSample = true
+                raw / 32768f
+            } else {
+                (raw - 0.97f * prevRawSample) / 32768f
+            }
+            prevRawSample = raw
+            sampleBuf[sampleCount++] = pre
+        }
+
+        var pos = 0
+        while (pos + WakeTemplateMatcher.FRAME <= sampleCount) {
+            WakeTemplateMatcher.extractRawFrame(sampleBuf, pos, re, im, power, logMel, ring[writePos])
+            writePos = (writePos + 1) % capacityFrames
+            if (frameCount < capacityFrames) frameCount++
+            pos += WakeTemplateMatcher.HOP
+        }
+        val leftover = sampleCount - pos
+        if (leftover > 0 && pos > 0) {
+            System.arraycopy(sampleBuf, pos, sampleBuf, 0, leftover)
+        }
+        sampleCount = leftover
+        return hpPeak
+    }
+
+    /** Returns CMVN-normalized features for the last [maxFrames] (or null if < 40 frames captured). */
+    fun snapshotNormalized(maxFrames: Int = 160): Array<FloatArray>? {
+        val count = minOf(frameCount, maxFrames)
+        if (count < 40) return null
+        val start = (writePos - count + capacityFrames) % capacityFrames
+        val windowRaw = Array(count) { i -> ring[(start + i) % capacityFrames] }
+        return WakeTemplateMatcher.normalizeWindow(windowRaw)
+    }
+}
+
+/**
+ * Cuts the mic stream into short utterances (0.25–2.5 s of sound followed by ~0.3 s of quiet).
+ * Uses a ~270 Hz high-pass filter so low-frequency car engine rumble / music bass does not drown out voice onset.
  */
 class UtteranceSegmenter(private val onUtterance: (ShortArray) -> Unit) {
     private companion object {
         const val FRAME = 320 // 20 ms
-        const val END_QUIET_FRAMES = 20 // 400 ms
+        const val END_QUIET_FRAMES = 15 // 300 ms
         const val MIN_FRAMES = 12 // 240 ms
         const val MAX_FRAMES = 125 // 2.5 s
         const val PAD = 800 // 50 ms kept before/after
@@ -327,12 +573,18 @@ class UtteranceSegmenter(private val onUtterance: (ShortArray) -> Unit) {
     private var frameFill = 0
     private var frameIndex = 0L
     private var noiseFloor = 300f
+    private var hpState = 0f
+    private var hpPrevIn = 0f
     private var speechStart = -1L
     private var lastLoud = -1L
     private var quiet = 0
 
+    val currentNoiseFloor: Float
+        get() = noiseFloor
+
     fun reset(resetNoiseFloor: Boolean = false) {
         speechStart = -1; quiet = 0; frameFill = 0; framePeak = 0
+        hpState = 0f; hpPrevIn = 0f
         if (resetNoiseFloor) noiseFloor = 300f
     }
 
@@ -341,7 +593,11 @@ class UtteranceSegmenter(private val onUtterance: (ShortArray) -> Unit) {
             val s = data[i]
             history[(written % HISTORY).toInt()] = s
             written++
-            val a = kotlin.math.abs(s.toInt())
+            val raw = s.toFloat()
+            val hp = 0.90f * (hpState + raw - hpPrevIn)
+            hpState = hp
+            hpPrevIn = raw
+            val a = kotlin.math.abs(hp.roundToInt())
             if (a > framePeak) framePeak = a
             if (++frameFill == FRAME) {
                 onFrame(framePeak, minThreshold)
@@ -353,14 +609,18 @@ class UtteranceSegmenter(private val onUtterance: (ShortArray) -> Unit) {
     }
 
     private fun onFrame(peak: Int, minThreshold: Int) {
-        val threshold = maxOf(minThreshold.toFloat(), noiseFloor * 3f)
+        val threshold = maxOf(minThreshold.toFloat(), noiseFloor * 2.1f)
         val loud = peak > threshold
         if (!loud && speechStart < 0) noiseFloor = noiseFloor * 0.97f + peak * 0.03f
         if (loud) {
             if (speechStart < 0) speechStart = frameIndex
             lastLoud = frameIndex
             quiet = 0
-            if (frameIndex - speechStart > MAX_FRAMES) speechStart = -1 // too long: talking/music, not a wake word
+            if (frameIndex - speechStart > MAX_FRAMES) {
+                // Continuous cabin noise / music: gently track background level instead of locking out
+                noiseFloor = noiseFloor * 0.90f + peak * 0.10f
+                speechStart = -1
+            }
             return
         }
         if (speechStart < 0) return

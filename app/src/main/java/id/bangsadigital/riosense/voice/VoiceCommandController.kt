@@ -2,6 +2,9 @@ package id.bangsadigital.riosense.voice
 
 import android.content.Context
 import android.content.Intent
+import android.media.AudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioManager
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.os.Build
@@ -54,6 +57,9 @@ class VoiceCommandController(
     private var activeLanguage: AppLanguage = AppLanguage.ID
     private var currentSessionOffline: Boolean = false
     private var hasRetriedOfflineThisTurn: Boolean = false
+    private val audioManager = context.applicationContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+    private var listenFocusRequest: AudioFocusRequest? = null
+    private var hasLegacyListenFocus: Boolean = false
 
     private val _uiState = MutableStateFlow(VoiceUiState())
     val uiState: StateFlow<VoiceUiState> = _uiState.asStateFlow()
@@ -144,15 +150,18 @@ class VoiceCommandController(
             )
         }
 
+        requestListenAudioFocus()
         runCatching {
             speechRecognizer?.startListening(intent)
         }.onFailure {
+            abandonListenAudioFocus()
             _uiState.update { it.copy(isListening = false) }
         }
     }
 
     fun stopListening() {
         mainHandler.post {
+            abandonListenAudioFocus()
             runCatching { speechRecognizer?.stopListening() }
             _uiState.update { it.copy(isListening = false) }
         }
@@ -184,7 +193,46 @@ class VoiceCommandController(
     fun destroy() {
         mainHandler.post {
             cancelDismissTimer()
+            abandonListenAudioFocus()
             releaseRecognizer()
+        }
+    }
+
+    private fun requestListenAudioFocus() {
+        val am = audioManager ?: return
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                if (listenFocusRequest == null) {
+                    val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
+                        .setAudioAttributes(
+                            AudioAttributes.Builder()
+                                .setUsage(AudioAttributes.USAGE_ASSISTANT)
+                                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                                .build()
+                        )
+                        .build()
+                    listenFocusRequest = req
+                    am.requestAudioFocus(req)
+                }
+            } else if (!hasLegacyListenFocus) {
+                @Suppress("DEPRECATION")
+                val res = am.requestAudioFocus(null, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
+                hasLegacyListenFocus = res == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+            }
+        }
+    }
+
+    private fun abandonListenAudioFocus() {
+        val am = audioManager ?: return
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                listenFocusRequest?.let { am.abandonAudioFocusRequest(it) }
+                listenFocusRequest = null
+            } else if (hasLegacyListenFocus) {
+                @Suppress("DEPRECATION")
+                am.abandonAudioFocus(null)
+                hasLegacyListenFocus = false
+            }
         }
     }
 
@@ -236,10 +284,12 @@ class VoiceCommandController(
                 override fun onBufferReceived(buffer: ByteArray?) = Unit
 
                 override fun onEndOfSpeech() {
+                    abandonListenAudioFocus()
                     _uiState.update { it.copy(isListening = false, audioLevel = 0f) }
                 }
 
                 override fun onError(error: Int) {
+                    abandonListenAudioFocus()
                     val isId = activeLanguage == AppLanguage.ID
 
                     // Seamless auto-fallback: if online recognition fails due to sudden network loss,
