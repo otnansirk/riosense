@@ -23,6 +23,8 @@ data class VoiceFeedbackCard(
     val detailLines: List<String> = emptyList(),
     val isError: Boolean = false,
     val speakDetails: Boolean = true,
+    val spokenText: String? = null,
+    val replyLanguage: AppLanguage? = null,
     val timestampMs: Long = System.currentTimeMillis()
 )
 

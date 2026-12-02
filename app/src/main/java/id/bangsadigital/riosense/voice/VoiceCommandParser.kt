@@ -29,6 +29,12 @@ sealed interface VoiceCommand {
     data class VolumeControl(val action: VolumeAction) : VoiceCommand
     data class SetVolumePercent(val percent: Int) : VoiceCommand
     data class QueryStatus(val topic: StatusTopic) : VoiceCommand
+    data class QueryTime(val replyLanguage: AppLanguage? = null) : VoiceCommand
+    data class QueryWeather(
+        val city: String? = null,
+        val dayOffset: Int = 0, // 0 = today/now, 1 = tomorrow (besok), 2 = day after tomorrow (lusa)
+        val replyLanguage: AppLanguage? = null
+    ) : VoiceCommand
     data class OpenControls(val tab: ControlsTab?) : VoiceCommand
     data object CloseMenus : VoiceCommand
     data object MinimizeApp : VoiceCommand
@@ -130,6 +136,10 @@ object VoiceCommandParser {
 
         // 4. Music playback (default priority: Spotify -> YouTube Music -> Other Music -> YouTube)
         parseMusicCommand(rawLower)?.let { return it }
+
+        // 4.5. Time & Weather Q&A (bilingual ID + EN independent of UI language)
+        parseTimeCommand(rawLower)?.let { return it }
+        parseWeatherCommand(rawLower)?.let { return it }
 
         // 5. Google Maps navigation & location search
         parseMapsCommand(rawLower)?.let { return it }
@@ -337,6 +347,8 @@ object VoiceCommandParser {
             .replace(Regex("\\bpengaturan\\s*nya\\b"), "pengaturan")
             .replace(Regex("\\bmenu\\s*nya\\b"), "menu")
             .replace(Regex("\\bmobil\\s*nya\\b"), "mobil")
+            .replace(Regex("\\bcuaca\\s*nya\\b"), "cuaca")
+            .replace(Regex("\\bjam\\s*nya\\b"), "jam")
     }
 
     /**
@@ -713,5 +725,117 @@ object VoiceCommandParser {
         val rest = w.filter { it !in MEDIA_NOUNS && it !in OFF_VERBS && it !in ON_VERBS && it !in FILLERS && it != "turn" && it != "off" && it != "on" }
         if (rest.isNotEmpty()) return null
         return VoiceCommand.MediaControl(if (isOff) MediaAction.PAUSE else MediaAction.PLAY, isVideo = mentionsVideo(text))
+    }
+
+    private fun parseTimeCommand(text: String): VoiceCommand.QueryTime? {
+        if (containsAny(text, "km", "kilometer", "perjalanan", "alarm", "setel", "atur", "next time", "play time", "service time")) {
+            return null
+        }
+        val clean = text.replace(Regex("[?!.,'\"]"), " ").replace(Regex("\\s+"), " ").trim()
+        val isIdTime = containsAny(
+            clean,
+            "jam berapa", "pukul berapa", "jam brp", "sekarang jam", "jam sekarang",
+            "jam saat ini", "waktu sekarang", "waktu saat ini", "cek jam", "lihat jam",
+            "info jam", "tunjukkan jam", "kasih tahu jam"
+        ) || Regex("\\b(?:jam|pukul)\\s+(?:berapa|brp)\\b").containsMatchIn(clean)
+        if (isIdTime) return VoiceCommand.QueryTime(replyLanguage = AppLanguage.ID)
+
+        val isEnTime = containsAny(
+            clean,
+            "what time", "what s the time", "whats the time", "what is the time",
+            "tell me the time", "current time", "time now", "time is it",
+            "check time", "check the time", "the time please", "got the time", "do you have the time"
+        )
+        if (isEnTime) return VoiceCommand.QueryTime(replyLanguage = AppLanguage.EN)
+
+        return null
+    }
+
+    private fun parseWeatherCommand(text: String): VoiceCommand.QueryWeather? {
+        val clean = text.replace(Regex("[?!.,'\"]"), " ").replace(Regex("\\s+"), " ").trim()
+        val isIdCue = containsAny(
+            clean,
+            "cuaca", "prakiraan", "ramalan cuaca", "prediksi hujan",
+            "hujan gak", "hujan ga", "hujan tidak", "bakal hujan", "akan hujan", "apakah hujan",
+            "suhu luar", "suhu udara", "suhu di luar", "temperatur luar"
+        )
+        val isEnCue = containsAny(
+            clean,
+            "weather", "forecast", "is it raining", "will it rain", "going to rain",
+            "outside temperature", "temperature outside", "temp outside"
+        )
+        if (!isIdCue && !isEnCue) return null
+
+        val replyLang = when {
+            containsAny(
+                clean,
+                "cuaca", "hari ini", "besok", "lusa", "sekarang", "prediksi",
+                "prakiraan", "ramalan", "hujan", "gimana", "bagaimana", "cek", "suhu", " di "
+            ) -> AppLanguage.ID
+            containsAny(
+                clean,
+                "weather", "forecast", "today", "tomorrow", "raining", "rain",
+                "what", "how", "check", " in ", "outside"
+            ) -> AppLanguage.EN
+            else -> null
+        }
+
+        val dayOffset = when {
+            containsAny(clean, "lusa", "day after tomorrow", "2 hari lagi", "dua hari lagi", "in two days", "in 2 days") -> 2
+            containsAny(clean, "besok", "esok", "tomorrow", "tomorrows") -> 1
+            else -> 0
+        }
+
+        val city = extractWeatherCity(clean)
+        return VoiceCommand.QueryWeather(
+            city = city,
+            dayOffset = dayOffset,
+            replyLanguage = replyLang
+        )
+    }
+
+    private fun extractWeatherCity(clean: String): String? {
+        val localWords = setOf(
+            "sini", "luar", "sekitar", "sekitar sini", "lokasi ini", "tempat ini",
+            "here", "outside", "current location", "my location", "nearby", "area"
+        )
+        val edgeNoise = setOf(
+            "hari", "ini", "sekarang", "saat", "besok", "esok", "lusa",
+            "today", "now", "tomorrow", "tomorrows", "day", "after",
+            "dong", "ya", "nih", "please", "gak", "ga", "nggak", "tidak",
+            "apa", "gimana", "bagaimana", "hujan", "panas", "cerah", "mendung",
+            "kota", "kabupaten", "daerah", "wilayah", "like", "what", "how", "is", "it"
+        )
+
+        fun stripNoiseTokens(raw: String, removeAllNoise: Boolean): String? {
+            val tokens = raw.split(' ').filter { it.isNotBlank() }.toMutableList()
+            if (removeAllNoise) {
+                val allWeatherNoise = edgeNoise + setOf(
+                    "cuaca", "prakiraan", "ramalan", "prediksi", "weather", "forecast",
+                    "suhu", "temperatur", "temperature", "temp", "cek", "check", "lihat",
+                    "info", "kasih", "tahu", "tell", "me", "the", "a", "an", "for", "of",
+                    "about", "will", "going", "to", "rain", "raining", "bakal", "akan", "apakah",
+                    "di", "in", "at", "on", "outside", "luar", "udara"
+                )
+                tokens.removeAll { it in allWeatherNoise }
+            } else {
+                while (tokens.isNotEmpty() && tokens.first() in edgeNoise) tokens.removeAt(0)
+                while (tokens.isNotEmpty() && tokens.last() in edgeNoise) tokens.removeAt(tokens.lastIndex)
+            }
+            val candidate = tokens.joinToString(" ").trim()
+            if (candidate.length < 2 || candidate in localWords) return null
+            return candidate
+        }
+
+        val prepMatch = Regex("\\b(?:di|in|for|at)\\s+(.+)$").find(clean)
+        if (prepMatch != null) {
+            val afterPrep = prepMatch.groupValues[1].trim()
+            val extracted = stripNoiseTokens(afterPrep, removeAllNoise = false)
+            if (extracted != null) return extracted
+            // If user specifically said "di luar" / "here", don't fall back to extracting junk
+            if (afterPrep.split(' ').any { it in localWords }) return null
+        }
+
+        return stripNoiseTokens(clean, removeAllNoise = true)
     }
 }

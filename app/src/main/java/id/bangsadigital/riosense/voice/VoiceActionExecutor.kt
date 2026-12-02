@@ -8,8 +8,12 @@ import android.net.Uri
 import android.provider.MediaStore
 import android.view.KeyEvent
 import id.bangsadigital.riosense.data.VehicleRepository
+import id.bangsadigital.riosense.launcher.WeatherRepository
 import id.bangsadigital.riosense.ui.components.ControlsTab
 import id.bangsadigital.riosense.ui.i18n.AppLanguage
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Locale
 
 /**
  * Executes parsed [VoiceCommand] intents natively on the Android Head Unit
@@ -19,7 +23,7 @@ class VoiceActionExecutor(
     private val context: Context,
     private val repository: VehicleRepository
 ) {
-    fun execute(
+    suspend fun execute(
         command: VoiceCommand,
         language: AppLanguage,
         onOpenControls: (ControlsTab?) -> Unit,
@@ -195,6 +199,14 @@ class VoiceActionExecutor(
                 maintenance = maintenance,
                 errorCount = errorLogs.size,
                 latestErrorTitle = errorLogs.firstOrNull()?.let { "${it.code} · ${it.title}" }
+            )
+
+            is VoiceCommand.QueryTime -> buildTimeCard(command.replyLanguage ?: language)
+
+            is VoiceCommand.QueryWeather -> buildWeatherCard(
+                city = command.city,
+                dayOffset = command.dayOffset,
+                replyLang = command.replyLanguage ?: language
             )
 
             is VoiceCommand.OpenControls -> {
@@ -479,6 +491,167 @@ class VoiceActionExecutor(
     /** Reminder that live numbers are 0 until an OBD-II adapter is connected. */
     private fun obdHint(telemetry: id.bangsadigital.riosense.model.VehicleTelemetry, isId: Boolean): String? =
         if (telemetry.obdConnected) null else if (isId) "OBD-II belum terhubung" else "OBD-II not connected"
+
+    private fun buildTimeCard(replyLang: AppLanguage): VoiceFeedbackCard {
+        val replyIsId = replyLang == AppLanguage.ID
+        val cal = Calendar.getInstance()
+        val now = cal.time
+        return if (replyIsId) {
+            val timeStr = SimpleDateFormat("HH:mm", Locale.US).format(now)
+            val dateStr = SimpleDateFormat("EEEE, d MMMM yyyy", Locale("id", "ID")).format(now)
+            val hour24 = cal.get(Calendar.HOUR_OF_DAY)
+            val minute = cal.get(Calendar.MINUTE)
+            val spokenTime = if (minute == 0) {
+                "Sekarang pukul $hour24 tepat, $dateStr"
+            } else {
+                "Sekarang pukul $hour24 lewat $minute menit, $dateStr"
+            }
+            VoiceFeedbackCard(
+                title = "Jam Sekarang",
+                subtitle = "Pukul $timeStr",
+                detailLines = listOf(dateStr),
+                spokenText = spokenTime,
+                replyLanguage = AppLanguage.ID
+            )
+        } else {
+            val timeStr = SimpleDateFormat("h:mm a", Locale.US).format(now)
+            val fullDateStr = SimpleDateFormat("EEEE, MMMM d, yyyy", Locale.US).format(now)
+            val shortDateStr = SimpleDateFormat("EEEE, MMMM d", Locale.US).format(now)
+            VoiceFeedbackCard(
+                title = "Current Time",
+                subtitle = timeStr,
+                detailLines = listOf(fullDateStr),
+                spokenText = "It's $timeStr, $shortDateStr",
+                replyLanguage = AppLanguage.EN
+            )
+        }
+    }
+
+    private suspend fun buildWeatherCard(
+        city: String?,
+        dayOffset: Int,
+        replyLang: AppLanguage
+    ): VoiceFeedbackCard {
+        val replyIsId = replyLang == AppLanguage.ID
+        val prettyCity = city?.trim()?.split(Regex("\\s+"))?.joinToString(" ") { w ->
+            w.replaceFirstChar { if (it.isLowerCase()) it.titlecase(Locale.getDefault()) else it.toString() }
+        }
+        val snapshot = WeatherRepository.queryWeatherForVoice(context, city)
+
+        if (snapshot == null) {
+            return if (replyIsId) {
+                val sub = if (prettyCity != null) {
+                    "Data cuaca untuk $prettyCity belum tersedia."
+                } else {
+                    "Data cuaca lokasi saat ini belum tersedia."
+                }
+                val hint = if (prettyCity != null) {
+                    "Pastikan koneksi internet aktif."
+                } else {
+                    "Pastikan izin lokasi dan koneksi internet aktif."
+                }
+                VoiceFeedbackCard(
+                    title = "Cuaca",
+                    subtitle = sub,
+                    detailLines = listOf(hint),
+                    spokenText = "$sub $hint",
+                    replyLanguage = AppLanguage.ID
+                )
+            } else {
+                val sub = if (prettyCity != null) {
+                    "Weather data for $prettyCity isn't available yet."
+                } else {
+                    "Weather data for your current location isn't available yet."
+                }
+                val hint = if (prettyCity != null) {
+                    "Please check your internet connection."
+                } else {
+                    "Please check location permission and internet connection."
+                }
+                VoiceFeedbackCard(
+                    title = "Weather",
+                    subtitle = sub,
+                    detailLines = listOf(hint),
+                    spokenText = "$sub $hint",
+                    replyLanguage = AppLanguage.EN
+                )
+            }
+        }
+
+        val resolvedPlace = snapshot.locationName.takeIf { it.isNotBlank() }
+            ?: prettyCity
+            ?: if (replyIsId) "Lokasi saat ini" else "Current location"
+
+        if (dayOffset == 0) {
+            val condLabel = if (replyIsId) {
+                snapshot.conditionLabelId.ifBlank { WeatherRepository.conditionLabel(snapshot.condition, isId = true) }
+            } else {
+                snapshot.conditionLabelEn.ifBlank { WeatherRepository.conditionLabel(snapshot.condition, isId = false) }
+            }
+            return if (replyIsId) {
+                VoiceFeedbackCard(
+                    title = "Cuaca · $resolvedPlace",
+                    subtitle = "$condLabel · ${snapshot.tempC} °C",
+                    detailLines = listOf("Terendah ${snapshot.lowC}°C · Tertinggi ${snapshot.highC}°C"),
+                    spokenText = "Cuaca hari ini di $resolvedPlace $condLabel, suhu ${snapshot.tempC} derajat, dengan perkiraan ${snapshot.lowC} sampai ${snapshot.highC} derajat.",
+                    replyLanguage = AppLanguage.ID
+                )
+            } else {
+                VoiceFeedbackCard(
+                    title = "Weather · $resolvedPlace",
+                    subtitle = "$condLabel · ${snapshot.tempC} °C",
+                    detailLines = listOf("Low ${snapshot.lowC}°C · High ${snapshot.highC}°C"),
+                    spokenText = "Today's weather in $resolvedPlace is $condLabel, ${snapshot.tempC} degrees, with a low of ${snapshot.lowC} and a high of ${snapshot.highC} degrees.",
+                    replyLanguage = AppLanguage.EN
+                )
+            }
+        }
+
+        val forecast = snapshot.daily.getOrNull(dayOffset - 1)
+        val dayNameId = if (dayOffset == 1) "besok" else "lusa"
+        val dayNameEn = if (dayOffset == 1) "tomorrow" else "the day after tomorrow"
+        val dayTitleId = if (dayOffset == 1) "Besok" else "Lusa"
+        val dayTitleEn = if (dayOffset == 1) "Tomorrow" else "In 2 Days"
+
+        if (forecast == null) {
+            return if (replyIsId) {
+                val msg = "Prakiraan cuaca $dayNameId untuk $resolvedPlace belum tersedia."
+                VoiceFeedbackCard(
+                    title = "Prakiraan Cuaca",
+                    subtitle = msg,
+                    spokenText = msg,
+                    replyLanguage = AppLanguage.ID
+                )
+            } else {
+                val msg = "Weather forecast for $resolvedPlace $dayNameEn isn't available yet."
+                VoiceFeedbackCard(
+                    title = "Weather Forecast",
+                    subtitle = msg,
+                    spokenText = msg,
+                    replyLanguage = AppLanguage.EN
+                )
+            }
+        }
+
+        val forecastCond = WeatherRepository.conditionLabel(forecast.condition, isId = replyIsId)
+        return if (replyIsId) {
+            VoiceFeedbackCard(
+                title = "Prakiraan $dayTitleId · $resolvedPlace",
+                subtitle = "$forecastCond · ${forecast.lowC}–${forecast.highC} °C",
+                detailLines = listOf("Hari ${forecast.dayLabel}"),
+                spokenText = "Prakiraan cuaca $dayNameId di $resolvedPlace adalah $forecastCond, suhu ${forecast.lowC} sampai ${forecast.highC} derajat.",
+                replyLanguage = AppLanguage.ID
+            )
+        } else {
+            VoiceFeedbackCard(
+                title = "$dayTitleEn's Forecast · $resolvedPlace",
+                subtitle = "$forecastCond · ${forecast.lowC}–${forecast.highC} °C",
+                detailLines = listOf("${forecast.dayLabel}"),
+                spokenText = "The forecast for $resolvedPlace $dayNameEn is $forecastCond, with temperatures from ${forecast.lowC} to ${forecast.highC} degrees.",
+                replyLanguage = AppLanguage.EN
+            )
+        }
+    }
 
     private fun launchGoogleMaps(
         query: String,

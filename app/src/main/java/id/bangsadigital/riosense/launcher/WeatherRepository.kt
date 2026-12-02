@@ -16,8 +16,10 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
+import java.net.URLEncoder
 import java.text.SimpleDateFormat
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.roundToInt
 
 enum class WeatherCondition {
@@ -58,9 +60,25 @@ object WeatherRepository {
     private const val PREFS_NAME = "riosense_weather_cache"
     private const val KEY_WEATHER_JSON = "cached_weather_v1"
     private const val STALE_MS = 30L * 60_000L
+    private const val MAX_CITY_CACHE = 12
+
+    private val CITY_ALIASES = mapOf(
+        "jogja" to "Yogyakarta",
+        "yogya" to "Yogyakarta",
+        "djogja" to "Yogyakarta",
+        "solo" to "Surakarta",
+        "jkt" to "Jakarta",
+        "sby" to "Surabaya",
+        "bdg" to "Bandung",
+        "smg" to "Semarang",
+        "mlg" to "Malang",
+        "dps" to "Denpasar",
+        "bali" to "Denpasar"
+    )
 
     private val _weather = MutableStateFlow<WeatherSnapshot?>(null)
     val weather: StateFlow<WeatherSnapshot?> = _weather.asStateFlow()
+    private val cityCache = ConcurrentHashMap<String, WeatherSnapshot>()
 
     fun loadCached(context: Context): WeatherSnapshot {
         _weather.value?.let { return it }
@@ -82,77 +100,158 @@ object WeatherRepository {
         withContext(Dispatchers.IO) {
             runCatching {
                 val (lat, lon) = resolveBestCoordinates(appCtx) ?: return@withContext
-                val endpoint =
-                    "https://api.open-meteo.com/v1/forecast?latitude=$lat&longitude=$lon" +
-                        "&current=temperature_2m,weather_code" +
-                        "&daily=weather_code,temperature_2m_max,temperature_2m_min" +
-                        "&timezone=auto&forecast_days=6"
-
-                val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
-                    connectTimeout = 3500
-                    readTimeout = 3500
-                    requestMethod = "GET"
-                }
-
-                val body = try {
-                    if (conn.responseCode != HttpURLConnection.HTTP_OK) return@withContext
-                    conn.inputStream.bufferedReader().use { it.readText() }
-                } finally {
-                    conn.disconnect()
-                }
-
-                val root = JSONObject(body)
-                val currentObj = root.getJSONObject("current")
-                val tempNow = currentObj.getDouble("temperature_2m").roundToInt()
-                val currentCode = currentObj.getInt("weather_code")
-                val (condNow, labelEn, labelId) = mapWmoCode(currentCode)
-
-                val dailyObj = root.getJSONObject("daily")
-                val datesArr = dailyObj.getJSONArray("time")
-                val codesArr = dailyObj.getJSONArray("weather_code")
-                val highsArr = dailyObj.getJSONArray("temperature_2m_max")
-                val lowsArr = dailyObj.getJSONArray("temperature_2m_min")
-
-                val todayHigh = if (highsArr.length() > 0) highsArr.getDouble(0).roundToInt() else tempNow + 2
-                val todayLow = if (lowsArr.length() > 0) lowsArr.getDouble(0).roundToInt() else tempNow - 4
-
-                val inFmt = SimpleDateFormat("yyyy-MM-dd", Locale.US)
-                val dayFmt = SimpleDateFormat("EEE", Locale.US)
-                val forecastList = buildList {
-                    val maxIdx = minOf(datesArr.length(), 6)
-                    for (i in 1 until maxIdx) {
-                        val dateObj = runCatching { inFmt.parse(datesArr.getString(i)) }.getOrNull()
-                        val dayLabel = dateObj?.let { dayFmt.format(it).uppercase() } ?: "D+$i"
-                        val (c, _, _) = mapWmoCode(codesArr.getInt(i))
-                        add(
-                            DailyForecast(
-                                dayLabel = dayLabel,
-                                condition = c,
-                                highC = highsArr.getDouble(i).roundToInt(),
-                                lowC = lowsArr.getDouble(i).roundToInt()
-                            )
-                        )
-                    }
-                }
-
                 val city = resolveCityName(appCtx, lat, lon)
-                val snapshot = WeatherSnapshot(
-                    tempC = tempNow,
-                    highC = todayHigh,
-                    lowC = todayLow,
-                    condition = condNow,
-                    conditionLabelEn = labelEn,
-                    conditionLabelId = labelId,
-                    locationName = city,
-                    daily = forecastList,
-                    updatedAtMs = System.currentTimeMillis(),
-                    isLiveFetched = true
-                )
+                val snapshot = fetchForecastSync(lat, lon, city) ?: return@withContext
                 saveCacheJson(appCtx, snapshot)
                 _weather.value = snapshot
             }
         }
     }
+
+    /**
+     * Resolves weather for voice Q&A: uses synced cache (or refreshes if stale) when [cityQuery] is null,
+     * or geocodes & caches a requested city (e.g. "Jogja", "Ponorogo"). Returns null if offline/no data.
+     */
+    suspend fun queryWeatherForVoice(context: Context, cityQuery: String?): WeatherSnapshot? {
+        val appCtx = context.applicationContext
+        val now = System.currentTimeMillis()
+
+        if (cityQuery.isNullOrBlank()) {
+            val cached = loadCached(appCtx)
+            if (!cached.isLiveFetched || (now - cached.updatedAtMs) >= STALE_MS) {
+                refreshIfStale(appCtx, force = !cached.isLiveFetched)
+            }
+            return (_weather.value ?: loadCached(appCtx)).takeIf { it.isLiveFetched }
+        }
+
+        val cleanRaw = cityQuery.trim()
+        val normalizedCity = CITY_ALIASES[cleanRaw.lowercase(Locale.US)] ?: cleanRaw
+        val cacheKey = normalizedCity.lowercase(Locale.US)
+
+        // Reuse already-synced current location weather if it matches the requested city
+        val local = loadCached(appCtx)
+        if (local.isLiveFetched && (now - local.updatedAtMs) < STALE_MS && local.locationName.isNotBlank()) {
+            val locLower = local.locationName.lowercase(Locale.US)
+            if (locLower.contains(cacheKey) || locLower.contains(cleanRaw.lowercase(Locale.US))) {
+                return local
+            }
+        }
+
+        val cachedCity = cityCache[cacheKey]
+        if (cachedCity != null && (now - cachedCity.updatedAtMs) < STALE_MS) {
+            return cachedCity
+        }
+
+        return withContext(Dispatchers.IO) {
+            runCatching {
+                val encodedName = URLEncoder.encode(normalizedCity, "UTF-8")
+                val geoUrl =
+                    "https://geocoding-api.open-meteo.com/v1/search?name=$encodedName&count=5&language=id&format=json"
+                val geoBody = httpGet(geoUrl) ?: return@withContext cachedCity
+                val results = JSONObject(geoBody).optJSONArray("results") ?: return@withContext cachedCity
+                if (results.length() == 0) return@withContext cachedCity
+
+                var chosen = results.getJSONObject(0)
+                for (i in 0 until results.length()) {
+                    val candidate = results.getJSONObject(i)
+                    if (candidate.optString("country_code").equals("ID", ignoreCase = true)) {
+                        chosen = candidate
+                        break
+                    }
+                }
+
+                val lat = chosen.getDouble("latitude")
+                val lon = chosen.getDouble("longitude")
+                val resolvedName = chosen.optString("name").takeIf { it.isNotBlank() } ?: normalizedCity
+
+                val snapshot = fetchForecastSync(lat, lon, resolvedName) ?: return@withContext cachedCity
+                if (cityCache.size >= MAX_CITY_CACHE && !cityCache.containsKey(cacheKey)) {
+                    val oldestKey = cityCache.minByOrNull { it.value.updatedAtMs }?.key
+                    if (oldestKey != null) cityCache.remove(oldestKey)
+                }
+                cityCache[cacheKey] = snapshot
+                snapshot
+            }.getOrElse { cachedCity }
+        }
+    }
+
+    fun conditionLabel(condition: WeatherCondition, isId: Boolean): String = when (condition) {
+        WeatherCondition.SUNNY -> if (isId) "Cerah" else "Clear Sky"
+        WeatherCondition.PARTLY_CLOUDY -> if (isId) "Cerah Berawan" else "Partly Cloudy"
+        WeatherCondition.CLOUDY -> if (isId) "Berawan" else "Overcast"
+        WeatherCondition.FOG -> if (isId) "Berkabut" else "Foggy"
+        WeatherCondition.RAIN -> if (isId) "Hujan" else "Rain Showers"
+        WeatherCondition.STORM -> if (isId) "Badai Petir" else "Thunderstorm"
+    }
+
+    private fun fetchForecastSync(lat: Double, lon: Double, locationName: String): WeatherSnapshot? = runCatching {
+        val endpoint =
+            "https://api.open-meteo.com/v1/forecast?latitude=$lat&longitude=$lon" +
+                "&current=temperature_2m,weather_code" +
+                "&daily=weather_code,temperature_2m_max,temperature_2m_min" +
+                "&timezone=auto&forecast_days=6"
+        val body = httpGet(endpoint) ?: return null
+        val root = JSONObject(body)
+        val currentObj = root.getJSONObject("current")
+        val tempNow = currentObj.getDouble("temperature_2m").roundToInt()
+        val currentCode = currentObj.getInt("weather_code")
+        val (condNow, labelEn, labelId) = mapWmoCode(currentCode)
+
+        val dailyObj = root.getJSONObject("daily")
+        val datesArr = dailyObj.getJSONArray("time")
+        val codesArr = dailyObj.getJSONArray("weather_code")
+        val highsArr = dailyObj.getJSONArray("temperature_2m_max")
+        val lowsArr = dailyObj.getJSONArray("temperature_2m_min")
+
+        val todayHigh = if (highsArr.length() > 0) highsArr.getDouble(0).roundToInt() else tempNow + 2
+        val todayLow = if (lowsArr.length() > 0) lowsArr.getDouble(0).roundToInt() else tempNow - 4
+
+        val inFmt = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+        val dayFmt = SimpleDateFormat("EEE", Locale.US)
+        val forecastList = buildList {
+            val maxIdx = minOf(datesArr.length(), 6)
+            for (i in 1 until maxIdx) {
+                val dateObj = runCatching { inFmt.parse(datesArr.getString(i)) }.getOrNull()
+                val dayLabel = dateObj?.let { dayFmt.format(it).uppercase() } ?: "D+$i"
+                val (c, _, _) = mapWmoCode(codesArr.getInt(i))
+                add(
+                    DailyForecast(
+                        dayLabel = dayLabel,
+                        condition = c,
+                        highC = highsArr.getDouble(i).roundToInt(),
+                        lowC = lowsArr.getDouble(i).roundToInt()
+                    )
+                )
+            }
+        }
+
+        WeatherSnapshot(
+            tempC = tempNow,
+            highC = todayHigh,
+            lowC = todayLow,
+            condition = condNow,
+            conditionLabelEn = labelEn,
+            conditionLabelId = labelId,
+            locationName = locationName,
+            daily = forecastList,
+            updatedAtMs = System.currentTimeMillis(),
+            isLiveFetched = true
+        )
+    }.getOrNull()
+
+    private fun httpGet(url: String): String? = runCatching {
+        val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+            connectTimeout = 3500
+            readTimeout = 3500
+            requestMethod = "GET"
+        }
+        try {
+            if (conn.responseCode != HttpURLConnection.HTTP_OK) return@runCatching null
+            conn.inputStream.bufferedReader().use { it.readText() }
+        } finally {
+            conn.disconnect()
+        }
+    }.getOrNull()
 
     private fun resolveBestCoordinates(context: Context): Pair<Double, Double>? {
         val hasFine = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) ==

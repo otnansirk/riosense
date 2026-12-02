@@ -581,24 +581,23 @@ class MainActivity : ComponentActivity() {
             val lang = vehicleRepository.appLanguage.value
             val now = System.currentTimeMillis()
 
-            val baseCard = withContext(Dispatchers.Main) {
-                voiceActionExecutor.execute(
-                    command = command,
-                    language = lang,
-                    onOpenControls = { tab ->
-                        voiceNavState = VoiceDashboardNavigation.OpenControls(tab, now)
-                    },
-                    onCloseMenus = {
-                        voiceNavState = VoiceDashboardNavigation.CloseMenus(now)
-                    }
-                )
-            }
+            val baseCard = voiceActionExecutor.execute(
+                command = command,
+                language = lang,
+                onOpenControls = { tab ->
+                    voiceNavState = VoiceDashboardNavigation.OpenControls(tab, now)
+                },
+                onCloseMenus = {
+                    voiceNavState = VoiceDashboardNavigation.CloseMenus(now)
+                }
+            )
 
             val finalCard = baseCard
             voiceCommandController.showFeedback(finalCard)
 
-            // Re-read language after execute() so SetLanguage replies use the new TTS locale
-            val replyLang = vehicleRepository.appLanguage.value
+            // Re-read language after execute() so SetLanguage replies use the new TTS locale,
+            // while Q&A cards (time/weather) can speak in the language the user asked in.
+            val replyLang = finalCard.replyLanguage ?: vehicleRepository.appLanguage.value
             // Spoken answer (the reply itself is the acknowledgement); chime only when voice replies are off
             // or no TTS voice is available for the language.
             val spoken = VoiceReplyPolicy.enabled.value &&
@@ -609,9 +608,9 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    /** What to say for a result card: title + summary + up to 3 data lines (status reports). */
+    /** What to say for a result card: explicit spokenText if provided, otherwise title + summary + up to 3 data lines. */
     private fun spokenTextFor(card: VoiceFeedbackCard): String =
-        buildList {
+        card.spokenText?.takeIf { it.isNotBlank() } ?: buildList {
             add(card.title)
             if (card.subtitle.isNotBlank() && !card.subtitle.startsWith("\"")) add(card.subtitle)
             // Keep spoken alerts detailed, while skipping long on-screen help tips on Unknown commands
