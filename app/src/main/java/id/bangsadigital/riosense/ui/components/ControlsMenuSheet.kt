@@ -116,7 +116,6 @@ fun ControlsMenuSheet(
     tripHistory: List<TripRecord>,
     activeTrip: ActiveTripState?,
     onDeleteTrip: (String) -> Unit,
-    onLoadSampleTrips: () -> Unit,
     onClearTripHistory: () -> Unit,
     errorLogs: List<ObdErrorEntry>,
     activityLogs: List<ObdActivityEntry>,
@@ -440,7 +439,6 @@ fun ControlsMenuSheet(
                     TripHistoryListView(
                         trips = tripHistory,
                         onSelectTrip = { selectedTrip = it },
-                        onLoadSampleTrips = onLoadSampleTrips,
                         onClearAll = onClearTripHistory,
                         modifier = Modifier.weight(1f)
                     )

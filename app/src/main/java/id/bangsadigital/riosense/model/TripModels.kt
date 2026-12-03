@@ -52,6 +52,7 @@ data class TripRecord(
  */
 data class ActiveTripState(
     val startTimeMs: Long,
+    val isSimulated: Boolean = false,
     val distanceKm: Float = 0f,
     val durationSec: Long = 0L,
     val idleSec: Long = 0L,
@@ -116,7 +117,7 @@ object TripSampleSeeder {
 
         return listOf(
             TripRecord(
-                id = "demo_trip_1",
+                id = "sim_trip_1",
                 startTimeMs = nowMs - 3 * hourMs,
                 endTimeMs = nowMs - 3 * hourMs + 28 * 60_000L,
                 distanceKm = 11.4f,
@@ -133,7 +134,7 @@ object TripSampleSeeder {
                 routePoints = trip1Route
             ),
             TripRecord(
-                id = "demo_trip_2",
+                id = "sim_trip_2",
                 startTimeMs = nowMs - dayMs - 2 * hourMs,
                 endTimeMs = nowMs - dayMs - 2 * hourMs + 56 * 60_000L,
                 distanceKm = 46.8f,
@@ -150,7 +151,7 @@ object TripSampleSeeder {
                 routePoints = trip2Route
             ),
             TripRecord(
-                id = "demo_trip_3",
+                id = "sim_trip_3",
                 startTimeMs = nowMs - 3 * dayMs,
                 endTimeMs = nowMs - 3 * dayMs + 42 * 60_000L,
                 distanceKm = 24.6f,

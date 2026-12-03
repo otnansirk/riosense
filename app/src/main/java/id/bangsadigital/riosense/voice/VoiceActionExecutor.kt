@@ -296,29 +296,59 @@ class VoiceActionExecutor(
         val dueItems = maintenance.dueOrOverdueItems(nowMs)
 
         return when (topic) {
-            StatusTopic.COOLANT -> VoiceFeedbackCard(
-                title = if (isId) "Suhu Mesin (Coolant)" else "Engine Coolant",
-                subtitle = "${telemetry.coolantTempC} °C · ${
-                    if (telemetry.isCoolantOverheat) {
-                        if (isId) "OVERHEAT" else "OVERHEAT"
-                    } else {
-                        if (isId) "Normal" else "Normal"
-                    }
-                }",
-                isError = telemetry.isCoolantOverheat
-            )
+            StatusTopic.COOLANT -> if (!telemetry.obdConnected) {
+                VoiceFeedbackCard(
+                    title = if (isId) "Suhu Mesin (Coolant)" else "Engine Coolant",
+                    subtitle = if (isId) "OBD-II belum terhubung" else "OBD-II not connected",
+                    detailLines = listOf(
+                        if (isId) {
+                            "Hubungkan adapter OBD-II untuk membaca suhu mesin."
+                        } else {
+                            "Connect an OBD-II adapter to read coolant temperature."
+                        }
+                    ),
+                    isError = false
+                )
+            } else {
+                VoiceFeedbackCard(
+                    title = if (isId) "Suhu Mesin (Coolant)" else "Engine Coolant",
+                    subtitle = "${telemetry.coolantTempC} °C · ${
+                        if (telemetry.isCoolantOverheat) {
+                            if (isId) "OVERHEAT" else "OVERHEAT"
+                        } else {
+                            if (isId) "Normal" else "Normal"
+                        }
+                    }",
+                    isError = telemetry.isCoolantOverheat
+                )
+            }
 
-            StatusTopic.BATTERY -> VoiceFeedbackCard(
-                title = if (isId) "Tegangan Aki" else "Battery Voltage",
-                subtitle = "${String.format("%.1f", telemetry.batteryVoltage)} V · ${
-                    if (telemetry.isBatteryAlert) {
-                        if (isId) "Perlu Dicek" else "Warning"
-                    } else {
-                        if (isId) "Normal" else "Normal"
-                    }
-                }",
-                isError = telemetry.isBatteryAlert
-            )
+            StatusTopic.BATTERY -> if (!telemetry.obdConnected) {
+                VoiceFeedbackCard(
+                    title = if (isId) "Tegangan Aki" else "Battery Voltage",
+                    subtitle = if (isId) "OBD-II belum terhubung" else "OBD-II not connected",
+                    detailLines = listOf(
+                        if (isId) {
+                            "Hubungkan adapter OBD-II untuk membaca tegangan aki."
+                        } else {
+                            "Connect an OBD-II adapter to read battery voltage."
+                        }
+                    ),
+                    isError = false
+                )
+            } else {
+                VoiceFeedbackCard(
+                    title = if (isId) "Tegangan Aki" else "Battery Voltage",
+                    subtitle = "${String.format("%.1f", telemetry.batteryVoltage)} V · ${
+                        if (telemetry.isBatteryAlert) {
+                            if (isId) "Perlu Dicek" else "Warning"
+                        } else {
+                            if (isId) "Normal" else "Normal"
+                        }
+                    }",
+                    isError = telemetry.isBatteryAlert
+                )
+            }
 
             StatusTopic.TIRES -> {
                 if (!telemetry.tpmsSignalAvailable) {
@@ -375,27 +405,75 @@ class VoiceActionExecutor(
                 }
             )
 
-            StatusTopic.ERRORS -> VoiceFeedbackCard(
-                title = "OBD Error Log",
-                subtitle = if (errorCount == 0) {
-                    if (isId) "Tidak ada error terdeteksi" else "No OBD faults detected"
-                } else {
-                    if (isId) "$errorCount error terdeteksi" else "$errorCount fault(s) detected"
-                },
-                detailLines = listOfNotNull(latestErrorTitle),
-                isError = errorCount > 0
-            )
-
-            StatusTopic.SPEED -> VoiceFeedbackCard(
-                title = if (isId) "Kecepatan" else "Speed",
-                subtitle = "${telemetry.speedKmh} km/h",
-                detailLines = listOfNotNull(
-                    "${telemetry.rpm} RPM  ·  ${if (isId) "Gigi" else "Gear"} ${telemetry.gear}",
-                    obdHint(telemetry, isId)
+            StatusTopic.ERRORS -> if (!telemetry.obdConnected && errorCount == 0) {
+                VoiceFeedbackCard(
+                    title = "OBD Error Log",
+                    subtitle = if (isId) "OBD-II belum terhubung" else "OBD-II not connected",
+                    detailLines = listOf(
+                        if (isId) {
+                            "Hubungkan adapter OBD-II untuk memindai kode error."
+                        } else {
+                            "Connect an OBD-II adapter to scan fault codes."
+                        }
+                    ),
+                    isError = false
                 )
-            )
+            } else {
+                VoiceFeedbackCard(
+                    title = "OBD Error Log",
+                    subtitle = if (errorCount == 0) {
+                        if (isId) "Tidak ada error terdeteksi" else "No OBD faults detected"
+                    } else {
+                        if (isId) "$errorCount error terdeteksi" else "$errorCount fault(s) detected"
+                    },
+                    detailLines = listOfNotNull(latestErrorTitle),
+                    isError = errorCount > 0
+                )
+            }
 
-            StatusTopic.DOORS -> {
+            StatusTopic.SPEED -> if (!telemetry.obdConnected) {
+                VoiceFeedbackCard(
+                    title = if (isId) "Kecepatan" else "Speed",
+                    subtitle = if (telemetry.gpsSignalActive) {
+                        "${telemetry.gpsSpeedKmh} km/h (GPS)"
+                    } else if (isId) {
+                        "Menunggu sinyal GPS"
+                    } else {
+                        "Waiting for GPS"
+                    },
+                    detailLines = listOf(
+                        if (isId) {
+                            "RPM & indikator gigi membutuhkan OBD-II"
+                        } else {
+                            "RPM & gear indicator require OBD-II"
+                        }
+                    )
+                )
+            } else {
+                VoiceFeedbackCard(
+                    title = if (isId) "Kecepatan" else "Speed",
+                    subtitle = "${telemetry.speedKmh} km/h",
+                    detailLines = listOfNotNull(
+                        "${telemetry.rpm} RPM  ·  ${if (isId) "Gigi" else "Gear"} ${telemetry.gear}",
+                        obdHint(telemetry, isId)
+                    )
+                )
+            }
+
+            StatusTopic.DOORS -> if (!telemetry.obdConnected) {
+                VoiceFeedbackCard(
+                    title = if (isId) "Pintu & Kunci" else "Doors & Lock",
+                    subtitle = if (isId) "Sensor pintu belum terhubung" else "Door sensors not connected",
+                    detailLines = listOf(
+                        if (isId) {
+                            "Status pintu dan central lock membutuhkan koneksi OBD-II."
+                        } else {
+                            "Door and central lock status requires OBD-II."
+                        }
+                    ),
+                    isError = false
+                )
+            } else {
                 val open = telemetry.doors.openDoorNames()
                 VoiceFeedbackCard(
                     title = if (isId) "Pintu & Kunci" else "Doors & Lock",
@@ -415,22 +493,37 @@ class VoiceActionExecutor(
                 )
             }
 
-            StatusTopic.ENGINE -> VoiceFeedbackCard(
-                title = if (isId) "Kondisi Mesin" else "Engine",
-                subtitle = "${telemetry.rpm} RPM  ·  Coolant ${telemetry.coolantTempC}°C",
-                detailLines = listOfNotNull(
-                    if (telemetry.isCoolantOverheat) {
-                        if (isId) "Suhu mesin OVERHEAT" else "Engine OVERHEAT"
-                    } else {
-                        if (isId) "Suhu mesin normal" else "Engine temperature normal"
-                    },
-                    if (errorCount > 0) {
-                        if (isId) "$errorCount error OBD tercatat" else "$errorCount OBD fault(s) logged"
-                    } else null,
-                    obdHint(telemetry, isId)
-                ),
-                isError = telemetry.isCoolantOverheat || errorCount > 0
-            )
+            StatusTopic.ENGINE -> if (!telemetry.obdConnected) {
+                VoiceFeedbackCard(
+                    title = if (isId) "Kondisi Mesin" else "Engine",
+                    subtitle = if (isId) "OBD-II belum terhubung" else "OBD-II not connected",
+                    detailLines = listOf(
+                        if (isId) {
+                            "Hubungkan OBD-II untuk memantau RPM dan suhu mesin."
+                        } else {
+                            "Connect OBD-II to monitor RPM and coolant temperature."
+                        }
+                    ),
+                    isError = false
+                )
+            } else {
+                VoiceFeedbackCard(
+                    title = if (isId) "Kondisi Mesin" else "Engine",
+                    subtitle = "${telemetry.rpm} RPM  ·  Coolant ${telemetry.coolantTempC}°C",
+                    detailLines = listOfNotNull(
+                        if (telemetry.isCoolantOverheat) {
+                            if (isId) "Suhu mesin OVERHEAT" else "Engine OVERHEAT"
+                        } else {
+                            if (isId) "Suhu mesin normal" else "Engine temperature normal"
+                        },
+                        if (errorCount > 0) {
+                            if (isId) "$errorCount error OBD tercatat" else "$errorCount OBD fault(s) logged"
+                        } else null,
+                        obdHint(telemetry, isId)
+                    ),
+                    isError = telemetry.isCoolantOverheat || errorCount > 0
+                )
+            }
 
             StatusTopic.ODOMETER -> VoiceFeedbackCard(
                 title = "Odometer",
@@ -449,13 +542,6 @@ class VoiceActionExecutor(
             )
 
             StatusTopic.OVERVIEW -> {
-                val doorStateText = if (telemetry.doors.anyDoorOpen) {
-                    if (isId) "Ada pintu terbuka" else "Door ajar"
-                } else if (telemetry.centralLocked) {
-                    if (isId) "Terkunci" else "Locked"
-                } else {
-                    if (isId) "Belum terkunci" else "Unlocked"
-                }
                 val serviceHint = dueItems.firstOrNull()?.let {
                     "${it.name}: ${it.quickSummary(nowMs, maintenance.currentOdometerKm)}"
                 } ?: if (isId) "Jadwal servis aman" else "Service OK"
@@ -465,21 +551,45 @@ class VoiceActionExecutor(
                     else -> if (isId) "Ban: ${telemetry.alertTires.size} perlu perhatian" else "Tires: ${telemetry.alertTires.size} alert(s)"
                 }
 
-                VoiceFeedbackCard(
-                    title = if (isId) "Kondisi Kia Rio" else "Kia Rio Status",
-                    subtitle = if (telemetry.hasAnyCriticalAlert) {
-                        if (isId) "Ada peringatan aktif" else "Active alerts present"
+                if (!telemetry.obdConnected) {
+                    val gpsLine = if (telemetry.gpsSignalActive) {
+                        if (isId) "Kecepatan GPS: ${telemetry.gpsSpeedKmh} km/h" else "GPS Speed: ${telemetry.gpsSpeedKmh} km/h"
+                    } else null
+                    val hasTpmsAlert = telemetry.tpmsSignalAvailable && telemetry.alertTires.isNotEmpty()
+                    VoiceFeedbackCard(
+                        title = if (isId) "Kondisi Kia Rio" else "Kia Rio Status",
+                        subtitle = when {
+                            hasTpmsAlert -> if (isId) "Ada peringatan ban (TPMS)" else "TPMS tire alert active"
+                            isId -> "Mode Siaga · OBD-II belum terhubung"
+                            else -> "Standby · OBD-II not connected"
+                        },
+                        detailLines = listOfNotNull(gpsLine, tireHint, serviceHint),
+                        isError = hasTpmsAlert
+                    )
+                } else {
+                    val doorStateText = if (telemetry.doors.anyDoorOpen) {
+                        if (isId) "Ada pintu terbuka" else "Door ajar"
+                    } else if (telemetry.centralLocked) {
+                        if (isId) "Terkunci" else "Locked"
                     } else {
-                        if (isId) "Semua sistem normal" else "All systems normal"
-                    },
-                    detailLines = listOfNotNull(
-                        "${telemetry.speedKmh} km/h  ·  ${telemetry.rpm} RPM  ·  ${if (isId) "Gigi" else "Gear"} ${telemetry.gear}",
-                        "Coolant ${telemetry.coolantTempC}°C  ·  ${if (isId) "Aki" else "Battery"} ${String.format("%.1f", telemetry.batteryVoltage)}V  ·  $doorStateText",
-                        tireHint,
-                        serviceHint
-                    ),
-                    isError = telemetry.hasAnyCriticalAlert
-                )
+                        if (isId) "Belum terkunci" else "Unlocked"
+                    }
+                    VoiceFeedbackCard(
+                        title = if (isId) "Kondisi Kia Rio" else "Kia Rio Status",
+                        subtitle = if (telemetry.hasAnyCriticalAlert) {
+                            if (isId) "Ada peringatan aktif" else "Active alerts present"
+                        } else {
+                            if (isId) "Semua sistem normal" else "All systems normal"
+                        },
+                        detailLines = listOfNotNull(
+                            "${telemetry.speedKmh} km/h  ·  ${telemetry.rpm} RPM  ·  ${if (isId) "Gigi" else "Gear"} ${telemetry.gear}",
+                            "Coolant ${telemetry.coolantTempC}°C  ·  ${if (isId) "Aki" else "Battery"} ${String.format("%.1f", telemetry.batteryVoltage)}V  ·  $doorStateText",
+                            tireHint,
+                            serviceHint
+                        ),
+                        isError = telemetry.hasAnyCriticalAlert
+                    )
+                }
             }
         }
     }

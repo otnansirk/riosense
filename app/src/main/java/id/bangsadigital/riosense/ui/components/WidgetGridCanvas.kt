@@ -101,6 +101,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import id.bangsadigital.riosense.ui.TopBarVoiceMicButton
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.zIndex
 import androidx.core.graphics.drawable.toBitmap
@@ -226,7 +227,10 @@ fun LauncherWidgetsHeader(
     onToggleEditMode: (Boolean) -> Unit,
     onOpenWidgetPicker: () -> Unit,
     onBackToHome: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    showVoiceMic: Boolean = false,
+    isVoiceListening: Boolean = false,
+    onToggleVoiceListening: () -> Unit = {}
 ) {
     val s = appStrings()
 
@@ -280,6 +284,12 @@ fun LauncherWidgetsHeader(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                if (showVoiceMic) {
+                    TopBarVoiceMicButton(
+                        isListening = isVoiceListening,
+                        onClick = onToggleVoiceListening
+                    )
+                }
                 HeaderPlusIconButton(onClick = onOpenWidgetPicker)
                 HeaderEditGridIconButton(onClick = { onToggleEditMode(true) })
                 LauncherHomeIconButton(onClick = onBackToHome)

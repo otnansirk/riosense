@@ -8,6 +8,7 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
@@ -50,6 +51,9 @@ import id.bangsadigital.riosense.model.DockSize
 import id.bangsadigital.riosense.model.LAUNCHER_PAGE_APPS
 import id.bangsadigital.riosense.model.LAUNCHER_PAGE_HOME
 import id.bangsadigital.riosense.model.LauncherSettings
+import id.bangsadigital.riosense.model.VehicleTelemetry
+import id.bangsadigital.riosense.model.VoiceButtonStyle
+import id.bangsadigital.riosense.ui.components.IslandSignals
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -99,6 +103,7 @@ class GlobalDockOverlayService : Service() {
     private lateinit var windowManager: WindowManager
     private val mainHandler = Handler(Looper.getMainLooper())
     private var dynamicIsland: DynamicIslandOverlay? = null
+    private var floatingMicOverlay: FloatingMicOverlay? = null
 
     private var currentSettings = LauncherSettings()
     private var permanentDockView: View? = null
@@ -115,6 +120,31 @@ class GlobalDockOverlayService : Service() {
         windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
         startForegroundNotification()
         dynamicIsland = DynamicIslandOverlay(this, windowManager)
+        floatingMicOverlay = FloatingMicOverlay(this, windowManager)
+        if (IslandSignals.voiceButtonStyle.value == VoiceButtonStyle.TOP_BAR) {
+            runCatching {
+                val persistedStyle = RioSensePreferences(this)
+                    .loadPersistedTelemetryOverrides(VehicleTelemetry())
+                    .voiceButtonStyle
+                IslandSignals.voiceButtonStyle.value = persistedStyle
+            }
+        }
+        floatingMicJob = serviceScope.launch {
+            launch {
+                IslandSignals.voiceButtonStyle.collect { style ->
+                    if (style == VoiceButtonStyle.FLOATING && Settings.canDrawOverlays(this@GlobalDockOverlayService)) {
+                        floatingMicOverlay?.attach()
+                    } else {
+                        floatingMicOverlay?.detach()
+                    }
+                }
+            }
+            launch {
+                IslandSignals.voice.collect { state ->
+                    floatingMicOverlay?.setListening(state.isListening)
+                }
+            }
+        }
         // Redraw the dock icons when the user switches icon style or icon pack
         IconStyler.init(this)
         iconStyleJob = serviceScope.launch {
@@ -128,6 +158,7 @@ class GlobalDockOverlayService : Service() {
 
     private val serviceScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Main)
     private var iconStyleJob: kotlinx.coroutines.Job? = null
+    private var floatingMicJob: kotlinx.coroutines.Job? = null
 
     /** Keeps the island clear of an always-visible dock pinned to the top edge. */
     private fun islandTopOffsetPx(): Int {
@@ -184,11 +215,20 @@ class GlobalDockOverlayService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        floatingMicOverlay?.repositionForDisplay()
+    }
+
     override fun onDestroy() {
         mainHandler.removeCallbacks(autoHideRunnable)
         clearAllOverlays()
         dynamicIsland?.detach()
         dynamicIsland = null
+        floatingMicJob?.cancel()
+        floatingMicJob = null
+        floatingMicOverlay?.detach()
+        floatingMicOverlay = null
         iconStyleJob?.cancel()
         super.onDestroy()
     }

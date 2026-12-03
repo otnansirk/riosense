@@ -43,6 +43,7 @@ import androidx.lifecycle.lifecycleScope
 import id.bangsadigital.riosense.audio.VoiceReminderEngine
 import id.bangsadigital.riosense.data.RioSenseCacheManager
 import id.bangsadigital.riosense.data.TripGpsTracker
+import id.bangsadigital.riosense.data.TripTrackingService
 import id.bangsadigital.riosense.data.VehicleRepository
 import id.bangsadigital.riosense.launcher.GlobalDockOverlayService
 import id.bangsadigital.riosense.launcher.InstalledAppsRepository
@@ -93,6 +94,7 @@ class MainActivity : ComponentActivity() {
     private var requestedLauncherPage by mutableStateOf<Pair<Int, Long>?>(null)
     private var hasOverlayPermission by mutableStateOf(false)
     private var hasLocationPermission by mutableStateOf(false)
+    private var hasFineLocationPermission by mutableStateOf(false)
     private var isInPip by mutableStateOf(false)
     /** Bumped to play the logo splash (cold start not right after boot, or waking from sleep). */
     private var splashToken by mutableLongStateOf(0L)
@@ -116,13 +118,11 @@ class MainActivity : ComponentActivity() {
 
     companion object {
         const val EXTRA_LAUNCHER_PAGE = "extra_launcher_page"
+        const val EXTRA_START_VOICE = "extra_start_voice"
     }
 
     private fun checkLocationPermission(): Boolean {
-        val hasFine = ContextCompat.checkSelfPermission(
-            this,
-            Manifest.permission.ACCESS_FINE_LOCATION
-        ) == PackageManager.PERMISSION_GRANTED
+        val hasFine = checkFineLocationPermission()
         val hasCoarse = ContextCompat.checkSelfPermission(
             this,
             Manifest.permission.ACCESS_COARSE_LOCATION
@@ -130,12 +130,22 @@ class MainActivity : ComponentActivity() {
         return hasFine || hasCoarse
     }
 
+    private fun checkFineLocationPermission(): Boolean {
+        return ContextCompat.checkSelfPermission(
+            this,
+            Manifest.permission.ACCESS_FINE_LOCATION
+        ) == PackageManager.PERMISSION_GRANTED
+    }
+
     private val locationPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) { results ->
-        val granted = results[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
+        val fineGranted = results[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
+            checkFineLocationPermission()
+        val granted = fineGranted ||
             results[Manifest.permission.ACCESS_COARSE_LOCATION] == true ||
             checkLocationPermission()
+        hasFineLocationPermission = fineGranted
         hasLocationPermission = granted
         if (granted) {
             lifecycleScope.launch {
@@ -144,21 +154,33 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun requestLocationPermission(allowSettingsFallback: Boolean = true) {
-        if (checkLocationPermission()) {
-            hasLocationPermission = true
+    private fun requestLocationPermission(
+        allowSettingsFallback: Boolean = true,
+        requirePrecise: Boolean = false
+    ) {
+        val fineNow = checkFineLocationPermission()
+        val anyNow = checkLocationPermission()
+        hasFineLocationPermission = fineNow
+        hasLocationPermission = anyNow
+        val satisfied = if (requirePrecise) fineNow else anyNow
+        if (satisfied) {
             lifecycleScope.launch {
                 WeatherRepository.refreshIfStale(applicationContext, force = true)
             }
             return
         }
         val permPrefs = getSharedPreferences("riosense_persistent_state", Context.MODE_PRIVATE)
-        val promptedBefore = permPrefs.getBoolean("location_prompted_once", false)
+        val promptedKey = if (requirePrecise && anyNow && !fineNow) {
+            "fine_location_prompted_once"
+        } else {
+            "location_prompted_once"
+        }
+        val promptedBefore = permPrefs.getBoolean(promptedKey, false)
         val canShowDialog = !promptedBefore ||
             ActivityCompat.shouldShowRequestPermissionRationale(this, Manifest.permission.ACCESS_FINE_LOCATION) ||
             ActivityCompat.shouldShowRequestPermissionRationale(this, Manifest.permission.ACCESS_COARSE_LOCATION)
         if (canShowDialog) {
-            permPrefs.edit().putBoolean("location_prompted_once", true).apply()
+            permPrefs.edit().putBoolean(promptedKey, true).apply()
             locationPermissionLauncher.launch(
                 arrayOf(
                     Manifest.permission.ACCESS_FINE_LOCATION,
@@ -305,11 +327,14 @@ class MainActivity : ComponentActivity() {
                 else wakeWordMicPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
             }
         }
+        IslandSignals.onToggleVoice = { handleMicToggle() }
         IslandSignals.onStopVoice = { if (voiceCommandController.uiState.value.isListening) handleMicToggle() }
         IslandSignals.onDismissVoice = { voiceCommandController.dismissFeedback() }
-        tripGpsTracker = TripGpsTracker(applicationContext) { point, deltaKm ->
-            vehicleRepository.recordGpsUpdate(point, deltaKm)
-        }
+        tripGpsTracker = TripGpsTracker(
+            context = applicationContext,
+            onSpeedChanged = { kmh -> vehicleRepository.updateGpsSpeed(kmh, signalActive = true) },
+            onPointCaptured = { point, deltaKm -> vehicleRepository.recordGpsUpdate(point, deltaKm) }
+        )
         appWidgetController = RioSenseAppWidgetController(this)
         usbHardwareManager = UsbHardwareManager(applicationContext, vehicleRepository)
         usbHardwareManager.start()
@@ -318,6 +343,7 @@ class MainActivity : ComponentActivity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         hasOverlayPermission = Settings.canDrawOverlays(this)
         hasLocationPermission = checkLocationPermission()
+        hasFineLocationPermission = checkFineLocationPermission()
         handleLauncherPageIntent(intent)
 
         lifecycleScope.launch(Dispatchers.IO) {
@@ -333,8 +359,8 @@ class MainActivity : ComponentActivity() {
             val engineStartTick by vehicleRepository.engineStartEventTick.collectAsState()
             val voiceUiState by voiceCommandController.uiState.collectAsState()
 
-            // Sync Global Obsidian macOS Dock Service whenever dock config or overlay permission changes
-            LaunchedEffect(launcherSettings, hasOverlayPermission) {
+            // Sync Global Obsidian macOS Dock Service whenever dock config, voice button style, or overlay permission changes
+            LaunchedEffect(launcherSettings, telemetry.voiceButtonStyle, hasOverlayPermission) {
                 GlobalDockOverlayService.sync(this@MainActivity, launcherSettings)
             }
 
@@ -376,16 +402,25 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-            // Track offline GPS breadcrumbs & GPS ODO accumulation automatically when needed
+            // Track offline GPS breadcrumbs & live GPS speedometer fallback when OBD-II is disconnected
             val maintenance by vehicleRepository.maintenance.collectAsState()
-            val needsGpsTracking = telemetry.tripRecordingEnabled ||
+            val needsBackgroundTripGps = telemetry.tripRecordingEnabled ||
                 (!telemetry.obdConnected && maintenance.odometerSynced)
+            val needsLiveGps = needsBackgroundTripGps || (!telemetry.obdConnected && !telemetry.simulatorMode)
             // GPS permission is asked by the tour's last setup step (and on demand by GPS features)
-            LaunchedEffect(needsGpsTracking, hasLocationPermission) {
-                if (needsGpsTracking && hasLocationPermission) {
+            LaunchedEffect(needsLiveGps, needsBackgroundTripGps, hasFineLocationPermission) {
+                if (needsLiveGps && hasFineLocationPermission) {
                     tripGpsTracker.startTracking()
                 } else {
                     tripGpsTracker.stopTracking()
+                    vehicleRepository.updateGpsSpeed(0, signalActive = false)
+                }
+                if (needsBackgroundTripGps && hasFineLocationPermission) {
+                    if (RioSenseVisibility.isVisible.value) {
+                        TripTrackingService.start(applicationContext)
+                    }
+                } else {
+                    TripTrackingService.stop(applicationContext)
                 }
             }
 
@@ -430,11 +465,15 @@ class MainActivity : ComponentActivity() {
                             requestedLauncherPage = requestedLauncherPage,
                             hasOverlayPermission = hasOverlayPermission,
                             hasLocationPermission = hasLocationPermission,
+                            hasPreciseLocationPermission = hasFineLocationPermission,
                             onRequestOverlayPermission = {
                                 InstalledAppsRepository.openOverlayPermissionSettings(this@MainActivity)
                             },
                             onRequestLocationPermission = {
                                 requestLocationPermission(allowSettingsFallback = true)
+                            },
+                            onRequestPreciseLocationPermission = {
+                                requestLocationPermission(allowSettingsFallback = true, requirePrecise = true)
                             },
                             onOpenHomeLauncherSettings = {
                                 InstalledAppsRepository.openHomeLauncherSettings(this@MainActivity)
@@ -467,10 +506,22 @@ class MainActivity : ComponentActivity() {
         val prevLoc = hasLocationPermission
         hasOverlayPermission = Settings.canDrawOverlays(this)
         hasLocationPermission = checkLocationPermission()
+        hasFineLocationPermission = checkFineLocationPermission()
         if (!prevLoc && hasLocationPermission) {
             lifecycleScope.launch {
                 WeatherRepository.refreshIfStale(applicationContext, force = true)
             }
+        }
+        val currentTelemetry = vehicleRepository.telemetry.value
+        val needsBackgroundTripGps = currentTelemetry.tripRecordingEnabled ||
+            (!currentTelemetry.obdConnected && vehicleRepository.maintenance.value.odometerSynced)
+        val needsLiveGps = needsBackgroundTripGps ||
+            (!currentTelemetry.obdConnected && !currentTelemetry.simulatorMode)
+        if (needsLiveGps && hasFineLocationPermission) {
+            tripGpsTracker.ensureTracking()
+        }
+        if (needsBackgroundTripGps && hasFineLocationPermission) {
+            TripTrackingService.start(applicationContext)
         }
         GlobalDockOverlayService.sync(this, vehicleRepository.launcherSettings.value)
         MediaSessionBridge.refresh(this)
@@ -480,6 +531,13 @@ class MainActivity : ComponentActivity() {
         val target = intent?.getIntExtra(EXTRA_LAUNCHER_PAGE, -1) ?: -1
         if (target >= 0) {
             requestedLauncherPage = target to System.currentTimeMillis()
+        }
+        if (intent?.getBooleanExtra(EXTRA_START_VOICE, false) == true) {
+            intent.removeExtra(EXTRA_START_VOICE)
+            lifecycleScope.launch {
+                delay(120L)
+                if (!voiceCommandController.uiState.value.isListening) handleMicToggle()
+            }
         }
     }
 
@@ -521,7 +579,11 @@ class MainActivity : ComponentActivity() {
 
     override fun onDestroy() {
         runCatching { unregisterReceiver(screenStateReceiver) }
+        IslandSignals.onToggleVoice = null
+        IslandSignals.onStopVoice = null
+        IslandSignals.onDismissVoice = null
         tripGpsTracker.stopTracking()
+        TripTrackingService.stop(applicationContext)
         usbHardwareManager.stop()
         voiceCommandController.destroy()
         semanticNluEngine.close()
@@ -548,6 +610,12 @@ class MainActivity : ComponentActivity() {
         ) == PackageManager.PERMISSION_GRANTED
         if (hasMicPerm) {
             beginVoiceListening()
+        } else if (!RioSenseVisibility.isVisible.value) {
+            val intent = Intent(this, MainActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                putExtra(EXTRA_START_VOICE, true)
+            }
+            runCatching { startActivity(intent) }
         } else {
             micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
         }

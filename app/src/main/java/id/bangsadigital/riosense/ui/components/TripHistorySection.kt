@@ -94,7 +94,6 @@ import kotlin.math.sin
 fun TripHistoryListView(
     trips: List<TripRecord>,
     onSelectTrip: (TripRecord) -> Unit,
-    onLoadSampleTrips: () -> Unit = {},
     onClearAll: () -> Unit,
     modifier: Modifier = Modifier
 ) {

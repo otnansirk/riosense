@@ -198,8 +198,10 @@ fun RioSenseDashboardScreen(
     requestedLauncherPage: Pair<Int, Long>? = null,
     hasOverlayPermission: Boolean = false,
     hasLocationPermission: Boolean = false,
+    hasPreciseLocationPermission: Boolean = hasLocationPermission,
     onRequestOverlayPermission: () -> Unit = {},
     onRequestLocationPermission: () -> Unit = {},
+    onRequestPreciseLocationPermission: () -> Unit = onRequestLocationPermission,
     onOpenHomeLauncherSettings: () -> Unit = {},
     onToggleVoiceListening: () -> Unit,
     onDismissVoiceFeedback: () -> Unit,
@@ -217,8 +219,8 @@ fun RioSenseDashboardScreen(
     var controlsInitialTab by remember { mutableStateOf<ControlsTab?>(null) }
     var autoEditOdometerTrigger by remember { mutableLongStateOf(0L) }
     var pendingEnableTripAfterLocation by remember { mutableStateOf(false) }
-    LaunchedEffect(hasLocationPermission) {
-        if (hasLocationPermission && pendingEnableTripAfterLocation) {
+    LaunchedEffect(hasPreciseLocationPermission) {
+        if (hasPreciseLocationPermission && pendingEnableTripAfterLocation) {
             pendingEnableTripAfterLocation = false
             repository.setTripRecordingEnabled(true)
         }
@@ -1542,7 +1544,7 @@ fun RioSenseDashboardScreen(
                     Box(modifier = Modifier.fillMaxSize()) {
                         RoadMotionBackdrop(
                             direction = homeRoadDirection,
-                            speedKmh = telemetry.speedKmh,
+                            speedKmh = telemetry.displaySpeedKmh,
                             modifier = Modifier.fillMaxSize()
                         )
                         Box(
@@ -1555,20 +1557,20 @@ fun RioSenseDashboardScreen(
                                 verticalArrangement = Arrangement.SpaceBetween
                             ) {
                                 // 1. BORDERLESS OEM TOP BAR
-                                val isTripRecordingActive = telemetry.tripRecordingEnabled && hasLocationPermission
+                                val isTripRecordingActive = telemetry.tripRecordingEnabled && hasPreciseLocationPermission
                                 TopObsidianBar(
                                     telemetry = telemetry,
                                     isTripRecordingActive = isTripRecordingActive,
-                                    showSimulatorEntry = SHOW_SIMULATOR_TOOLS && telemetry.simulatorMode,
+                                    showSimulatorEntry = SHOW_SIMULATOR_TOOLS,
                                     hasServiceReminder = dueServiceItems.isNotEmpty(),
                                     isVoiceListening = voiceUiState.isListening,
                                     activeTripKm = if (isTripRecordingActive) activeTrip?.distanceKm else null,
                                     onSelectPaint = { repository.setPaintColor(it) },
                                     onToggleVoiceListening = onToggleVoiceListening,
                                     onToggleTripRecording = {
-                                        if (!hasLocationPermission) {
+                                        if (!hasPreciseLocationPermission) {
                                             pendingEnableTripAfterLocation = true
-                                            onRequestLocationPermission()
+                                            onRequestPreciseLocationPermission()
                                         } else {
                                             repository.setTripRecordingEnabled(!telemetry.tripRecordingEnabled)
                                         }
@@ -1603,7 +1605,9 @@ fun RioSenseDashboardScreen(
 
                                     KiaRioInteractiveStage(
                                         telemetry = telemetry,
-                                        onToggleDoor = { doorCode -> repository.toggleDoor(doorCode) },
+                                        onToggleDoor = { doorCode ->
+                                            if (telemetry.simulatorMode) repository.toggleDoor(doorCode)
+                                        },
                                         onDragStateChanged = { isCarDragging = it },
                                         onRoadMotionDirectionChange = { homeRoadDirection = it },
                                         modifier = Modifier
@@ -1616,14 +1620,6 @@ fun RioSenseDashboardScreen(
                                         modifier = Modifier.weight(0.28f)
                                     )
                                 }
-                            }
-
-                            // 3c. OPTIONAL ASSISTIVETOUCH-STYLE FLOATING GLASS MIC BUTTON
-                            if (telemetry.voiceButtonStyle == VoiceButtonStyle.FLOATING) {
-                                FloatingGlassMicButton(
-                                    isListening = voiceUiState.isListening,
-                                    onClick = onToggleVoiceListening
-                                )
                             }
                         }
                     }
@@ -1655,6 +1651,9 @@ fun RioSenseDashboardScreen(
                 gridCols = widgetGridCols,
                 gridRows = widgetGridRows,
                 isEditMode = isWidgetEditMode,
+                showVoiceMic = telemetry.voiceButtonStyle == VoiceButtonStyle.TOP_BAR,
+                isVoiceListening = voiceUiState.isListening,
+                onToggleVoiceListening = onToggleVoiceListening,
                 onToggleEditMode = { isWidgetEditMode = it },
                 onOpenWidgetPicker = { showWidgetPicker = true },
                 onBackToHome = {
@@ -1684,6 +1683,9 @@ fun RioSenseDashboardScreen(
                 totalAppCount = installedApps.size,
                 appPageIndex = currentAppPageIdx,
                 totalAppPages = appChunks.size,
+                showVoiceMic = telemetry.voiceButtonStyle == VoiceButtonStyle.TOP_BAR,
+                isVoiceListening = voiceUiState.isListening,
+                onToggleVoiceListening = onToggleVoiceListening,
                 onOpenSearch = { showSpotlightSearch = true },
                 onAutoOrganize = { showAutoOrganizeConfirm = true },
                 onOpenSettings = {
@@ -1733,6 +1735,14 @@ fun RioSenseDashboardScreen(
                 maintenance = maintenance,
                 appWidgetController = appWidgetController
             )
+
+            // In-app fallback AssistiveTouch Floating Mic across all pages when Overlay permission is not granted yet
+            if (telemetry.voiceButtonStyle == VoiceButtonStyle.FLOATING && !hasOverlayPermission) {
+                FloatingGlassMicButton(
+                    isListening = voiceUiState.isListening,
+                    onClick = onToggleVoiceListening
+                )
+            }
         }
 
         // In-app Obsidian Dock fallback positioned in reserved edge space when global overlay permission is not granted yet
@@ -2100,8 +2110,26 @@ fun RioSenseDashboardScreen(
                     ),
                 contentAlignment = Alignment.CenterStart
             ) {
+                val simTripCount = tripHistory.count {
+                    it.id.startsWith("sim_trip_") || it.id.startsWith("demo_trip_")
+                }
+                val simServiceCount = maintenance.items.sumOf { item ->
+                    item.history.count { it.id.startsWith("sim_srv_") }
+                }
+                val simLogCount = activityLogs.count { it.source == "Simulator" } +
+                    errorLogs.count { it.source == "Simulator" }
+                val hasSimOdometer = repository.isSimOdometerInjected()
+
                 SimulatorAndSettingsSheet(
                     telemetry = telemetry,
+                    onSetSimulatorMode = { enabled -> repository.setSimulatorMode(enabled) },
+                    simTripCount = simTripCount,
+                    simServiceCount = simServiceCount,
+                    simLogCount = simLogCount,
+                    hasSimOdometer = hasSimOdometer,
+                    onSeedSimulatedTrips = { repository.seedSimulatedTrips() },
+                    onSeedSimulatedServiceRecords = { repository.seedSimulatedServiceRecords() },
+                    onClearAllSimulatorData = { repository.clearAllSimulatorData() },
                     onSpeedRpmChange = { sp, rpm -> repository.setSpeedAndRpm(sp, rpm) },
                     onCoolantChange = { temp -> repository.setCoolantTemp(temp) },
                     onToggleDoor = { code -> repository.toggleDoor(code) },
@@ -2161,9 +2189,9 @@ fun RioSenseDashboardScreen(
                         repository.setVoiceButtonStyle(style)
                     },
                     onTripRecordingEnabledChange = { enabled ->
-                        if (enabled && !hasLocationPermission) {
+                        if (enabled && !hasPreciseLocationPermission) {
                             pendingEnableTripAfterLocation = true
-                            onRequestLocationPermission()
+                            onRequestPreciseLocationPermission()
                         } else {
                             pendingEnableTripAfterLocation = false
                             repository.setTripRecordingEnabled(enabled)
@@ -2177,7 +2205,7 @@ fun RioSenseDashboardScreen(
                     },
                     launcherSettings = launcherSettings,
                     hasOverlayPermission = hasOverlayPermission,
-                    hasLocationPermission = hasLocationPermission,
+                    hasLocationPermission = hasPreciseLocationPermission,
                     onDockEnabledChange = { enabled ->
                         repository.setDockEnabled(enabled)
                         if (enabled && !hasOverlayPermission) onRequestOverlayPermission()
@@ -2210,7 +2238,6 @@ fun RioSenseDashboardScreen(
                     tripHistory = tripHistory,
                     activeTrip = activeTrip,
                     onDeleteTrip = { tripId -> repository.deleteTrip(tripId) },
-                    onLoadSampleTrips = { repository.loadSampleTrips() },
                     onClearTripHistory = { repository.clearTripHistory() },
                     errorLogs = errorLogs,
                     activityLogs = activityLogs,
@@ -2220,8 +2247,8 @@ fun RioSenseDashboardScreen(
                     onClearActivityLogs = { repository.clearActivityLogs() },
                     onUpdateOdometer = { km ->
                         repository.updateOdometerKm(km)
-                        if (km > 0 && !telemetry.obdConnected && !hasLocationPermission) {
-                            onRequestLocationPermission()
+                        if (km > 0 && !telemetry.obdConnected && !hasPreciseLocationPermission) {
+                            onRequestPreciseLocationPermission()
                         }
                     },
                     onUseObdOdometer = { repository.resolveOdometerConflictUseObd() },
@@ -2471,30 +2498,7 @@ private fun TopObsidianBar(
                 )
             }
 
-            if (showSimulatorEntry) {
-                Row(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(Color(0xFF15181F))
-                        .clickable { onOpenSimulator() }
-                        .padding(horizontal = 9.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(5.dp)
-                            .clip(CircleShape)
-                            .background(ObsidianColors.CobaltAccent)
-                    )
-                    Text(
-                        text = s.simulator,
-                        color = ObsidianColors.PureSilver,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Medium
-                    )
-                }
-            } else {
+            if (!telemetry.simulatorMode) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -2510,6 +2514,33 @@ private fun TopObsidianBar(
                         color = ObsidianColors.DimSilver,
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Normal
+                    )
+                }
+            }
+
+            if (showSimulatorEntry) {
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(if (telemetry.simulatorMode) Color(0xFF15181F) else Color(0xFF12141A))
+                        .clickable { onOpenSimulator() }
+                        .padding(horizontal = 9.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(5.dp)
+                            .clip(CircleShape)
+                            .background(
+                                if (telemetry.simulatorMode) ObsidianColors.CobaltAccent else Color(0xFF555D6E)
+                            )
+                    )
+                    Text(
+                        text = if (telemetry.simulatorMode) "${s.simulator} · ON" else "Sim · OFF",
+                        color = if (telemetry.simulatorMode) ObsidianColors.PureSilver else ObsidianColors.DimSilver,
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.Medium
                     )
                 }
             }
@@ -2546,31 +2577,11 @@ private fun TopObsidianBar(
         ) {
             // Voice Command Microphone Icon (shown in Top Bar by default; hidden when Floating style is active)
             if (telemetry.voiceButtonStyle == VoiceButtonStyle.TOP_BAR) {
-                Box(
-                    modifier = Modifier
-                        .tourTarget(AppTourTarget.HOME_VOICE_AREA)
-                        .clip(RoundedCornerShape(8.dp))
-                        .then(
-                            if (isVoiceListening) {
-                                Modifier
-                                    .background(ObsidianColors.CobaltSurface)
-                                    .border(0.9.dp, ObsidianColors.CobaltAccent.copy(alpha = 0.85f), RoundedCornerShape(8.dp))
-                            } else {
-                                Modifier
-                            }
-                        )
-                        .clickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null
-                        ) { onToggleVoiceListening() }
-                        .padding(horizontal = 5.dp, vertical = 5.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    MicrophoneVectorIcon(
-                        tint = if (isVoiceListening) ObsidianColors.CobaltAccent else ObsidianColors.MutedSilver,
-                        modifier = Modifier.size(14.dp)
-                    )
-                }
+                TopBarVoiceMicButton(
+                    isListening = isVoiceListening,
+                    onClick = onToggleVoiceListening,
+                    modifier = Modifier.tourTarget(AppTourTarget.HOME_VOICE_AREA)
+                )
             }
 
             // Borderless Trip Tracking Shortcut (winding route icon + live km when ON; slashed icon when OFF)
@@ -2799,10 +2810,45 @@ private fun FloatingGlassMicButton(
 }
 
 /**
+ * Shared borderless top-bar voice microphone icon button used on Home, Widgets, and App Drawer headers.
+ */
+@Composable
+internal fun TopBarVoiceMicButton(
+    isListening: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(8.dp))
+            .then(
+                if (isListening) {
+                    Modifier
+                        .background(ObsidianColors.CobaltSurface)
+                        .border(0.9.dp, ObsidianColors.CobaltAccent.copy(alpha = 0.85f), RoundedCornerShape(8.dp))
+                } else {
+                    Modifier
+                }
+            )
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null
+            ) { onClick() }
+            .padding(horizontal = 5.dp, vertical = 5.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        MicrophoneVectorIcon(
+            tint = if (isListening) ObsidianColors.CobaltAccent else ObsidianColors.MutedSilver,
+            modifier = Modifier.size(14.dp)
+        )
+    }
+}
+
+/**
  * Pixel-centered vector microphone icon drawn on Canvas.
  */
 @Composable
-private fun MicrophoneVectorIcon(
+internal fun MicrophoneVectorIcon(
     tint: Color,
     modifier: Modifier = Modifier
 ) {

@@ -89,22 +89,22 @@ fun PipMiniDashboard(telemetry: VehicleTelemetry) {
                 Column(modifier = Modifier.weight(1f)) {
                     Row(verticalAlignment = Alignment.Bottom) {
                         Text(
-                            text = "${telemetry.speedKmh}",
+                            text = "${telemetry.displaySpeedKmh}",
                             color = ObsidianColors.PureSilver,
                             fontSize = (38 * scale).sp,
                             lineHeight = (40 * scale).sp,
                             fontWeight = FontWeight.SemiBold
                         )
                         Text(
-                            text = " km/h",
+                            text = if (obd) " km/h" else if (telemetry.gpsSignalActive) " km/h · GPS" else " km/h",
                             color = ObsidianColors.MutedSilver,
                             fontSize = (10 * scale).sp,
                             modifier = Modifier.padding(bottom = (6 * scale).dp)
                         )
                     }
                     Text(
-                        text = (if (isId) "Gigi " else "Gear ") + telemetry.gear,
-                        color = ObsidianColors.ChampagneAccent,
+                        text = if (obd) ((if (isId) "Gigi " else "Gear ") + telemetry.gear) else "OBD-II Standby",
+                        color = if (obd) ObsidianColors.ChampagneAccent else ObsidianColors.DimSilver,
                         fontSize = (10 * scale).sp,
                         fontWeight = FontWeight.Medium
                     )
@@ -149,7 +149,7 @@ fun PipMiniDashboard(telemetry: VehicleTelemetry) {
                     )
                 }
                 Text(
-                    text = "${telemetry.rpm} rpm",
+                    text = if (obd) "${telemetry.rpm} rpm" else "-- rpm",
                     color = ObsidianColors.DimSilver,
                     fontSize = (8.5f * scale).sp,
                     fontFamily = FontFamily.Monospace

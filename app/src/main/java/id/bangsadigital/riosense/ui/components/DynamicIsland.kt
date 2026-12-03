@@ -15,6 +15,7 @@ import id.bangsadigital.riosense.model.MaintenanceItem
 import id.bangsadigital.riosense.model.MaintenanceState
 import id.bangsadigital.riosense.model.MaintenanceStatus
 import id.bangsadigital.riosense.model.VehicleTelemetry
+import id.bangsadigital.riosense.model.VoiceButtonStyle
 import id.bangsadigital.riosense.voice.VoiceUiState
 import id.bangsadigital.riosense.ui.i18n.AppLanguage
 import id.bangsadigital.riosense.ui.i18n.LocalAppLanguage
@@ -177,9 +178,11 @@ object IslandSignals {
     val maintenance = MutableStateFlow<MaintenanceState?>(null)
     val voice = MutableStateFlow(VoiceUiState())
     val deviceStatus = MutableStateFlow<DeviceStatusEvent?>(null)
-    /** Set by MainActivity: stop listening / dismiss the result card from the island. */
+    /** Set by MainActivity: toggle listening / stop listening / dismiss the result card. */
+    var onToggleVoice: (() -> Unit)? = null
     var onStopVoice: (() -> Unit)? = null
     var onDismissVoice: (() -> Unit)? = null
+    val voiceButtonStyle = MutableStateFlow(VoiceButtonStyle.TOP_BAR)
     val language = MutableStateFlow(AppLanguage.EN)
 
     /**

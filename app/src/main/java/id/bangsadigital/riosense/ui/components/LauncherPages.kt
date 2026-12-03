@@ -120,6 +120,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import id.bangsadigital.riosense.ui.TopBarVoiceMicButton
 import id.bangsadigital.riosense.launcher.IconStyler
 import id.bangsadigital.riosense.launcher.InstalledAppsRepository
 import id.bangsadigital.riosense.launcher.MediaSessionBridge
@@ -1116,7 +1117,10 @@ fun LauncherAppDrawerHeader(
     onOpenSettings: () -> Unit,
     onBackToHome: () -> Unit,
     modifier: Modifier = Modifier,
-    onAutoOrganize: () -> Unit = {}
+    onAutoOrganize: () -> Unit = {},
+    showVoiceMic: Boolean = false,
+    isVoiceListening: Boolean = false,
+    onToggleVoiceListening: () -> Unit = {}
 ) {
     val s = appStrings()
     Row(
@@ -1149,12 +1153,18 @@ fun LauncherAppDrawerHeader(
             }
         }
 
-        // Top-Right Borderless OEM Icons: Search + Settings Gear + Home
+        // Top-Right Borderless OEM Icons: (Optional Mic) + Search + Auto-Organize + Settings Gear + Home
         Row(
             modifier = Modifier.tourTarget(AppTourTarget.APPS_ACTIONS),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            if (showVoiceMic) {
+                TopBarVoiceMicButton(
+                    isListening = isVoiceListening,
+                    onClick = onToggleVoiceListening
+                )
+            }
             LauncherSearchIconButton(onClick = onOpenSearch)
             LauncherAutoOrganizeButton(onClick = onAutoOrganize)
             LauncherSettingsGearButton(onClick = onOpenSettings)

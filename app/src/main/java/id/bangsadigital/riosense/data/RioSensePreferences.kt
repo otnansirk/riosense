@@ -63,6 +63,7 @@ class RioSensePreferences(context: Context) {
         private const val KEY_APP_LANGUAGE = "app_language"
         private const val KEY_APP_TOUR_COMPLETED = "app_tour_completed"
         private const val KEY_APP_TOUR_RESUME_STEP = "app_tour_resume_step"
+        private const val KEY_SIM_ODOMETER_INJECTED = "sim_odometer_injected"
 
         private const val KEY_ODOMETER_KM = "maintenance_odometer_km"
         private const val KEY_ODOMETER_FRACTION_KM = "maintenance_odometer_fraction_km"
@@ -220,6 +221,12 @@ class RioSensePreferences(context: Context) {
         prefs.edit().apply {
             if (stepName == null) remove(KEY_APP_TOUR_RESUME_STEP) else putString(KEY_APP_TOUR_RESUME_STEP, stepName)
         }.apply()
+    }
+
+    fun isSimOdometerInjected(): Boolean = prefs.getBoolean(KEY_SIM_ODOMETER_INJECTED, false)
+
+    fun setSimOdometerInjected(injected: Boolean) {
+        prefs.edit().putBoolean(KEY_SIM_ODOMETER_INJECTED, injected).apply()
     }
 
     fun loadOdometerFractionKm(): Double =

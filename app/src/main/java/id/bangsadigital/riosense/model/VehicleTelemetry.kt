@@ -122,9 +122,11 @@ enum class TopBarBrandLogo {
 
 data class VehicleTelemetry(
     val speedKmh: Int = 0,
-    val rpm: Int = 780,
-    val coolantTempC: Int = 88,
-    val batteryVoltage: Float = 14.1f,
+    val gpsSpeedKmh: Int = 0,
+    val gpsSignalActive: Boolean = false,
+    val rpm: Int = 0,
+    val coolantTempC: Int = 0,
+    val batteryVoltage: Float = 0f,
     val gear: String = "N",
     val centralLocked: Boolean = true,
     val doors: DoorState = DoorState(),
@@ -140,7 +142,7 @@ data class VehicleTelemetry(
     val batteryLowThresholdV: Float = DEFAULT_BATTERY_LOW_V,
     val batteryHighThresholdV: Float = DEFAULT_BATTERY_HIGH_V,
     val obdConnected: Boolean = false,
-    val simulatorMode: Boolean = true,
+    val simulatorMode: Boolean = false,
     val isMinimized: Boolean = false,
     val audioAlarmMuted: Boolean = false,
     val engineOffVoiceReminderEnabled: Boolean = true,
@@ -161,11 +163,14 @@ data class VehicleTelemetry(
         const val DEFAULT_BATTERY_HIGH_V = 15.0f
     }
 
+    val displaySpeedKmh: Int
+        get() = if (obdConnected) speedKmh else gpsSpeedKmh
+
     val isSpeedUnlockAlarm: Boolean
-        get() = speedKmh >= speedLockAlarmThresholdKmh && !centralLocked
+        get() = obdConnected && speedKmh >= speedLockAlarmThresholdKmh && !centralLocked
 
     val isMovingWithDoorOpen: Boolean
-        get() = speedKmh > 3 && doors.anyDoorOpen
+        get() = obdConnected && speedKmh > 3 && doors.anyDoorOpen
 
     val isCoolantOverheat: Boolean
         get() = obdConnected && coolantTempC >= coolantOverheatThresholdC

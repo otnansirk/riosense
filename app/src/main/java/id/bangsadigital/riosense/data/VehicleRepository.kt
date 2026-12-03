@@ -39,6 +39,7 @@ import id.bangsadigital.riosense.model.defaultWidgetWorkspace
 import id.bangsadigital.riosense.model.findFirstFreeSlot
 import id.bangsadigital.riosense.model.overflowAndCompactAppDrawerPages
 import id.bangsadigital.riosense.model.reconcileAppDrawerPages
+import id.bangsadigital.riosense.ui.components.IslandSignals
 import id.bangsadigital.riosense.ui.i18n.AppLanguage
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -49,6 +50,13 @@ import java.util.UUID
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.abs
+
+data class SimulatorClearReport(
+    val tripsRemoved: Int,
+    val serviceRecordsRemoved: Int,
+    val logsRemoved: Int,
+    val odometerReset: Boolean
+)
 
 class VehicleRepository(context: Context? = null) {
 
@@ -84,7 +92,7 @@ class VehicleRepository(context: Context? = null) {
             tpmsSignalAvailable = false,
             paintColor = KiaRioPaintColor.SNOW_WHITE_PEARL,
             obdConnected = false,
-            simulatorMode = true
+            simulatorMode = false
         ).let { base ->
             prefs?.loadPersistedTelemetryOverrides(base) ?: base
         }
@@ -170,6 +178,7 @@ class VehicleRepository(context: Context? = null) {
     private var pinnedPackagesPrefListener: SharedPreferences.OnSharedPreferenceChangeListener? = null
 
     init {
+        IslandSignals.voiceButtonStyle.value = _telemetry.value.voiceButtonStyle
         pinnedPackagesPrefListener = prefs?.registerPinnedPackagesListener { latestPinned ->
             _launcherSettings.update { current ->
                 if (current.pinnedPackages == latestPinned) current
@@ -225,6 +234,7 @@ class VehicleRepository(context: Context? = null) {
     fun emitRealtimePollingTick() {
         val state = _telemetry.value
         if (!state.obdConnected) return
+        if (!liveHardwareObdActive && !state.simulatorMode) return
 
         // Unconditional background Odometer Auto-Sync from OBD-II speed (runs once odometer is synced)
         if (_maintenance.value.odometerSynced && state.rpm >= 400 && state.speedKmh > 0) {
@@ -404,6 +414,7 @@ class VehicleRepository(context: Context? = null) {
      * Injects a standard Kia Rio UB OBD-II Diagnostic Trouble Code (DTC) for simulator testing.
      */
     fun injectSimulatedDtc(dtcCode: String) {
+        if (!_telemetry.value.simulatorMode) return
         val now = System.currentTimeMillis()
         val src = currentSourceLabel()
         val entry = when (dtcCode) {
@@ -492,6 +503,7 @@ class VehicleRepository(context: Context? = null) {
     }
 
     fun setSpeedAndRpm(speedKmh: Int, rpm: Int) {
+        if (!_telemetry.value.simulatorMode) return
         val prev = _telemetry.value
         val clampedSpeed = speedKmh.coerceIn(0, 220)
         val clampedRpm = rpm.coerceIn(0, 7000)
@@ -555,6 +567,7 @@ class VehicleRepository(context: Context? = null) {
     }
 
     fun setCoolantTemp(tempC: Int) {
+        if (!_telemetry.value.simulatorMode) return
         val prev = _telemetry.value
         val clamped = tempC.coerceIn(40, 130)
         updateWithAutoWake {
@@ -602,6 +615,7 @@ class VehicleRepository(context: Context? = null) {
     }
 
     fun toggleCentralLock() {
+        if (!_telemetry.value.simulatorMode) return
         updateWithAutoWake {
             it.copy(centralLocked = !it.centralLocked)
         }
@@ -626,6 +640,7 @@ class VehicleRepository(context: Context? = null) {
     }
 
     fun toggleDoor(doorCode: String) {
+        if (!_telemetry.value.simulatorMode) return
         updateWithAutoWake { state ->
             val d = state.doors
             val updated = when (doorCode) {
@@ -699,6 +714,7 @@ class VehicleRepository(context: Context? = null) {
     }
 
     fun setTpmsSignalAvailable(available: Boolean) {
+        if (!_telemetry.value.simulatorMode) return
         _telemetry.update { it.copy(tpmsSignalAvailable = available) }
     }
 
@@ -707,6 +723,7 @@ class VehicleRepository(context: Context? = null) {
     fun tireLastSeenSnapshot(): Map<String, Long> = HashMap(tireLastSeenMs)
 
     fun setTirePressure(code: String, psi: Float) {
+        if (!_telemetry.value.simulatorMode) return
         tireLastSeenMs[code] = System.currentTimeMillis()
         val prevTire = getTire(_telemetry.value.tpms, code)
         val clamped = psi.coerceIn(15.0f, 42.0f)
@@ -749,6 +766,7 @@ class VehicleRepository(context: Context? = null) {
     }
 
     fun setTireTemp(code: String, tempC: Int) {
+        if (!_telemetry.value.simulatorMode) return
         tireLastSeenMs[code] = System.currentTimeMillis()
         val prevTire = getTire(_telemetry.value.tpms, code)
         val clampedTemp = tempC.coerceIn(20, 70)
@@ -790,6 +808,7 @@ class VehicleRepository(context: Context? = null) {
 
     fun onLiveObdConnected(adapterSummary: String) {
         liveHardwareObdActive = true
+        prefs?.setSimOdometerInjected(false)
         _telemetry.update {
             it.copy(
                 obdConnected = true,
@@ -1099,6 +1118,7 @@ class VehicleRepository(context: Context? = null) {
     }
 
     fun toggleLight(lightCode: String) {
+        if (!_telemetry.value.simulatorMode) return
         _telemetry.update { state ->
             val l = state.lights
             val updated = when (lightCode) {
@@ -1143,8 +1163,52 @@ class VehicleRepository(context: Context? = null) {
         _telemetry.update { it.copy(isMinimized = minimized) }
     }
 
+    fun setSimulatorMode(enabled: Boolean) {
+        if (!enabled) {
+            if (_activeTrip.value?.isSimulated == true) {
+                _activeTrip.value = null
+            }
+            if (!liveHardwareTpmsActive) {
+                tireLastSeenMs.clear()
+            }
+            _telemetry.update { state ->
+                val baseCleared = if (!liveHardwareObdActive) {
+                    state.copy(
+                        simulatorMode = false,
+                        obdConnected = false,
+                        speedKmh = 0,
+                        rpm = 0,
+                        coolantTempC = 0,
+                        batteryVoltage = 0f,
+                        gear = "N",
+                        centralLocked = true,
+                        doors = DoorState(),
+                        lights = LightState()
+                    )
+                } else {
+                    state.copy(simulatorMode = false)
+                }
+                if (!liveHardwareTpmsActive) {
+                    baseCleared.copy(tpmsSignalAvailable = false)
+                } else {
+                    baseCleared
+                }
+            }
+        } else {
+            _telemetry.update { it.copy(simulatorMode = true) }
+        }
+    }
+
     fun toggleSimulatorMode() {
-        _telemetry.update { it.copy(simulatorMode = !it.simulatorMode) }
+        setSimulatorMode(!_telemetry.value.simulatorMode)
+    }
+
+    fun updateGpsSpeed(speedKmh: Int, signalActive: Boolean) {
+        val clamped = speedKmh.coerceIn(0, 220)
+        _telemetry.update { state ->
+            if (state.gpsSpeedKmh == clamped && state.gpsSignalActive == signalActive) state
+            else state.copy(gpsSpeedKmh = clamped, gpsSignalActive = signalActive)
+        }
     }
 
     fun toggleAudioMute() {
@@ -1169,6 +1233,7 @@ class VehicleRepository(context: Context? = null) {
 
     fun setVoiceButtonStyle(style: VoiceButtonStyle) {
         _telemetry.update { it.copy(voiceButtonStyle = style) }
+        IslandSignals.voiceButtonStyle.value = style
         persistTelemetrySettings()
     }
 
@@ -1192,17 +1257,238 @@ class VehicleRepository(context: Context? = null) {
     }
 
     fun loadSampleTrips() {
+        seedSimulatedTrips()
+    }
+
+    fun seedSimulatedTrips() {
+        if (!_telemetry.value.simulatorMode) return
         val samples = TripSampleSeeder.defaultShowcaseTrips()
-        _tripHistory.value = samples
-        prefs?.saveTripHistory(samples)
+        _tripHistory.update { existing ->
+            val realTrips = existing.filterNot {
+                it.id.startsWith("sim_trip_") || it.id.startsWith("demo_trip_")
+            }
+            val updated = (samples + realTrips).take(500)
+            prefs?.saveTripHistory(updated)
+            updated
+        }
+    }
+
+    fun seedSimulatedServiceRecords() {
+        if (!_telemetry.value.simulatorMode) return
+        val nowMs = System.currentTimeMillis()
+        val dayMs = TimeUnit.DAYS.toMillis(1)
+        val simRecordsByPart: Map<String, List<ServiceRecord>> = mapOf(
+            "engine_oil" to listOf(
+                ServiceRecord(
+                    id = "sim_srv_oil_1",
+                    dateMs = nowMs - 170L * dayMs,
+                    odometerKm = 75_820,
+                    costIdr = 685_000L,
+                    note = "Simulasi: Oli 5W-30 Full Synthetic + Filter Oli OEM"
+                ),
+                ServiceRecord(
+                    id = "sim_srv_oil_2",
+                    dateMs = nowMs - 350L * dayMs,
+                    odometerKm = 65_900,
+                    costIdr = 650_000L,
+                    note = "Simulasi: Servis berkala 10.000 km"
+                )
+            ),
+            "air_cabin_filter" to listOf(
+                ServiceRecord(
+                    id = "sim_srv_air_1",
+                    dateMs = nowMs - 395L * dayMs,
+                    odometerKm = 64_100,
+                    costIdr = 290_000L,
+                    note = "Simulasi: Filter Udara & Filter AC Kabin"
+                )
+            ),
+            "ac_service" to listOf(
+                ServiceRecord(
+                    id = "sim_srv_ac_1",
+                    dateMs = nowMs - 110L * dayMs,
+                    odometerKm = 80_200,
+                    costIdr = 420_000L,
+                    note = "Simulasi: Flushing freon & cuci evaporator"
+                )
+            ),
+            "brake_pads" to listOf(
+                ServiceRecord(
+                    id = "sim_srv_brake_1",
+                    dateMs = nowMs - 280L * dayMs,
+                    odometerKm = 71_000,
+                    costIdr = 780_000L,
+                    note = "Simulasi: Kampas rem depan + minyak rem DOT 4"
+                )
+            ),
+            "battery" to listOf(
+                ServiceRecord(
+                    id = "sim_srv_batt_1",
+                    dateMs = nowMs - 240L * dayMs,
+                    odometerKm = 73_500,
+                    costIdr = 1_150_000L,
+                    note = "Simulasi: Aki MF 45Ah"
+                )
+            ),
+            "tire_rotation" to listOf(
+                ServiceRecord(
+                    id = "sim_srv_rot_1",
+                    dateMs = nowMs - 65L * dayMs,
+                    odometerKm = 82_600,
+                    costIdr = 250_000L,
+                    note = "Simulasi: Rotasi ban, spooring & balancing"
+                )
+            )
+        )
+
+        updateMaintenance { state ->
+            val needSimOdo = !state.odometerSynced || state.currentOdometerKm <= 0
+            if (needSimOdo) {
+                prefs?.setSimOdometerInjected(true)
+            }
+            val nextOdo = if (needSimOdo) 85_420 else state.currentOdometerKm
+            val nextSource = if (needSimOdo) OdometerSource.OBD else state.odometerSource
+            val updatedItems = state.items.map { item ->
+                val simList = simRecordsByPart[item.id]
+                if (simList != null) {
+                    val realHistory = item.history.filterNot { it.id.startsWith("sim_srv_") }
+                    val merged = (simList + realHistory).sortedByDescending { it.dateMs }
+                    val latest = merged.firstOrNull()
+                    item.copy(
+                        lastServiceDateMs = latest?.dateMs ?: 0L,
+                        lastServiceOdometerKm = latest?.odometerKm ?: 0,
+                        history = merged
+                    )
+                } else {
+                    item
+                }
+            }
+            state.copy(
+                currentOdometerKm = nextOdo,
+                odometerSynced = state.odometerSynced || needSimOdo,
+                odometerSource = nextSource,
+                items = updatedItems
+            )
+        }
+    }
+
+    fun isSimOdometerInjected(): Boolean = prefs?.isSimOdometerInjected() == true
+
+    fun clearAllSimulatorData(): SimulatorClearReport {
+        var tripsRemoved = 0
+        _tripHistory.update { existing ->
+            val realTrips = existing.filterNot {
+                val isSim = it.id.startsWith("sim_trip_") || it.id.startsWith("demo_trip_")
+                if (isSim) tripsRemoved++
+                isSim
+            }
+            prefs?.saveTripHistory(realTrips)
+            realTrips
+        }
+        if (_activeTrip.value?.isSimulated == true) {
+            _activeTrip.value = null
+        }
+
+        var serviceRecordsRemoved = 0
+        var odometerReset = false
+        updateMaintenance { state ->
+            val cleanedItems = state.items
+                .filterNot { it.id.startsWith("sim_custom_") }
+                .map { item ->
+                    val remaining = item.history.filterNot { rec ->
+                        val isSim = rec.id.startsWith("sim_srv_")
+                        if (isSim) serviceRecordsRemoved++
+                        isSim
+                    }
+                    if (remaining.size != item.history.size) {
+                        val latest = remaining.firstOrNull()
+                        item.copy(
+                            lastServiceDateMs = latest?.dateMs ?: 0L,
+                            lastServiceOdometerKm = latest?.odometerKm ?: 0,
+                            history = remaining
+                        )
+                    } else {
+                        item
+                    }
+                }
+            val shouldResetOdo = prefs?.isSimOdometerInjected() == true ||
+                (!liveHardwareObdActive && state.odometerSource == OdometerSource.OBD)
+            if (shouldResetOdo) {
+                odometerReset = true
+                accumulatedTripKm = 0.0
+                dismissedConflictObdKm = null
+                prefs?.saveOdometerFractionKm(0.0)
+                prefs?.setSimOdometerInjected(false)
+            }
+            state.copy(
+                currentOdometerKm = if (shouldResetOdo) 0 else state.currentOdometerKm,
+                odometerSynced = if (shouldResetOdo) false else state.odometerSynced,
+                odometerSource = if (shouldResetOdo) OdometerSource.UNSYNCED else state.odometerSource,
+                pendingObdOdometerKm = if (!liveHardwareObdActive) null else state.pendingObdOdometerKm,
+                items = cleanedItems
+            )
+        }
+
+        var logsRemoved = 0
+        _activityLogs.update { list ->
+            val kept = list.filterNot { entry ->
+                val isSim = entry.source == "Simulator"
+                if (isSim) logsRemoved++
+                isSim
+            }
+            kept
+        }
+        _errorLogs.update { list ->
+            val kept = list.filterNot { entry ->
+                val isSim = entry.source == "Simulator"
+                if (isSim) logsRemoved++
+                isSim
+            }
+            kept
+        }
+
+        if (!liveHardwareTpmsActive) {
+            tireLastSeenMs.clear()
+        }
+        _telemetry.update { state ->
+            val cleaned = if (!liveHardwareObdActive) {
+                state.copy(
+                    obdConnected = false,
+                    speedKmh = 0,
+                    rpm = 0,
+                    coolantTempC = 0,
+                    batteryVoltage = 0f,
+                    gear = "N",
+                    centralLocked = true,
+                    doors = DoorState(),
+                    lights = LightState()
+                )
+            } else {
+                state
+            }
+            if (!liveHardwareTpmsActive) {
+                cleaned.copy(tpmsSignalAvailable = false)
+            } else {
+                cleaned
+            }
+        }
+        IslandSignals.deviceStatus.value = null
+
+        return SimulatorClearReport(
+            tripsRemoved = tripsRemoved,
+            serviceRecordsRemoved = serviceRecordsRemoved,
+            logsRemoved = logsRemoved,
+            odometerReset = odometerReset
+        )
     }
 
     fun recordGpsUpdate(point: TripRoutePoint, deltaKm: Float) {
         val state = _telemetry.value
         if (state.tripRecordingEnabled) {
-            val gpsDrivenTrip = !state.obdConnected && !state.simulatorMode
+            val obdOrSimDriving = state.obdConnected && state.rpm >= 400
+            val gpsDrivenTrip = !obdOrSimDriving
             val now = System.currentTimeMillis()
-            val current = _activeTrip.value ?: if (gpsDrivenTrip && (deltaKm >= 0.01f || point.speedKmh >= 4)) {
+            val current = _activeTrip.value ?: if (gpsDrivenTrip && (deltaKm >= 0.008f || point.speedKmh >= 3)) {
                 ActiveTripState(
                     startTimeMs = now,
                     maxCoolantTempC = state.coolantTempC,
@@ -1231,7 +1517,7 @@ class VehicleRepository(context: Context? = null) {
         }
 
         // Fallback GPS distance accumulation when OBD is disconnected and user already synced initial ODO
-        if (!state.obdConnected && _maintenance.value.odometerSynced && deltaKm > 0f && deltaKm <= 2.0f) {
+        if (!state.obdConnected && _maintenance.value.odometerSynced && deltaKm > 0f && deltaKm <= 25.0f) {
             accumulatedTripKm += deltaKm.toDouble()
             if (accumulatedTripKm >= 1.0) {
                 val wholeKm = accumulatedTripKm.toInt()
@@ -1266,9 +1552,11 @@ class VehicleRepository(context: Context? = null) {
         if (!_telemetry.value.tripRecordingEnabled) return
         if (_activeTrip.value != null) return
         val state = _telemetry.value
+        val simulated = !liveHardwareObdActive && state.simulatorMode
         simGpsStep = 0
         _activeTrip.value = ActiveTripState(
             startTimeMs = nowMs,
+            isSimulated = simulated,
             maxCoolantTempC = state.coolantTempC,
             minBatteryV = state.batteryVoltage
         )
@@ -1278,8 +1566,10 @@ class VehicleRepository(context: Context? = null) {
         if (!state.tripRecordingEnabled) return
         if (state.rpm < 400) return
         val now = System.currentTimeMillis()
+        val simulated = !liveHardwareObdActive && state.simulatorMode
         val current = _activeTrip.value ?: ActiveTripState(
             startTimeMs = now,
+            isSimulated = simulated,
             maxCoolantTempC = state.coolantTempC,
             minBatteryV = state.batteryVoltage
         )
@@ -1331,6 +1621,7 @@ class VehicleRepository(context: Context? = null) {
         val endLbl = if (endPt != null) String.format("%.3f, %.3f", endPt.lat, endPt.lng) else "Finish"
 
         val record = TripRecord(
+            id = if (active.isSimulated) "sim_trip_${UUID.randomUUID().toString().take(8)}" else UUID.randomUUID().toString(),
             startTimeMs = active.startTimeMs,
             endTimeMs = endMs,
             distanceKm = active.distanceKm,
@@ -1359,6 +1650,7 @@ class VehicleRepository(context: Context? = null) {
      * and triggers the time-of-day Welcome Greeting sound.
      */
     fun simulateEngineStart() {
+        if (!_telemetry.value.simulatorMode) return
         val now = System.currentTimeMillis()
         _telemetry.update {
             it.copy(
@@ -1395,6 +1687,7 @@ class VehicleRepository(context: Context? = null) {
      * and fires the Engine-OFF Voice Reminder event immediately for testing.
      */
     fun simulateEngineOff() {
+        if (!_telemetry.value.simulatorMode) return
         val now = System.currentTimeMillis()
         finalizeActiveTrip()
         _telemetry.update {
@@ -1482,6 +1775,7 @@ class VehicleRepository(context: Context? = null) {
      * Updates simulated or live OBD-II Pin 16 battery voltage and logs alert transitions.
      */
     fun setBatteryVoltage(volts: Float) {
+        if (!_telemetry.value.simulatorMode) return
         val prev = _telemetry.value
         val clamped = ((volts.coerceIn(10.0f, 16.0f) * 10f).toInt() / 10f)
         updateWithAutoWake {
@@ -1570,6 +1864,7 @@ class VehicleRepository(context: Context? = null) {
         accumulatedTripKm = 0.0
         dismissedConflictObdKm = null
         prefs?.saveOdometerFractionKm(0.0)
+        prefs?.setSimOdometerInjected(false)
         updateMaintenance {
             it.copy(
                 currentOdometerKm = clamped,
@@ -1587,6 +1882,9 @@ class VehicleRepository(context: Context? = null) {
      */
     fun onObdOdometerSignalReceived(obdOdometerKm: Int) {
         if (obdOdometerKm !in 1..999_999) return
+        if (liveHardwareObdActive) {
+            prefs?.setSimOdometerInjected(false)
+        }
         _telemetry.update {
             it.copy(
                 obdConnected = true,
@@ -1682,8 +1980,13 @@ class VehicleRepository(context: Context? = null) {
     }
 
     fun simulateObdOdometerSignal() {
+        if (!_telemetry.value.simulatorMode) return
         val cur = _maintenance.value
-        val simOdo = if (!cur.odometerSynced || cur.currentOdometerKm <= 0) {
+        val wasUnsynced = !cur.odometerSynced || cur.currentOdometerKm <= 0
+        if (wasUnsynced) {
+            prefs?.setSimOdometerInjected(true)
+        }
+        val simOdo = if (wasUnsynced) {
             85_420
         } else {
             (cur.currentOdometerKm + 35).coerceIn(1, 999_999)
@@ -1845,6 +2148,7 @@ class VehicleRepository(context: Context? = null) {
 
     /** Preset 1: All Systems Nominal & Locked */
     fun applyNormalPreset() {
+        if (!_telemetry.value.simulatorMode) return
         _telemetry.update {
             it.copy(
                 obdConnected = true,
@@ -1867,6 +2171,7 @@ class VehicleRepository(context: Context? = null) {
 
     /** Preset 2: Demo Rear-Right Door Open + Rear-Left Low Tire Pressure/High Temp + Unlocked */
     fun applyAlertShowcasePreset() {
+        if (!_telemetry.value.simulatorMode) return
         updateWithAutoWake {
             it.copy(
                 obdConnected = true,

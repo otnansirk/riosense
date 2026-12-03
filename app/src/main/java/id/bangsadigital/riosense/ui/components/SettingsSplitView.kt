@@ -500,6 +500,8 @@ internal fun IPadSettingsContainer(
                                 selectedCategory == SettingsCategory.VOICE_AUDIO -> VoiceAudioSettingsPane(
                                     telemetry = telemetry,
                                     isIdLang = isIdLang,
+                                    hasOverlayPermission = hasOverlayPermission,
+                                    onRequestOverlayPermission = onRequestOverlayPermission,
                                     offlinePackStatus = offlinePackStatus,
                                     offlinePackReady = offlinePackReady,
                                     onOfflinePackUpdate = { statusText, allReady ->
@@ -949,6 +951,8 @@ private fun DockIslandSettingsPane(
 private fun VoiceAudioSettingsPane(
     telemetry: VehicleTelemetry,
     isIdLang: Boolean,
+    hasOverlayPermission: Boolean,
+    onRequestOverlayPermission: () -> Unit,
     offlinePackStatus: String,
     offlinePackReady: Boolean,
     onOfflinePackUpdate: (statusText: String, allReady: Boolean) -> Unit,
@@ -1024,6 +1028,22 @@ private fun VoiceAudioSettingsPane(
                             onClick = { onVoiceButtonStyleChange(style) }
                         )
                     }
+                }
+            }
+            if (telemetry.voiceButtonStyle == VoiceButtonStyle.FLOATING && !hasOverlayPermission) {
+                SettingsHairlineDivider()
+                SettingsRowShell(
+                    label = if (isIdLang) {
+                        "Izinkan Overlay agar tombol melayang tampil di aplikasi lain"
+                    } else {
+                        "Allow Overlay so the floating mic appears inside other apps"
+                    }
+                ) {
+                    ObsidianTextAction(
+                        text = if (isIdLang) "Izinkan" else "Allow",
+                        onClick = onRequestOverlayPermission,
+                        color = permissionActionColor(false)
+                    )
                 }
             }
             SettingsHairlineDivider()

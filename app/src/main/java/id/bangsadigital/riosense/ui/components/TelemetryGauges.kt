@@ -43,6 +43,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import id.bangsadigital.riosense.model.VehicleTelemetry
+import id.bangsadigital.riosense.ui.i18n.AppLanguage
+import id.bangsadigital.riosense.ui.i18n.LocalAppLanguage
 import id.bangsadigital.riosense.ui.i18n.appStrings
 import id.bangsadigital.riosense.ui.theme.ObsidianColors
 import kotlin.math.cos
@@ -55,12 +57,12 @@ fun LeftSpeedAndSecurityPanel(
     modifier: Modifier = Modifier
 ) {
     val animatedSpeed by animateIntAsState(
-        targetValue = telemetry.speedKmh,
+        targetValue = telemetry.displaySpeedKmh,
         animationSpec = tween(250, easing = FastOutSlowInEasing),
         label = "speedAnim"
     )
     val speedSweep by animateFloatAsState(
-        targetValue = (telemetry.speedKmh / 200f).coerceIn(0f, 1f) * 230f,
+        targetValue = (telemetry.displaySpeedKmh / 200f).coerceIn(0f, 1f) * 230f,
         animationSpec = tween(250, easing = FastOutSlowInEasing),
         label = "speedSweep"
     )
@@ -88,7 +90,7 @@ fun LeftSpeedAndSecurityPanel(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     listOf("R", "N", "1", "2", "3", "4", "5", "6").forEach { g ->
-                        val active = telemetry.gear == g
+                        val active = telemetry.obdConnected && telemetry.gear == g
                         Text(
                             text = g,
                             color = if (active) ObsidianColors.PureSilver else Color(0xFF383C47),
@@ -185,7 +187,7 @@ fun LeftSpeedAndSecurityPanel(
                             )
                         )
                         Text(
-                            text = "km/h",
+                            text = if (!telemetry.obdConnected && telemetry.gpsSignalActive) "km/h · GPS" else "km/h",
                             color = ObsidianColors.DimSilver,
                             fontSize = (11f * scale).coerceAtLeast(8.5f).sp,
                             fontWeight = FontWeight.Medium,
@@ -197,41 +199,47 @@ fun LeftSpeedAndSecurityPanel(
 
             // Borderless Door Lock Status Pill with inline closed/open padlock icon
             val s = appStrings()
-            val isAlarm = telemetry.isSpeedUnlockAlarm
-            val lockBg = if (isAlarm) ObsidianColors.AlertSurface else Color(0xFF0E1014)
-            val lockTint = when {
-                isAlarm -> ObsidianColors.CrimsonAlert
-                telemetry.centralLocked -> ObsidianColors.PureSilver
-                else -> ObsidianColors.MutedSilver
-            }
-
-            Column(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(9.dp))
-                    .background(lockBg)
-                    .clickable { onToggleLock() }
-                    .padding(horizontal = if (isCompactWidth) 9.dp else 12.dp, vertical = 6.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(2.dp)
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+            val isId = LocalAppLanguage.current == AppLanguage.ID
+            if (!telemetry.obdConnected) {
+                Column(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(9.dp))
+                        .background(Color(0xFF0E1014))
+                        .padding(horizontal = if (isCompactWidth) 9.dp else 12.dp, vertical = 6.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
-                    PadlockVectorIcon(
-                        locked = telemetry.centralLocked,
-                        tint = lockTint,
-                        modifier = Modifier
-                            .size(12.dp)
-                            .offset(y = (-0.5).dp)
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        PadlockVectorIcon(
+                            locked = true,
+                            tint = ObsidianColors.DimSilver,
+                            modifier = Modifier
+                                .size(12.dp)
+                                .offset(y = (-0.5).dp)
+                        )
+                        Text(
+                            text = if (isId) "Kunci Pintu" else "Door Lock",
+                            color = ObsidianColors.MutedSilver,
+                            style = TextStyle(
+                                fontSize = 11.sp,
+                                lineHeight = 13.sp,
+                                fontWeight = FontWeight.Medium,
+                                platformStyle = PlatformTextStyle(includeFontPadding = false)
+                            ),
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                     Text(
-                        text = if (telemetry.centralLocked) s.doorsLocked else s.doorsUnlocked,
-                        color = if (isAlarm) ObsidianColors.CrimsonAlert else ObsidianColors.PureSilver,
+                        text = if (isId) "Butuh OBD-II" else "OBD-II required",
+                        color = ObsidianColors.DimSilver,
                         style = TextStyle(
-                            fontSize = 11.sp,
-                            lineHeight = 13.sp,
-                            fontWeight = FontWeight.mediumWeight(isAlarm),
+                            fontSize = 9.sp,
+                            lineHeight = 11.sp,
                             platformStyle = PlatformTextStyle(includeFontPadding = false)
                         ),
                         maxLines = 1,
@@ -239,22 +247,72 @@ fun LeftSpeedAndSecurityPanel(
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-                Text(
-                    text = if (isAlarm) {
-                        s.speedLockWarning(telemetry.speedLockAlarmThresholdKmh)
-                    } else {
-                        s.autoAlertAt(telemetry.speedLockAlarmThresholdKmh)
-                    },
-                    color = ObsidianColors.DimSilver,
-                    style = TextStyle(
-                        fontSize = 9.sp,
-                        lineHeight = 11.sp,
-                        platformStyle = PlatformTextStyle(includeFontPadding = false)
-                    ),
-                    maxLines = 1,
-                    softWrap = false,
-                    overflow = TextOverflow.Ellipsis
-                )
+            } else {
+                val isAlarm = telemetry.isSpeedUnlockAlarm
+                val lockBg = if (isAlarm) ObsidianColors.AlertSurface else Color(0xFF0E1014)
+                val lockTint = when {
+                    isAlarm -> ObsidianColors.CrimsonAlert
+                    telemetry.centralLocked -> ObsidianColors.PureSilver
+                    else -> ObsidianColors.MutedSilver
+                }
+
+                Column(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(9.dp))
+                        .background(lockBg)
+                        .then(
+                            if (telemetry.simulatorMode) {
+                                Modifier.clickable { onToggleLock() }
+                            } else {
+                                Modifier
+                            }
+                        )
+                        .padding(horizontal = if (isCompactWidth) 9.dp else 12.dp, vertical = 6.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        PadlockVectorIcon(
+                            locked = telemetry.centralLocked,
+                            tint = lockTint,
+                            modifier = Modifier
+                                .size(12.dp)
+                                .offset(y = (-0.5).dp)
+                        )
+                        Text(
+                            text = if (telemetry.centralLocked) s.doorsLocked else s.doorsUnlocked,
+                            color = if (isAlarm) ObsidianColors.CrimsonAlert else ObsidianColors.PureSilver,
+                            style = TextStyle(
+                                fontSize = 11.sp,
+                                lineHeight = 13.sp,
+                                fontWeight = FontWeight.mediumWeight(isAlarm),
+                                platformStyle = PlatformTextStyle(includeFontPadding = false)
+                            ),
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Text(
+                        text = if (isAlarm) {
+                            s.speedLockWarning(telemetry.speedLockAlarmThresholdKmh)
+                        } else {
+                            s.autoAlertAt(telemetry.speedLockAlarmThresholdKmh)
+                        },
+                        color = ObsidianColors.DimSilver,
+                        style = TextStyle(
+                            fontSize = 9.sp,
+                            lineHeight = 11.sp,
+                            platformStyle = PlatformTextStyle(includeFontPadding = false)
+                        ),
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
         }
     }
@@ -266,12 +324,12 @@ fun RightEngineTelemetryPanel(
     modifier: Modifier = Modifier
 ) {
     val animatedRpm by animateIntAsState(
-        targetValue = telemetry.rpm,
+        targetValue = if (telemetry.obdConnected) telemetry.rpm else 0,
         animationSpec = tween(250, easing = FastOutSlowInEasing),
         label = "rpmAnim"
     )
     val rpmSweep by animateFloatAsState(
-        targetValue = (telemetry.rpm / 7000f).coerceIn(0f, 1f) * 230f,
+        targetValue = if (telemetry.obdConnected) (telemetry.rpm / 7000f).coerceIn(0f, 1f) * 230f else 0f,
         animationSpec = tween(250, easing = FastOutSlowInEasing),
         label = "rpmSweep"
     )
@@ -295,8 +353,12 @@ fun RightEngineTelemetryPanel(
                 contentAlignment = Alignment.Center
             ) {
                 Text(
-                    text = if (telemetry.rpm >= 5800) "REDLINE" else "RPM ×1000",
-                    color = if (telemetry.rpm >= 5800) ObsidianColors.CrimsonAlert else Color(0xFF4C5260),
+                    text = when {
+                        !telemetry.obdConnected -> "OBD-II STANDBY"
+                        telemetry.rpm >= 5800 -> "REDLINE"
+                        else -> "RPM ×1000"
+                    },
+                    color = if (telemetry.obdConnected && telemetry.rpm >= 5800) ObsidianColors.CrimsonAlert else Color(0xFF4C5260),
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Medium,
                     letterSpacing = 1.sp
@@ -381,8 +443,8 @@ fun RightEngineTelemetryPanel(
 
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Text(
-                            text = String.format("%,d", animatedRpm),
-                            color = ObsidianColors.PureSilver,
+                            text = if (telemetry.obdConnected) String.format("%,d", animatedRpm) else "--",
+                            color = if (telemetry.obdConnected) ObsidianColors.PureSilver else ObsidianColors.DimSilver,
                             style = TextStyle(
                                 fontSize = (38f * scale).sp,
                                 fontWeight = FontWeight.Light,
@@ -391,7 +453,7 @@ fun RightEngineTelemetryPanel(
                             )
                         )
                         Text(
-                            text = "r/min",
+                            text = if (telemetry.obdConnected) "r/min" else "OBD-II",
                             color = ObsidianColors.DimSilver,
                             fontSize = (11f * scale).coerceAtLeast(8.5f).sp,
                             fontWeight = FontWeight.Medium,
