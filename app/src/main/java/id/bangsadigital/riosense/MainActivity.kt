@@ -433,6 +433,15 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
+            // Keep TripTrackingService notification updated with live trip km
+            val activeTrip by vehicleRepository.activeTrip.collectAsState()
+            val formattedTripKm = String.format("%.1f", activeTrip?.distanceKm ?: 0f)
+            LaunchedEffect(formattedTripKm, needsBackgroundTripGps, hasFineLocationPermission) {
+                if (needsBackgroundTripGps && hasFineLocationPermission && TripTrackingService.isRunning) {
+                    TripTrackingService.updateProgress(applicationContext, activeTrip?.distanceKm ?: 0f)
+                }
+            }
+
             // Stream real-time OBD-II TX/RX polling frames into the Activity Log
             LaunchedEffect(Unit) {
                 while (true) {
@@ -553,6 +562,11 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         RioSenseVisibility.set(true)
+        val t = vehicleRepository.telemetry.value
+        val needsBg = t.tripRecordingEnabled || (!t.obdConnected && vehicleRepository.maintenance.value.odometerSynced)
+        if (needsBg && hasFineLocationPermission) {
+            TripTrackingService.start(applicationContext)
+        }
         appWidgetController.startListening()
     }
 

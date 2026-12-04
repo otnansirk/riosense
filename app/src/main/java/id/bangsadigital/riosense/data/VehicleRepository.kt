@@ -66,6 +66,7 @@ class VehicleRepository(context: Context? = null) {
         private const val GPS_TRIP_IDLE_FINISH_MS = 10 * 60_000L
         private const val MIN_GPS_AUTO_SAVE_KM = 0.1f
         private const val MIN_GPS_EXIT_SAVE_KM = 0.05f
+        private const val GPS_SPEED_STALE_MS = 4_500L
     }
 
     private val prefs: RioSensePreferences? = context?.let { RioSensePreferences(it) }
@@ -76,6 +77,9 @@ class VehicleRepository(context: Context? = null) {
 
     @Volatile
     private var lastGpsMovementMs: Long = 0L
+
+    @Volatile
+    private var lastGpsSpeedUpdateMs: Long = 0L
 
     @Volatile
     private var liveHardwareObdActive = false
@@ -238,6 +242,7 @@ class VehicleRepository(context: Context? = null) {
      * Called periodically while the app is active so the Activity Log streams continuously.
      */
     fun emitRealtimePollingTick() {
+        checkStaleGpsSpeed()
         checkGpsTripIdleTimeout()
         val state = _telemetry.value
         if (!state.obdConnected) return
@@ -1212,9 +1217,21 @@ class VehicleRepository(context: Context? = null) {
 
     fun updateGpsSpeed(speedKmh: Int, signalActive: Boolean) {
         val clamped = speedKmh.coerceIn(0, 220)
+        lastGpsSpeedUpdateMs = if (signalActive) System.currentTimeMillis() else 0L
         _telemetry.update { state ->
             if (state.gpsSpeedKmh == clamped && state.gpsSignalActive == signalActive) state
             else state.copy(gpsSpeedKmh = clamped, gpsSignalActive = signalActive)
+        }
+    }
+
+    private fun checkStaleGpsSpeed(nowMs: Long = System.currentTimeMillis()) {
+        val state = _telemetry.value
+        val lastSpeedAt = lastGpsSpeedUpdateMs
+        if (!state.obdConnected && state.gpsSpeedKmh > 0 && lastSpeedAt > 0L && nowMs - lastSpeedAt >= GPS_SPEED_STALE_MS) {
+            _telemetry.update { current ->
+                if (!current.obdConnected && current.gpsSpeedKmh > 0) current.copy(gpsSpeedKmh = 0)
+                else current
+            }
         }
     }
 
