@@ -63,6 +63,9 @@ class VehicleRepository(context: Context? = null) {
     companion object {
         private const val MAX_ERROR_LOGS = 100
         private const val MAX_ACTIVITY_LOGS = 250
+        private const val GPS_TRIP_IDLE_FINISH_MS = 10 * 60_000L
+        private const val MIN_GPS_AUTO_SAVE_KM = 0.1f
+        private const val MIN_GPS_EXIT_SAVE_KM = 0.05f
     }
 
     private val prefs: RioSensePreferences? = context?.let { RioSensePreferences(it) }
@@ -70,6 +73,9 @@ class VehicleRepository(context: Context? = null) {
     private var pollingCycleIndex = 0
     private var accumulatedTripKm = prefs?.loadOdometerFractionKm() ?: 0.0
     private var dismissedConflictObdKm: Int? = null
+
+    @Volatile
+    private var lastGpsMovementMs: Long = 0L
 
     @Volatile
     private var liveHardwareObdActive = false
@@ -232,6 +238,7 @@ class VehicleRepository(context: Context? = null) {
      * Called periodically while the app is active so the Activity Log streams continuously.
      */
     fun emitRealtimePollingTick() {
+        checkGpsTripIdleTimeout()
         val state = _telemetry.value
         if (!state.obdConnected) return
         if (!liveHardwareObdActive && !state.simulatorMode) return
@@ -1240,8 +1247,12 @@ class VehicleRepository(context: Context? = null) {
     fun setTripRecordingEnabled(enabled: Boolean) {
         _telemetry.update { it.copy(tripRecordingEnabled = enabled) }
         if (!enabled) {
-            finalizeActiveTrip()
+            val endOverride = if (!_telemetry.value.obdConnected) {
+                lastGpsMovementMs.takeIf { it > 0L }
+            } else null
+            finalizeActiveTrip(endTimeOverrideMs = endOverride)
             _activeTrip.value = null
+            lastGpsMovementMs = 0L
         }
         persistTelemetrySettings()
     }
@@ -1387,6 +1398,7 @@ class VehicleRepository(context: Context? = null) {
         }
         if (_activeTrip.value?.isSimulated == true) {
             _activeTrip.value = null
+            lastGpsMovementMs = 0L
         }
 
         var serviceRecordsRemoved = 0
@@ -1488,7 +1500,14 @@ class VehicleRepository(context: Context? = null) {
             val obdOrSimDriving = state.obdConnected && state.rpm >= 400
             val gpsDrivenTrip = !obdOrSimDriving
             val now = System.currentTimeMillis()
-            val current = _activeTrip.value ?: if (gpsDrivenTrip && (deltaKm >= 0.008f || point.speedKmh >= 3)) {
+            val splitPreviousTrip = if (gpsDrivenTrip) checkGpsTripIdleTimeout(now) else false
+            val effectiveDeltaKm = if (splitPreviousTrip) 0f else deltaKm.coerceAtLeast(0f)
+            val isRealMove = effectiveDeltaKm >= 0.008f ||
+                point.speedKmh >= 3 ||
+                (splitPreviousTrip && (deltaKm >= 0.015f || point.speedKmh >= 5))
+
+            val current = _activeTrip.value ?: if (gpsDrivenTrip && isRealMove) {
+                lastGpsMovementMs = now
                 ActiveTripState(
                     startTimeMs = now,
                     maxCoolantTempC = state.coolantTempC,
@@ -1497,6 +1516,9 @@ class VehicleRepository(context: Context? = null) {
             } else null
 
             if (current != null) {
+                if (gpsDrivenTrip && isRealMove) {
+                    lastGpsMovementMs = now
+                }
                 val speed = if (point.speedKmh > 0) point.speedKmh else state.speedKmh
                 val updatedPoints = if (current.routePoints.size < 1200) {
                     current.routePoints + point.copy(speedKmh = speed)
@@ -1505,7 +1527,7 @@ class VehicleRepository(context: Context? = null) {
                 }
                 _activeTrip.value = if (gpsDrivenTrip) {
                     current.copy(
-                        distanceKm = current.distanceKm + deltaKm.coerceAtLeast(0f),
+                        distanceKm = current.distanceKm + effectiveDeltaKm,
                         durationSec = ((now - current.startTimeMs) / 1000L).coerceAtLeast(1L),
                         maxSpeedKmh = maxOf(current.maxSpeedKmh, point.speedKmh),
                         routePoints = updatedPoints
@@ -1607,11 +1629,53 @@ class VehicleRepository(context: Context? = null) {
         )
     }
 
-    private fun finalizeActiveTrip() {
+    /**
+     * Auto-closes an active pure-GPS trip after 10 minutes with no movement so parked stops
+     * split naturally into separate Trip History records without needing OBD-II.
+     */
+    fun checkGpsTripIdleTimeout(nowMs: Long = System.currentTimeMillis()): Boolean {
+        val state = _telemetry.value
+        if (state.obdConnected && state.rpm >= 400) return false
+        val active = _activeTrip.value ?: return false
+        if (active.isSimulated) return false
+        val lastMove = lastGpsMovementMs
+        if (lastMove <= 0L || nowMs - lastMove < GPS_TRIP_IDLE_FINISH_MS) return false
+
+        val endOverride = lastMove.coerceAtLeast(active.startTimeMs + 1_000L)
+        if (active.distanceKm >= MIN_GPS_AUTO_SAVE_KM) {
+            finalizeActiveTrip(endTimeOverrideMs = endOverride)
+        } else {
+            _activeTrip.value = null
+        }
+        lastGpsMovementMs = 0L
+        return true
+    }
+
+    /**
+     * Saves any meaningful in-progress trip when RioSense is closed or the Head Unit shuts down.
+     */
+    fun finalizeActiveTripOnExit() {
+        val active = _activeTrip.value ?: return
+        val state = _telemetry.value
+        if (!state.obdConnected) {
+            if (active.distanceKm >= MIN_GPS_EXIT_SAVE_KM) {
+                val endOverride = lastGpsMovementMs.takeIf { it > active.startTimeMs }
+                finalizeActiveTrip(endTimeOverrideMs = endOverride)
+            } else {
+                _activeTrip.value = null
+            }
+            lastGpsMovementMs = 0L
+        } else {
+            finalizeActiveTrip()
+        }
+    }
+
+    private fun finalizeActiveTrip(endTimeOverrideMs: Long? = null) {
         val active = _activeTrip.value ?: return
         _activeTrip.value = null
-        val endMs = System.currentTimeMillis()
-        val durationSec = ((endMs - active.startTimeMs) / 1000L).coerceAtLeast(active.durationSec)
+        lastGpsMovementMs = 0L
+        val endMs = (endTimeOverrideMs ?: System.currentTimeMillis()).coerceAtLeast(active.startTimeMs + 1_000L)
+        val durationSec = ((endMs - active.startTimeMs) / 1000L).coerceAtLeast(1L)
         if (durationSec < 5L && active.distanceKm < 0.05f) return
 
         val avgSpeed = if (durationSec > 0L) (active.distanceKm / (durationSec / 3600f)) else 0f

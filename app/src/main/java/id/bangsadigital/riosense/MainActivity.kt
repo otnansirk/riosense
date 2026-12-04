@@ -112,6 +112,11 @@ class MainActivity : ComponentActivity() {
                     }
                     screenOffAtMs = 0L
                 }
+                Intent.ACTION_SHUTDOWN -> {
+                    if (::vehicleRepository.isInitialized) {
+                        vehicleRepository.finalizeActiveTripOnExit()
+                    }
+                }
             }
         }
     }
@@ -234,11 +239,15 @@ class MainActivity : ComponentActivity() {
             android.content.IntentFilter().apply {
                 addAction(Intent.ACTION_SCREEN_OFF)
                 addAction(Intent.ACTION_SCREEN_ON)
+                addAction(Intent.ACTION_SHUTDOWN)
             }
         )
 
         // Initialize repository with persistent local storage (SharedPreferences)
         vehicleRepository = VehicleRepository(applicationContext)
+        TripTrackingService.onTaskRemovedCallback = {
+            vehicleRepository.finalizeActiveTripOnExit()
+        }
         // Feed the Dynamic Island (also used by the global overlay service while RioSense is in background)
         lifecycleScope.launch { vehicleRepository.telemetry.collect { IslandSignals.telemetry.value = it } }
         lifecycleScope.launch { vehicleRepository.appLanguage.collect { IslandSignals.language.value = it } }
@@ -582,6 +591,8 @@ class MainActivity : ComponentActivity() {
         IslandSignals.onToggleVoice = null
         IslandSignals.onStopVoice = null
         IslandSignals.onDismissVoice = null
+        TripTrackingService.onTaskRemovedCallback = null
+        vehicleRepository.finalizeActiveTripOnExit()
         tripGpsTracker.stopTracking()
         TripTrackingService.stop(applicationContext)
         usbHardwareManager.stop()

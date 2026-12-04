@@ -22,7 +22,9 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -100,6 +102,7 @@ fun TripHistoryListView(
     val s = appStrings()
     val isId = LocalAppLanguage.current == AppLanguage.ID
     val totalKm = trips.sumOf { it.distanceKm.toDouble() }.toFloat()
+    var showClearConfirm by remember { mutableStateOf(false) }
 
     Column(modifier = modifier.fillMaxWidth()) {
         // Minimalist summary bar (matching Settings top bar rhythm)
@@ -125,7 +128,7 @@ fun TripHistoryListView(
                     modifier = Modifier
                         .clip(RoundedCornerShape(6.dp))
                         .background(ObsidianColors.CrimsonSurface)
-                        .clickable { onClearAll() }
+                        .clickable { showClearConfirm = true }
                         .padding(horizontal = 10.dp, vertical = 4.dp)
                 ) {
                     Text(
@@ -233,6 +236,51 @@ fun TripHistoryListView(
                 }
             }
         }
+    }
+
+    if (showClearConfirm) {
+        AlertDialog(
+            onDismissRequest = { showClearConfirm = false },
+            containerColor = Color(0xFF14171F),
+            titleContentColor = ObsidianColors.PureSilver,
+            textContentColor = ObsidianColors.MutedSilver,
+            title = {
+                Text(
+                    text = if (isId) "Hapus Semua Riwayat Perjalanan?" else "Clear All Trip History?",
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+            },
+            text = {
+                Text(
+                    text = if (isId) {
+                        "Semua ${trips.size} perjalanan (${String.format("%.1f", totalKm)} km total) akan dihapus permanen dan tidak bisa dikembalikan."
+                    } else {
+                        "All ${trips.size} recorded trips (${String.format("%.1f", totalKm)} km total) will be permanently deleted and cannot be undone."
+                    },
+                    fontSize = 12.sp
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showClearConfirm = false
+                        onClearAll()
+                    }
+                ) {
+                    Text(
+                        text = if (isId) "Hapus Semua" else "Clear All",
+                        color = ObsidianColors.CrimsonAlert,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showClearConfirm = false }) {
+                    Text(text = s.cancel, color = ObsidianColors.DimSilver)
+                }
+            }
+        )
     }
 }
 

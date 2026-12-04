@@ -26,6 +26,9 @@ class TripTrackingService : Service() {
         private const val CHANNEL_ID = "riosense_trip_tracking"
         private const val NOTIF_ID = 4053
 
+        @Volatile
+        var onTaskRemovedCallback: (() -> Unit)? = null
+
         fun start(context: Context) {
             val appCtx = context.applicationContext
             val hasFine = ContextCompat.checkSelfPermission(
@@ -58,6 +61,7 @@ class TripTrackingService : Service() {
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
+        runCatching { onTaskRemovedCallback?.invoke() }
         stopSelf()
         super.onTaskRemoved(rootIntent)
     }
