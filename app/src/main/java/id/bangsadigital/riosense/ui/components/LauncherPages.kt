@@ -2,11 +2,16 @@ package id.bangsadigital.riosense.ui.components
 
 import android.content.Context
 import android.media.AudioManager
+import android.os.Build
 import android.os.SystemClock
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.VectorConverter
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.animateOffsetAsState
@@ -16,6 +21,8 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
@@ -95,6 +102,7 @@ import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
@@ -153,9 +161,13 @@ import java.text.NumberFormat
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.hypot
 import kotlin.math.pow
 import kotlin.math.roundToInt
+import kotlin.math.sin
 
 /**
  * Page 0 (Swipe Right from Home): Borderless Apple + Nothing OS Dot-Matrix Obsidian Bento Hub
@@ -1187,6 +1199,8 @@ class AppDrawerDragController {
     var mergeTargetSlotId by mutableStateOf<String?>(null)
     var isHoveringPinZone by mutableStateOf(false)
     var edgeHoverDirection by mutableIntStateOf(0)
+    var initialGrabOffset by mutableStateOf(Offset.Zero)
+    var startedFromQuickMenu by mutableStateOf(false)
 
     var workspaceCoords: LayoutCoordinates? = null
     var gridRectInWorkspace: Rect? = null
@@ -1200,7 +1214,9 @@ class AppDrawerDragController {
         item: ResolvedAppDrawerItem,
         originPage: Int,
         originIdx: Int,
-        finger: Offset
+        finger: Offset,
+        initialGrabOffset: Offset = Offset.Zero,
+        fromQuickMenu: Boolean = false
     ) {
         draggingItem = item
         originAppPageIndex = originPage
@@ -1208,6 +1224,8 @@ class AppDrawerDragController {
         activeAppPageIndex = originPage
         reorderTargetIdx = originIdx
         fingerInWorkspace = finger
+        this.initialGrabOffset = initialGrabOffset
+        this.startedFromQuickMenu = fromQuickMenu
         mergeTargetSlotId = null
         isHoveringPinZone = false
         edgeHoverDirection = 0
@@ -1219,11 +1237,26 @@ class AppDrawerDragController {
         originLocalIdx = -1
         activeAppPageIndex = -1
         reorderTargetIdx = -1
+        initialGrabOffset = Offset.Zero
+        startedFromQuickMenu = false
         mergeTargetSlotId = null
         isHoveringPinZone = false
         edgeHoverDirection = 0
     }
 }
+
+data class AppQuickActionState(
+    val app: InstalledAppInfo,
+    val iconRectInWorkspace: Rect,
+    val isPinned: Boolean,
+    val canUninstall: Boolean
+)
+
+data class AppDrawerRippleWave(
+    val originInWorkspace: Offset,
+    val triggerId: Long,
+    val delayMs: Long = 85L
+)
 
 /**
  * Computes the live preview item list for [appPageIndex] given the current [dragController] state,
@@ -1278,10 +1311,32 @@ fun LauncherAppDrawerPage(
     iconSize: AppIconSize,
     pinnedPackages: List<String>,
     dragController: AppDrawerDragController,
+    quickActionPackageName: String? = null,
+    pressedItemId: String? = null,
+    rippleWave: AppDrawerRippleWave? = null,
     modifier: Modifier = Modifier
 ) {
     val density = LocalDensity.current
     val s = appStrings()
+
+    val waveProgress = remember { Animatable(1f) }
+    var activeWaveOrigin by remember { mutableStateOf(Offset.Zero) }
+    LaunchedEffect(rippleWave?.triggerId) {
+        val wave = rippleWave ?: return@LaunchedEffect
+        if (!isCurrentPage) return@LaunchedEffect
+        activeWaveOrigin = wave.originInWorkspace
+        waveProgress.snapTo(0f)
+        if (wave.delayMs > 0L) delay(wave.delayMs)
+        waveProgress.animateTo(
+            targetValue = 1f,
+            animationSpec = tween(durationMillis = 1150, easing = FastOutSlowInEasing)
+        )
+    }
+    LaunchedEffect(dragController.isDragging) {
+        if (dragController.isDragging && waveProgress.value < 1f) {
+            waveProgress.snapTo(1f)
+        }
+    }
 
     LaunchedEffect(pageItems, dragController.draggingItem) {
         if (!dragController.isDragging) {
@@ -1348,6 +1403,13 @@ fun LauncherAppDrawerPage(
                 val cellWDp = with(density) { cellW.toDp() }
                 val cellHDp = with(density) { cellH.toDp() }
 
+                val gridW = constraints.maxWidth.toFloat().coerceAtLeast(1f)
+                val gridH = constraints.maxHeight.toFloat().coerceAtLeast(1f)
+                val maxWaveRadius = hypot(gridW, gridH).coerceAtLeast(1f)
+                val waveLengthPx = with(density) { 360.dp.toPx() }
+                val gridOriginX = dragController.gridRectInWorkspace?.left ?: with(density) { 24.dp.toPx() }
+                val gridOriginY = dragController.gridRectInWorkspace?.top ?: with(density) { 70.dp.toPx() }
+
                 displayItems.forEachIndexed { slotIdx, item ->
                     key(item.id) {
                         val targetCol = slotIdx % columns
@@ -1363,15 +1425,30 @@ fun LauncherAppDrawerPage(
                         )
 
                         val isDraggedSlot = dragController.draggingItem?.id == item.id
+                        val isQuickActionTarget = item is ResolvedAppDrawerItem.SingleApp &&
+                            item.app.packageName == quickActionPackageName
                         val isMergeTarget = dragController.mergeTargetSlotId == item.id
+                        val isPressedSlot = pressedItemId == item.id && !isDraggedSlot && !isQuickActionTarget
                         val slotAlpha by animateFloatAsState(
-                            targetValue = if (isDraggedSlot) 0.22f else 1f,
+                            targetValue = when {
+                                isQuickActionTarget -> 0f
+                                isDraggedSlot -> 0.22f
+                                else -> 1f
+                            },
                             animationSpec = tween(140),
                             label = "slotAlpha"
                         )
                         val targetScale by animateFloatAsState(
-                            targetValue = if (isMergeTarget) 1.13f else 1f,
-                            animationSpec = spring(stiffness = 440f, dampingRatio = 0.78f),
+                            targetValue = when {
+                                isMergeTarget -> 1.13f
+                                isPressedSlot -> 0.86f
+                                else -> 1f
+                            },
+                            animationSpec = if (isPressedSlot) {
+                                tween(durationMillis = 220, easing = FastOutSlowInEasing)
+                            } else {
+                                spring(stiffness = 440f, dampingRatio = 0.74f)
+                            },
                             label = "mergeScale"
                         )
                         val haloScale by animateFloatAsState(
@@ -1391,6 +1468,25 @@ fun LauncherAppDrawerPage(
                                 .graphicsLayer {
                                     translationX = animOffset.x
                                     translationY = animOffset.y
+                                    val p = waveProgress.value
+                                    var pulseScale = 1f
+                                    if (p > 0.001f && p < 0.999f && !dragController.isDragging) {
+                                        val dx = (animOffset.x + cellW * 0.5f) - (activeWaveOrigin.x - gridOriginX)
+                                        val dy = (animOffset.y + cellH * 0.5f) - (activeWaveOrigin.y - gridOriginY)
+                                        val dist = hypot(dx, dy)
+                                        val waveFront = p * (maxWaveRadius + waveLengthPx * 1.05f)
+                                        val behind = waveFront - dist
+                                        if (behind > 0f && behind < waveLengthPx) {
+                                            val u = behind / waveLengthPx // 0..1 smooth swaying breath: soft press-in -> float rebound -> rest
+                                            val bell = 0.5f * (1f - cos((u * 2.0 * PI).toFloat()))
+                                            val sway = -sin((u * 1.5 * PI).toFloat())
+                                            val tailFade = ((1f - p) / 0.16f).coerceIn(0f, 1f)
+                                            val distAtten = 1f / (1f + dist / (maxWaveRadius * 1.6f))
+                                            pulseScale = (1f + bell * sway * 0.125f * tailFade * distAtten).coerceIn(0.88f, 1.04f)
+                                        }
+                                    }
+                                    scaleX = pulseScale
+                                    scaleY = pulseScale
                                 },
                             contentAlignment = Alignment.Center
                         ) {
@@ -1404,10 +1500,6 @@ fun LauncherAppDrawerPage(
                                 Box(
                                     modifier = Modifier
                                         .size(iconSize.iconDp.dp)
-                                        .graphicsLayer {
-                                            scaleX = targetScale
-                                            scaleY = targetScale
-                                        }
                                         .onGloballyPositioned { coords ->
                                             val wsRoot = dragController.workspaceCoords
                                             if (isCurrentPage && !dragController.isDragging &&
@@ -1418,6 +1510,10 @@ fun LauncherAppDrawerPage(
                                                 pageMap[item.id] =
                                                     wsRoot.localBoundingBoxOf(coords, clipBounds = false)
                                             }
+                                        }
+                                        .graphicsLayer {
+                                            scaleX = targetScale
+                                            scaleY = targetScale
                                         },
                                     contentAlignment = Alignment.Center
                                 ) {
@@ -1540,7 +1636,6 @@ fun BoxScope.AppDrawerDragOverlay(
     val s = appStrings()
     val activeDrag = dragController.draggingItem
     val isHoveringPinZone = dragController.isHoveringPinZone
-    val fingerPos = dragController.fingerInWorkspace
 
     // Top Pin / Unpin Drop Zone (smooth slide + fade + color transition)
     AnimatedVisibility(
@@ -1607,31 +1702,40 @@ fun BoxScope.AppDrawerDragOverlay(
     }
 
     if (activeDrag != null) {
-        // Floating lifted drag ghost following finger across pages with smooth lift-in & dive-to-group spring
+        // Floating lifted drag ghost following finger across pages with zero-jump Animatable handoff
         val iconPx = with(density) { iconSize.iconDp.dp.toPx() }
         val cellWidthPx = with(density) { iconSize.cellWidthDp.dp.toPx() }
-        var ghostLifted by remember(activeDrag.id) { mutableStateOf(false) }
-        LaunchedEffect(activeDrag.id) { ghostLifted = true }
-        val liftPx by animateFloatAsState(
-            targetValue = if (ghostLifted) with(density) { 12.dp.toPx() } else 0f,
+        val grabOffset = remember(activeDrag.id) { dragController.initialGrabOffset }
+        val fromQuickMenu = remember(activeDrag.id) { dragController.startedFromQuickMenu }
+        val startScale = remember(activeDrag.id) { if (fromQuickMenu) 1.08f else 1.0f }
+        val liftAnim = remember(activeDrag.id) { Animatable(0f) }
+        val baseScaleAnim = remember(activeDrag.id) { Animatable(startScale) }
+        LaunchedEffect(activeDrag.id) {
+            if (!fromQuickMenu) {
+                launch {
+                    liftAnim.animateTo(
+                        with(density) { 4.dp.toPx() },
+                        spring(stiffness = 400f, dampingRatio = 0.84f)
+                    )
+                }
+            }
+            launch {
+                baseScaleAnim.animateTo(1.10f, spring(stiffness = 420f, dampingRatio = 0.84f))
+            }
+        }
+        val mergeScale by animateFloatAsState(
+            targetValue = if (dragController.mergeTargetSlotId != null) 0.78f else 1f,
             animationSpec = spring(stiffness = 460f, dampingRatio = 0.78f),
-            label = "dragGhostLift"
+            label = "dragMergeScale"
         )
-        val ghostScale by animateFloatAsState(
-            targetValue = when {
-                dragController.mergeTargetSlotId != null -> 0.86f
-                ghostLifted -> 1.14f
-                else -> 1f
-            },
-            animationSpec = spring(stiffness = 460f, dampingRatio = 0.78f),
-            label = "dragGhostScale"
-        )
+        val ghostScale = baseScaleAnim.value * mergeScale
         Column(
             modifier = Modifier
                 .offset {
+                    val fingerPos = dragController.fingerInWorkspace
                     IntOffset(
-                        x = (fingerPos.x - cellWidthPx / 2f).roundToInt(),
-                        y = (fingerPos.y - iconPx / 2f - liftPx).roundToInt()
+                        x = (fingerPos.x - cellWidthPx / 2f + grabOffset.x).roundToInt(),
+                        y = (fingerPos.y - iconPx / 2f - liftAnim.value + grabOffset.y).roundToInt()
                     )
                 }
                 .width(iconSize.cellWidthDp.dp),
@@ -1644,13 +1748,8 @@ fun BoxScope.AppDrawerDragOverlay(
                         scaleX = ghostScale
                         scaleY = ghostScale
                     }
-                    .shadow(18.dp, RoundedCornerShape(11.dp))
-                    .clip(RoundedCornerShape(11.dp))
-                    .border(
-                        width = 1.dp,
-                        color = ObsidianColors.PureSilver.copy(alpha = 0.55f),
-                        shape = RoundedCornerShape(11.dp)
-                    )
+                    .shadow(20.dp, RoundedCornerShape(12.dp))
+                    .clip(RoundedCornerShape(12.dp))
             ) {
                 when (activeDrag) {
                     is ResolvedAppDrawerItem.SingleApp -> {
@@ -1684,6 +1783,433 @@ fun BoxScope.AppDrawerDragOverlay(
                 overflow = TextOverflow.Ellipsis
             )
         }
+    }
+}
+
+/**
+ * iOS/iPadOS-inspired contextual Quick Actions Menu shown above an App Drawer icon on long-press.
+ * Keeps the held app icon crisp over a heavily blurred workspace, stays open if released, or dismisses
+ * cleanly when the user continues sliding to drag/reorder/group the app.
+ */
+@Composable
+fun BoxScope.AppQuickActionOverlay(
+    state: AppQuickActionState?,
+    iconSize: AppIconSize,
+    dockInsetStart: Dp,
+    dockInsetTop: Dp,
+    dockInsetEnd: Dp,
+    dockInsetBottom: Dp,
+    pullOffsetProvider: () -> Offset = { Offset.Zero },
+    pullProgressProvider: () -> Float = { 0f },
+    isHeld: Boolean = false,
+    isDragging: Boolean = false,
+    onTogglePinToDock: (InstalledAppInfo) -> Unit,
+    onAppInfo: (InstalledAppInfo) -> Unit,
+    onUninstall: (InstalledAppInfo) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var lastState by remember { mutableStateOf<AppQuickActionState?>(null) }
+    if (state != null) lastState = state
+    val current = lastState
+    val isId = LocalAppLanguage.current == AppLanguage.ID
+    val density = LocalDensity.current
+
+    AnimatedVisibility(
+        visible = state != null && current != null,
+        enter = fadeIn(tween(150)),
+        exit = if (isDragging) ExitTransition.None else fadeOut(tween(130)),
+        modifier = Modifier.fillMaxSize()
+    ) {
+        if (current != null) {
+            val isMenuVisible = state != null
+            val popScaleAnim = remember(current.app.packageName) { Animatable(0.86f) }
+            LaunchedEffect(current.app.packageName, isMenuVisible, isHeld) {
+                if (isMenuVisible && isHeld) {
+                    if (popScaleAnim.value < 0.96f) {
+                        popScaleAnim.snapTo(0.86f)
+                    }
+                    popScaleAnim.animateTo(
+                        targetValue = 1.10f,
+                        animationSpec = spring(dampingRatio = 0.56f, stiffness = 380f)
+                    )
+                } else if (isMenuVisible && !isHeld) {
+                    if (popScaleAnim.value < 1.04f) {
+                        popScaleAnim.animateTo(
+                            targetValue = 1.07f,
+                            animationSpec = tween(durationMillis = 80, easing = FastOutSlowInEasing)
+                        )
+                    }
+                    popScaleAnim.animateTo(
+                        targetValue = 1.0f,
+                        animationSpec = spring(dampingRatio = 0.66f, stiffness = 280f)
+                    )
+                } else if (!isDragging) {
+                    popScaleAnim.animateTo(
+                        targetValue = 1.0f,
+                        animationSpec = tween(durationMillis = 100, easing = FastOutSlowInEasing)
+                    )
+                }
+            }
+            val popScale = popScaleAnim.value
+            val pullProgress = if (isDragging) 1f else pullProgressProvider()
+            val baseScrimAlpha = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) 0.48f else 0.76f
+            val scrimAlpha = if (isDragging) 0f else (baseScrimAlpha * (1f - pullProgress * 0.85f)).coerceIn(0f, 1f)
+            val scrimColor = Color(0xFF05070C).copy(alpha = scrimAlpha)
+            val menuPullAlpha = if (isDragging) 0f else (1f - pullProgress * 1.25f).coerceIn(0f, 1f)
+            val menuPullScale = 1f - 0.12f * pullProgress
+
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(scrimColor)
+                    .pointerInput(Unit) {
+                        detectTapGestures { onDismiss() }
+                    }
+            ) {
+                BoxWithConstraints(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(
+                            start = dockInsetStart,
+                            top = dockInsetTop,
+                            end = dockInsetEnd,
+                            bottom = dockInsetBottom
+                        )
+                ) {
+                    val iconRect = current.iconRectInWorkspace
+                    val cellW = iconSize.cellWidthDp.dp
+                    val cellWPx = with(density) { cellW.toPx() }
+                    val iconPx = with(density) { iconSize.iconDp.dp.toPx() }
+                    val menuWidth = 188.dp
+                    val menuWidthPx = with(density) { menuWidth.toPx() }
+                    val estimatedMenuHeightPx = with(density) {
+                        if (current.canUninstall) 136.dp.toPx() else 92.dp.toPx()
+                    }
+                    val menuGapPx = with(density) { 12.dp.toPx() }
+                    val belowGapPx = with(density) { 28.dp.toPx() }
+                    val marginPx = with(density) { 12.dp.toPx() }
+                    val maxW = constraints.maxWidth.toFloat()
+                    val maxH = constraints.maxHeight.toFloat()
+
+                    val placeAbove = (iconRect.top - estimatedMenuHeightPx - menuGapPx) >= marginPx
+                    val menuX = (iconRect.center.x - menuWidthPx / 2f)
+                        .coerceIn(marginPx, (maxW - menuWidthPx - marginPx).coerceAtLeast(marginPx))
+                    val menuY = if (placeAbove) {
+                        (iconRect.top - estimatedMenuHeightPx - menuGapPx).coerceAtLeast(marginPx)
+                    } else {
+                        (iconRect.bottom + belowGapPx)
+                            .coerceAtMost((maxH - estimatedMenuHeightPx - marginPx).coerceAtLeast(marginPx))
+                    }
+
+                    val bubbleSlideStartPx = with(density) { (if (placeAbove) 18.dp else (-18).dp).toPx() }
+                    val bubbleSlideEndPx = with(density) { (if (placeAbove) 12.dp else (-12).dp).toPx() }
+                    val bubblePivot = TransformOrigin(
+                        pivotFractionX = ((iconRect.center.x - menuX) / menuWidthPx).coerceIn(0.15f, 0.85f),
+                        pivotFractionY = if (placeAbove) 1f else 0f
+                    )
+                    val menuScaleAnim = remember(current.app.packageName) { Animatable(0.36f) }
+                    val menuAlphaAnim = remember(current.app.packageName) { Animatable(0f) }
+                    val menuSlideAnim = remember(current.app.packageName) { Animatable(bubbleSlideStartPx) }
+                    LaunchedEffect(current.app.packageName, isMenuVisible) {
+                        if (isMenuVisible) {
+                            menuScaleAnim.snapTo(0.36f)
+                            menuSlideAnim.snapTo(bubbleSlideStartPx)
+                            menuAlphaAnim.snapTo(0f)
+                            launch {
+                                menuScaleAnim.animateTo(
+                                    targetValue = 1f,
+                                    animationSpec = spring(dampingRatio = 0.58f, stiffness = 360f)
+                                )
+                            }
+                            launch {
+                                menuSlideAnim.animateTo(
+                                    targetValue = 0f,
+                                    animationSpec = spring(dampingRatio = 0.68f, stiffness = 400f)
+                                )
+                            }
+                            launch {
+                                menuAlphaAnim.animateTo(
+                                    targetValue = 1f,
+                                    animationSpec = tween(durationMillis = 130, easing = FastOutSlowInEasing)
+                                )
+                            }
+                        } else if (!isDragging) {
+                            launch {
+                                menuScaleAnim.animateTo(
+                                    targetValue = 0.52f,
+                                    animationSpec = tween(durationMillis = 120, easing = FastOutSlowInEasing)
+                                )
+                            }
+                            launch {
+                                menuSlideAnim.animateTo(
+                                    targetValue = bubbleSlideEndPx,
+                                    animationSpec = tween(durationMillis = 120, easing = FastOutSlowInEasing)
+                                )
+                            }
+                            launch {
+                                menuAlphaAnim.animateTo(
+                                    targetValue = 0f,
+                                    animationSpec = tween(durationMillis = 100, easing = FastOutSlowInEasing)
+                                )
+                            }
+                        }
+                    }
+
+                    // Crisp Pop-Out Focused App Icon + Label (hidden instantly once drag ghost takes over)
+                    if (!isDragging) {
+                        Column(
+                            modifier = Modifier
+                                .offset {
+                                    val pull = pullOffsetProvider()
+                                    IntOffset(
+                                        x = (iconRect.center.x - cellWPx / 2f + pull.x).roundToInt(),
+                                        y = (iconRect.center.y - iconPx / 2f + pull.y).roundToInt()
+                                    )
+                                }
+                                .width(cellW),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(iconSize.iconDp.dp)
+                                    .graphicsLayer {
+                                        scaleX = popScale
+                                        scaleY = popScale
+                                    },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .shadow(20.dp, RoundedCornerShape(12.dp))
+                                        .clip(RoundedCornerShape(12.dp)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    AppIconBitmapImage(
+                                        packageName = current.app.packageName,
+                                        contentDescription = current.app.label,
+                                        iconSizePx = 128,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                }
+                                if (current.isPinned) {
+                                    val pinSizeDp = when (iconSize) {
+                                        AppIconSize.SMALL -> 18.dp
+                                        AppIconSize.MEDIUM -> 22.dp
+                                        AppIconSize.LARGE -> 26.dp
+                                    }
+                                    val pinOffsetDp = when (iconSize) {
+                                        AppIconSize.SMALL -> 4.dp
+                                        AppIconSize.MEDIUM -> 5.dp
+                                        AppIconSize.LARGE -> 6.dp
+                                    }
+                                    TiltedPinVectorIcon(
+                                        modifier = Modifier
+                                            .align(Alignment.TopEnd)
+                                            .offset(x = pinOffsetDp, y = -pinOffsetDp)
+                                            .size(pinSizeDp)
+                                    )
+                                }
+                            }
+                            Spacer(modifier = Modifier.height(5.dp))
+                            Text(
+                                text = current.app.label,
+                                color = ObsidianColors.PureSilver,
+                                fontSize = iconSize.labelSp.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                textAlign = TextAlign.Center,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+
+                    // Contextual Quick Actions Glass Menu (spring-bubble bloom anchored to held app icon)
+                    Column(
+                        modifier = Modifier
+                            .offset {
+                                IntOffset(x = menuX.roundToInt(), y = menuY.roundToInt())
+                            }
+                            .graphicsLayer {
+                                transformOrigin = bubblePivot
+                                translationY = menuSlideAnim.value
+                                val s = menuScaleAnim.value * menuPullScale
+                                scaleX = s
+                                scaleY = s
+                                alpha = menuAlphaAnim.value * menuPullAlpha
+                            }
+                            .width(menuWidth)
+                            .shadow(24.dp, RoundedCornerShape(16.dp))
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(Color(0xF5151923))
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null
+                            ) {}
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onTogglePinToDock(current.app) }
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = when {
+                                    current.isPinned -> if (isId) "Lepas dari Dock" else "Unpin from Dock"
+                                    else -> if (isId) "Pin ke Dock" else "Pin to Dock"
+                                },
+                                color = ObsidianColors.PureSilver,
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.Medium
+                            )
+                            TiltedPinVectorIcon(modifier = Modifier.size(16.dp))
+                        }
+
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(0.7.dp)
+                                .background(Color(0x1EFFFFFF))
+                        )
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onAppInfo(current.app) }
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = if (isId) "Info Aplikasi" else "App Info",
+                                color = ObsidianColors.PureSilver,
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.Medium
+                            )
+                            QuickMenuInfoIcon(
+                                tint = ObsidianColors.PureSilver,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+
+                        if (current.canUninstall) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(0.7.dp)
+                                    .background(Color(0x1EFFFFFF))
+                            )
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { onUninstall(current.app) }
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "Uninstall",
+                                    color = ObsidianColors.CrimsonAlert,
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                QuickMenuTrashIcon(
+                                    tint = ObsidianColors.CrimsonAlert,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun QuickMenuInfoIcon(
+    tint: Color,
+    modifier: Modifier = Modifier
+) {
+    Canvas(modifier = modifier) {
+        val stroke = 1.4.dp.toPx()
+        val r = size.minDimension / 2f - stroke * 0.6f
+        val c = Offset(size.width / 2f, size.height / 2f)
+        drawCircle(
+            color = tint,
+            radius = r,
+            center = c,
+            style = Stroke(width = stroke)
+        )
+        drawCircle(
+            color = tint,
+            radius = stroke * 0.65f,
+            center = Offset(c.x, c.y - r * 0.42f)
+        )
+        drawLine(
+            color = tint,
+            start = Offset(c.x, c.y - r * 0.08f),
+            end = Offset(c.x, c.y + r * 0.48f),
+            strokeWidth = stroke,
+            cap = StrokeCap.Round
+        )
+    }
+}
+
+@Composable
+private fun QuickMenuTrashIcon(
+    tint: Color,
+    modifier: Modifier = Modifier
+) {
+    Canvas(modifier = modifier) {
+        val stroke = 1.4.dp.toPx()
+        val w = size.width
+        val h = size.height
+        // Top handle
+        drawLine(
+            color = tint,
+            start = Offset(w * 0.38f, h * 0.16f),
+            end = Offset(w * 0.62f, h * 0.16f),
+            strokeWidth = stroke,
+            cap = StrokeCap.Round
+        )
+        // Lid bar
+        drawLine(
+            color = tint,
+            start = Offset(w * 0.18f, h * 0.28f),
+            end = Offset(w * 0.82f, h * 0.28f),
+            strokeWidth = stroke,
+            cap = StrokeCap.Round
+        )
+        // Bucket body
+        val bodyPath = Path().apply {
+            moveTo(w * 0.26f, h * 0.30f)
+            lineTo(w * 0.32f, h * 0.84f)
+            lineTo(w * 0.68f, h * 0.84f)
+            lineTo(w * 0.74f, h * 0.30f)
+        }
+        drawPath(
+            path = bodyPath,
+            color = tint,
+            style = Stroke(width = stroke, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        )
+        // Two inner vertical ribs
+        drawLine(
+            color = tint,
+            start = Offset(w * 0.43f, h * 0.44f),
+            end = Offset(w * 0.44f, h * 0.72f),
+            strokeWidth = stroke * 0.85f,
+            cap = StrokeCap.Round
+        )
+        drawLine(
+            color = tint,
+            start = Offset(w * 0.57f, h * 0.44f),
+            end = Offset(w * 0.56f, h * 0.72f),
+            strokeWidth = stroke * 0.85f,
+            cap = StrokeCap.Round
+        )
     }
 }
 

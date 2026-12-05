@@ -116,16 +116,21 @@ internal fun AppIconBitmapImage(
     val context = LocalContext.current
     val iconStyle by IconStyler.style.collectAsState()
     val iconPack by IconStyler.iconPack.collectAsState()
+    val cachedBitmap = remember(packageName, iconSizePx, iconStyle, iconPack) {
+        InstalledAppsRepository.peekAppIconBitmap(context, packageName, iconSizePx)?.asImageBitmap()
+    }
     val iconBitmap by produceState<ImageBitmap?>(
-        initialValue = null,
+        initialValue = cachedBitmap,
         key1 = packageName,
         key2 = iconSizePx,
         key3 = iconStyle to iconPack
     ) {
-        value = withContext(Dispatchers.IO) {
-            InstalledAppsRepository
-                .getAppIconBitmap(context, packageName, iconSizePx)
-                ?.asImageBitmap()
+        if (value == null) {
+            value = withContext(Dispatchers.IO) {
+                InstalledAppsRepository
+                    .getAppIconBitmap(context, packageName, iconSizePx)
+                    ?.asImageBitmap()
+            }
         }
     }
 

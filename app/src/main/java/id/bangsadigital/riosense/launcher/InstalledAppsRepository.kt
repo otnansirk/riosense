@@ -263,4 +263,42 @@ object InstalledAppsRepository {
             runCatching { context.startActivity(fallback) }
         }
     }
+
+    fun canUninstallApp(context: Context, appKey: String): Boolean {
+        val pkg = appKey.substringBefore('/')
+        if (pkg == context.packageName) return false
+        return runCatching {
+            val ai = context.packageManager.getApplicationInfo(pkg, 0)
+            (ai.flags and ApplicationInfo.FLAG_SYSTEM) == 0 ||
+                (ai.flags and ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) != 0
+        }.getOrDefault(false)
+    }
+
+    fun openAppInfo(context: Context, appKey: String): Boolean {
+        val pkg = appKey.substringBefore('/')
+        val intent = Intent(
+            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+            Uri.fromParts("package", pkg, null)
+        ).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        return runCatching {
+            context.startActivity(intent)
+            true
+        }.getOrDefault(false)
+    }
+
+    fun uninstallApp(context: Context, appKey: String): Boolean {
+        val pkg = appKey.substringBefore('/')
+        val intent = Intent(
+            Intent.ACTION_DELETE,
+            Uri.fromParts("package", pkg, null)
+        ).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        return runCatching {
+            context.startActivity(intent)
+            true
+        }.getOrDefault(false)
+    }
 }
