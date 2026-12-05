@@ -92,6 +92,7 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -386,6 +387,12 @@ fun RioSenseDashboardScreen(
     var quickActionApp by remember { mutableStateOf<AppQuickActionState?>(null) }
     var isHoldingQuickAction by remember { mutableStateOf(false) }
     var appDrawerRippleWave by remember { mutableStateOf<AppDrawerRippleWave?>(null) }
+    LaunchedEffect(appDrawerRippleWave?.triggerId) {
+        if (appDrawerRippleWave != null) {
+            delay(1400L)
+            appDrawerRippleWave = null
+        }
+    }
     var quickActionPullOffset by remember { mutableStateOf(Offset.Zero) }
     var quickActionPullProgress by remember { mutableFloatStateOf(0f) }
     fun dismissQuickActionMenu(forDrag: Boolean = false) {
@@ -623,6 +630,10 @@ fun RioSenseDashboardScreen(
             }
         }
 
+        LaunchedEffect(pagerState.currentPage) {
+            appDrawerRippleWave = null
+        }
+
         LaunchedEffect(requestedLauncherPage, totalPages, homePageIndex, appsStartPageIndex) {
             val rawTarget = requestedLauncherPage?.first ?: return@LaunchedEffect
             val target = when (rawTarget) {
@@ -687,6 +698,7 @@ fun RioSenseDashboardScreen(
                     dismissQuickActionMenu()
                     if (activeAppCenter != null) {
                         appDrawerRippleWave = AppDrawerRippleWave(
+                            targetAppPageIndex = (pagerState.currentPage - appsStartPageIndex).coerceAtLeast(0),
                             originInWorkspace = activeAppCenter,
                             triggerId = SystemClock.uptimeMillis(),
                             delayMs = 85L
@@ -799,16 +811,26 @@ fun RioSenseDashboardScreen(
                 !showWidgetPicker && !showControlsDrawer && !showSimulatorDrawer &&
                 !showBackgroundPicker && !showSpotlightSearch
         )
+        var dockWrapperCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
+        var dockPillBoundsInRoot by remember { mutableStateOf<Rect?>(null) }
+        val currentDockPillBoundsInRoot by rememberUpdatedState(dockPillBoundsInRoot)
+        LaunchedEffect(launcherSettings.dockEnabled, hasOverlayPermission) {
+            if (!launcherSettings.dockEnabled || hasOverlayPermission) {
+                dockPillBoundsInRoot = null
+            }
+        }
 
         Box(
             modifier = Modifier
                 .fillMaxSize()
+                .onGloballyPositioned { dockWrapperCoords = it }
                 .pointerInput(pagerState) {
                     val touchSlop = viewConfiguration.touchSlop
                     val flickThresholdPxPerSec = with(density) { 260.dp.toPx() }
+                    val emptyDockHoldMs = minOf(viewConfiguration.longPressTimeoutMillis, 420L)
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-                        if (!currentCanSwipeDockBand || currentTotalPages <= 1) return@awaitEachGesture
+                        if (!currentCanSwipeDockBand) return@awaitEachGesture
                         val inDockBand =
                             (currentDockInsetBottomPx > 0f && down.position.y >= size.height - currentDockInsetBottomPx) ||
                             (currentDockInsetTopPx > 0f && down.position.y <= currentDockInsetTopPx) ||
@@ -818,15 +840,35 @@ fun RioSenseDashboardScreen(
 
                         val pointerId = down.id
                         val downPos = down.position
+                        val downRoot = dockWrapperCoords?.takeIf { it.isAttached }?.localToRoot(downPos)
+                        val onDockPill = downRoot != null && currentDockPillBoundsInRoot?.contains(downRoot) == true
+                        val allowEmptyDockBgPicker = !onDockPill && pagerState.currentPage != currentHomePageIndex
+                        val waitLimitMs = if (allowEmptyDockBgPicker) emptyDockHoldMs else 280L
                         val downTimeMs = SystemClock.uptimeMillis()
                         var lockedChange: androidx.compose.ui.input.pointer.PointerInputChange? = null
+                        var heldForBgPicker = false
 
                         while (true) {
-                            val remaining = 280L - (SystemClock.uptimeMillis() - downTimeMs)
-                            if (remaining <= 0L) return@awaitEachGesture
+                            val remaining = waitLimitMs - (SystemClock.uptimeMillis() - downTimeMs)
+                            if (remaining <= 0L) {
+                                if (allowEmptyDockBgPicker) {
+                                    heldForBgPicker = true
+                                    break
+                                } else {
+                                    return@awaitEachGesture
+                                }
+                            }
                             val event = withTimeoutOrNull(remaining) {
                                 awaitPointerEvent(PointerEventPass.Initial)
-                            } ?: return@awaitEachGesture
+                            }
+                            if (event == null) {
+                                if (allowEmptyDockBgPicker) {
+                                    heldForBgPicker = true
+                                    break
+                                } else {
+                                    return@awaitEachGesture
+                                }
+                            }
                             val change = event.changes.firstOrNull { it.id == pointerId } ?: return@awaitEachGesture
                             if (!change.pressed) return@awaitEachGesture
                             val dx = change.position.x - downPos.x
@@ -834,10 +876,21 @@ fun RioSenseDashboardScreen(
                             if (abs(dy) > touchSlop && abs(dy) >= abs(dx)) {
                                 return@awaitEachGesture
                             }
-                            if (abs(dx) > touchSlop && abs(dx) > abs(dy) * 1.15f) {
+                            if (currentTotalPages > 1 && abs(dx) > touchSlop && abs(dx) > abs(dy) * 1.15f) {
                                 lockedChange = change
                                 break
                             }
+                        }
+
+                        if (heldForBgPicker) {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            backgroundPickerTarget = if (pagerState.currentPage < currentHomePageIndex) {
+                                BackgroundTarget.WIDGETS
+                            } else {
+                                BackgroundTarget.APPS
+                            }
+                            showBackgroundPicker = true
+                            return@awaitEachGesture
                         }
 
                         val firstDragChange = lockedChange ?: return@awaitEachGesture
@@ -1324,6 +1377,7 @@ fun RioSenseDashboardScreen(
                             appDragController.reset()
                             dropRippleOrigin?.let { origin ->
                                 appDrawerRippleWave = AppDrawerRippleWave(
+                                    targetAppPageIndex = (pagerState.currentPage - appsStartPageIndex).coerceAtLeast(0),
                                     originInWorkspace = origin,
                                     triggerId = SystemClock.uptimeMillis(),
                                     delayMs = 0L
@@ -1458,10 +1512,12 @@ fun RioSenseDashboardScreen(
                             }
 
                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                            isWidgetEditMode = true
                             if (hitWidget == null) {
+                                backgroundPickerTarget = BackgroundTarget.WIDGETS
+                                showBackgroundPicker = true
                                 return@awaitEachGesture
                             }
+                            isWidgetEditMode = true
                             widgetDragController.selectedItemId = hitWidget.id
                         }
 
@@ -1875,7 +1931,11 @@ fun RioSenseDashboardScreen(
                         dragController = appDragController,
                         quickActionPackageName = quickActionApp?.app?.packageName,
                         pressedItemId = pressedAppDrawerItemId,
-                        rippleWave = if (pagerState.currentPage == page) appDrawerRippleWave else null
+                        rippleWave = if (pagerState.currentPage == page && appDrawerRippleWave?.targetAppPageIndex == appPageIdx) {
+                            appDrawerRippleWave
+                        } else {
+                            null
+                        }
                     )
                 }
             }
@@ -2008,7 +2068,8 @@ fun RioSenseDashboardScreen(
                     },
                     onReorderPinnedApp = { pkg, targetIdx ->
                         repository.reorderPinnedDockApp(pkg, targetIdx)
-                    }
+                    },
+                    onDockPillBoundsChanged = { dockPillBoundsInRoot = it }
                 )
             }
         }
@@ -2038,6 +2099,7 @@ fun RioSenseDashboardScreen(
                 }
                 if (activeAppCenter != null) {
                     appDrawerRippleWave = AppDrawerRippleWave(
+                        targetAppPageIndex = (pagerState.currentPage - appsStartPageIndex).coerceAtLeast(0),
                         originInWorkspace = activeAppCenter,
                         triggerId = SystemClock.uptimeMillis(),
                         delayMs = 85L
@@ -2057,6 +2119,7 @@ fun RioSenseDashboardScreen(
                 dismissQuickActionMenu()
                 if (activeAppCenter != null) {
                     appDrawerRippleWave = AppDrawerRippleWave(
+                        targetAppPageIndex = (pagerState.currentPage - appsStartPageIndex).coerceAtLeast(0),
                         originInWorkspace = activeAppCenter,
                         triggerId = SystemClock.uptimeMillis(),
                         delayMs = 85L

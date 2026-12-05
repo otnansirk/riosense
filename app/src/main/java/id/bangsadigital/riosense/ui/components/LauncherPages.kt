@@ -71,6 +71,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -1253,6 +1254,7 @@ data class AppQuickActionState(
 )
 
 data class AppDrawerRippleWave(
+    val targetAppPageIndex: Int,
     val originInWorkspace: Offset,
     val triggerId: Long,
     val delayMs: Long = 85L
@@ -1321,9 +1323,13 @@ fun LauncherAppDrawerPage(
 
     val waveProgress = remember { Animatable(1f) }
     var activeWaveOrigin by remember { mutableStateOf(Offset.Zero) }
+    var lastPlayedWaveId by remember { mutableStateOf(0L) }
     LaunchedEffect(rippleWave?.triggerId) {
         val wave = rippleWave ?: return@LaunchedEffect
-        if (!isCurrentPage) return@LaunchedEffect
+        if (wave.targetAppPageIndex != appPageIndex || !isCurrentPage || wave.triggerId == lastPlayedWaveId) {
+            return@LaunchedEffect
+        }
+        lastPlayedWaveId = wave.triggerId
         activeWaveOrigin = wave.originInWorkspace
         waveProgress.snapTo(0f)
         if (wave.delayMs > 0L) delay(wave.delayMs)
@@ -1331,6 +1337,11 @@ fun LauncherAppDrawerPage(
             targetValue = 1f,
             animationSpec = tween(durationMillis = 1150, easing = FastOutSlowInEasing)
         )
+    }
+    LaunchedEffect(isCurrentPage) {
+        if (!isCurrentPage && waveProgress.value < 1f) {
+            waveProgress.snapTo(1f)
+        }
     }
     LaunchedEffect(dragController.isDragging) {
         if (dragController.isDragging && waveProgress.value < 1f) {
@@ -3474,7 +3485,8 @@ fun BoxScope.InAppObsidianDock(
     onOpenApps: () -> Unit,
     onLaunchApp: (String) -> Unit,
     onUnpinApp: (String) -> Unit = {},
-    onReorderPinnedApp: (String, Int) -> Unit = { _, _ -> }
+    onReorderPinnedApp: (String, Int) -> Unit = { _, _ -> },
+    onDockPillBoundsChanged: (Rect?) -> Unit = {}
 ) {
     if (!settings.dockEnabled) return
 
@@ -3505,6 +3517,16 @@ fun BoxScope.InAppObsidianDock(
             delay(4500L)
             transientEdge = null
         }
+    }
+
+    val currentOnDockPillBoundsChanged by rememberUpdatedState(onDockPillBoundsChanged)
+    LaunchedEffect(dockBoundsInRoot, settings.dockDisplayMode) {
+        currentOnDockPillBoundsChanged(
+            if (settings.dockDisplayMode == DockDisplayMode.ALWAYS_VISIBLE) dockBoundsInRoot else null
+        )
+    }
+    DisposableEffect(Unit) {
+        onDispose { currentOnDockPillBoundsChanged(null) }
     }
 
     fun startDrag(pkg: String, fingerRoot: Offset, dockPos: DockPosition, orderedVisible: List<String>) {
