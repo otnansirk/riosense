@@ -18,13 +18,27 @@ echo " ANDROID_HOME : $ANDROID_HOME"
 echo " GRADLE_HOME  : $GRADLE_USER_HOME"
 echo "==================================================="
 
-cd "$PROJECT_ROOT"
-"$SDK_ROOT/gradle/bin/gradle" assembleDebug --no-daemon -Dorg.gradle.jvmargs="-Xmx1536m -XX:MaxMetaspaceSize=512m"
+BUILD_TYPE="${1:-debug}"
 
-mkdir -p "$PROJECT_ROOT/output"
-if [ -f "$PROJECT_ROOT/app/build/outputs/apk/debug/app-debug.apk" ]; then
-  cp "$PROJECT_ROOT/app/build/outputs/apk/debug/app-debug.apk" "$PROJECT_ROOT/output/RioSense-debug.apk"
-  echo ""
-  echo "✅ Build sukses! File APK tersedia di: $PROJECT_ROOT/output/RioSense-debug.apk"
-  echo "✅ Proses compiler sudah dimatikan otomatis (--no-daemon), RAM kembali 0 MB."
+cd "$PROJECT_ROOT"
+if [ "$BUILD_TYPE" = "release" ]; then
+  "$SDK_ROOT/gradle/bin/gradle" assembleRelease --no-daemon -Dorg.gradle.jvmargs="-Xmx1536m -XX:MaxMetaspaceSize=512m"
+
+  mkdir -p "$PROJECT_ROOT/output"
+  if [ -f "$PROJECT_ROOT/app/build/outputs/apk/release/app-release.apk" ]; then
+    cp "$PROJECT_ROOT/app/build/outputs/apk/release/app-release.apk" "$PROJECT_ROOT/output/RioSense-release.apk"
+    echo ""
+    echo "✅ Build Release sukses! File APK tersedia di: $PROJECT_ROOT/output/RioSense-release.apk"
+    echo "✅ Proses compiler sudah dimatikan otomatis (--no-daemon), RAM kembali 0 MB."
+  fi
+else
+  "$SDK_ROOT/gradle/bin/gradle" assembleDebug --no-daemon -Dorg.gradle.jvmargs="-Xmx1536m -XX:MaxMetaspaceSize=512m"
+
+  mkdir -p "$PROJECT_ROOT/output"
+  if [ -f "$PROJECT_ROOT/app/build/outputs/apk/debug/app-debug.apk" ]; then
+    cp "$PROJECT_ROOT/app/build/outputs/apk/debug/app-debug.apk" "$PROJECT_ROOT/output/RioSense-debug.apk"
+    echo ""
+    echo "✅ Build sukses! File APK tersedia di: $PROJECT_ROOT/output/RioSense-debug.apk"
+    echo "✅ Proses compiler sudah dimatikan otomatis (--no-daemon), RAM kembali 0 MB."
+  fi
 fi

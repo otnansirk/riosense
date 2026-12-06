@@ -9,3 +9,8 @@
 # Keep ONNX Runtime Android JNI classes for offline voice NLU
 -keep class ai.onnxruntime.** { *; }
 -dontwarn ai.onnxruntime.**
+
+# Preserve WebView JavascriptInterface bridge methods under R8 minification
+-keepclassmembers class * {
+    @android.webkit.JavascriptInterface <methods>;
+}

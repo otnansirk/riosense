@@ -104,6 +104,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import id.bangsadigital.riosense.BuildConfig
 import id.bangsadigital.riosense.R
 import id.bangsadigital.riosense.VoiceDashboardNavigation
 import id.bangsadigital.riosense.data.VehicleRepository
@@ -196,7 +197,7 @@ import id.bangsadigital.riosense.voice.VoiceUiState
 /**
  * Single feature flag to hide the Simulator badge and drawer once live USB OBD-II testing is complete.
  */
-private const val SHOW_SIMULATOR_TOOLS = true
+private val SHOW_SIMULATOR_TOOLS: Boolean get() = BuildConfig.DEBUG
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
