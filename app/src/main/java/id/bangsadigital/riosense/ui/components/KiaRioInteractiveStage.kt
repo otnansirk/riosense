@@ -4,6 +4,7 @@ import android.content.ComponentCallbacks2
 import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.os.SystemClock
 import android.util.LruCache
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -97,6 +98,9 @@ private const val DOOR_SEQ_MAX_INDEX = 19
 private const val DOOR_CACHE_MAX_FRAMES = 24
 private const val REAR_RIGHT_DOOR_FRAME = 0f
 private const val REAR_LEFT_DOOR_FRAME = 146f
+private const val AUTO_BACK_SPEED_THRESHOLD_KMH = 10
+private const val AUTO_STOPPED_SPEED_MAX_KMH = 1
+private const val AUTO_RETURN_FRONT_AFTER_STOP_MS = 5 * 60_000L
 
 enum class RoadMotionDirection {
     FRONT,
@@ -109,6 +113,14 @@ private enum class CarViewMode(val label: String, val targetFrame: Float?) {
     FRONT_45("45° Front", 72f),
     BACK("Back", 164f),
     BACK_45("45° Back", 176f)
+}
+
+private object CarViewSessionState {
+    var selectedViewMode by mutableStateOf<CarViewMode?>(null)
+    var hasManualCustomAngle by mutableStateOf(false)
+    var autoDrivingBackActive by mutableStateOf(false)
+    var stoppedSinceElapsedMs: Long = 0L
+    var lastTurntableFrame: Float = CarViewMode.FRONT_45.targetFrame ?: 72f
 }
 
 /** TPMS readout vertical insets as a fraction of the car stage height (tuned after door buttons were removed). */
@@ -169,11 +181,19 @@ fun KiaRioInteractiveStage(
     }
 
     var isUserDraggingTurntable by remember { mutableStateOf(false) }
-    var selectedViewMode by remember { mutableStateOf<CarViewMode?>(CarViewMode.FRONT_45) }
+    val selectedViewMode = CarViewSessionState.selectedViewMode
+    val hasManualCustomAngle = CarViewSessionState.hasManualCustomAngle
+    val autoDrivingBackActive = CarViewSessionState.autoDrivingBackActive
+    val isAutoViewMode = selectedViewMode == null && !hasManualCustomAngle
+    val currentSpeedKmh = telemetry.displaySpeedKmh
+    val latestSpeedKmh by rememberUpdatedState(currentSpeedKmh)
+    val isFastEnoughForAutoBack = currentSpeedKmh > AUTO_BACK_SPEED_THRESHOLD_KMH
+    val isStoppedNow = currentSpeedKmh <= AUTO_STOPPED_SPEED_MAX_KMH
     var isStageForeground by remember { mutableStateOf(true) }
 
     // 360° orbit state (0f .. 180f, each 1.0f = 2° smooth step), defaulting to 45° Front View (frame 72)
-    val turntableAnim = remember { Animatable(CarViewMode.FRONT_45.targetFrame ?: 72f) }
+    val turntableAnim = remember { Animatable(CarViewSessionState.lastTurntableFrame) }
+    SideEffect { CarViewSessionState.lastTurntableFrame = turntableAnim.value }
     val activeTurntableIdx = ((turntableAnim.value.roundToInt() % TURNTABLE_COUNT) + TURNTABLE_COUNT) % TURNTABLE_COUNT
 
     // Mode-aware background prefetcher:
@@ -326,6 +346,71 @@ fun KiaRioInteractiveStage(
         }
     }
 
+    // Auto Driving View (only when no tab & no custom drag angle are active):
+    // - Parked / <= 10 km/h initially: stays 45° Front
+    // - Once speed > 10 km/h: turns smoothly to Back with road motion effect
+    // - After having driven (> 10 km/h): stays Back through traffic jams, returning to 45° Front only after 5 min continuous stop
+    LaunchedEffect(
+        isAutoViewMode,
+        isFastEnoughForAutoBack,
+        isStoppedNow,
+        autoDrivingBackActive,
+        anyDoorOpen,
+        isStageForeground
+    ) {
+        if (!isAutoViewMode) {
+            CarViewSessionState.stoppedSinceElapsedMs = 0L
+            return@LaunchedEffect
+        }
+        val backFrame = CarViewMode.BACK.targetFrame ?: 164f
+        val front45Frame = CarViewMode.FRONT_45.targetFrame ?: 72f
+        when {
+            isFastEnoughForAutoBack -> {
+                CarViewSessionState.stoppedSinceElapsedMs = 0L
+                if (!CarViewSessionState.autoDrivingBackActive) {
+                    CarViewSessionState.autoDrivingBackActive = true
+                }
+                if (!anyDoorOpen && isStageForeground) {
+                    val currentMod = ((turntableAnim.value % TURNTABLE_COUNT) + TURNTABLE_COUNT) % TURNTABLE_COUNT
+                    if (kotlin.math.abs(currentMod - backFrame) > 0.5f) {
+                        animateTurntableTo(backFrame)
+                    }
+                }
+            }
+            autoDrivingBackActive -> {
+                if (!isStoppedNow) {
+                    CarViewSessionState.stoppedSinceElapsedMs = 0L
+                    if (!anyDoorOpen && isStageForeground) {
+                        val currentMod = ((turntableAnim.value % TURNTABLE_COUNT) + TURNTABLE_COUNT) % TURNTABLE_COUNT
+                        if (kotlin.math.abs(currentMod - backFrame) > 0.5f) {
+                            animateTurntableTo(backFrame)
+                        }
+                    }
+                } else {
+                    val now = SystemClock.elapsedRealtime()
+                    if (CarViewSessionState.stoppedSinceElapsedMs == 0L) {
+                        CarViewSessionState.stoppedSinceElapsedMs = now
+                    }
+                    val remainingMs = AUTO_RETURN_FRONT_AFTER_STOP_MS - (now - CarViewSessionState.stoppedSinceElapsedMs)
+                    if (remainingMs > 0L) {
+                        delay(remainingMs)
+                    }
+                    CarViewSessionState.stoppedSinceElapsedMs = 0L
+                    CarViewSessionState.autoDrivingBackActive = false
+                    if (!anyDoorOpen && isStageForeground) {
+                        val currentMod = ((turntableAnim.value % TURNTABLE_COUNT) + TURNTABLE_COUNT) % TURNTABLE_COUNT
+                        if (kotlin.math.abs(currentMod - front45Frame) > 0.5f) {
+                            animateTurntableTo(front45Frame)
+                        }
+                    }
+                }
+            }
+            else -> {
+                CarViewSessionState.stoppedSinceElapsedMs = 0L
+            }
+        }
+    }
+
     // Right, Left, and Tailgate swing animation progress (0f = closed, 19f = fully open)
     val rightSwingAnim = remember { Animatable(if (rightOpenNow) 19f else 0f) }
     val leftSwingAnim = remember { Animatable(if (leftOpenNow) 19f else 0f) }
@@ -404,9 +489,13 @@ fun KiaRioInteractiveStage(
         if (!rightOpenNow && !leftOpenNow && !trunkOpenNow) {
             synchronized(doorCache) { doorCache.evictAll() }
             if (!isUserDraggingTurntable && selectedViewMode != CarViewMode.AUTO_ROTATE) {
-                // Once all doors are closed, smoothly return to the manually selected view (or default 45° Front)
+                // Once all doors are closed, smoothly return to the manually selected view (or Auto view target)
                 // without changing the bottom view-selector indicator
-                val returnFrame = selectedViewMode?.targetFrame ?: (CarViewMode.FRONT_45.targetFrame ?: 72f)
+                val returnFrame = selectedViewMode?.targetFrame ?: if (isAutoViewMode && autoDrivingBackActive) {
+                    CarViewMode.BACK.targetFrame ?: 164f
+                } else {
+                    CarViewMode.FRONT_45.targetFrame ?: 72f
+                }
                 animateTurntableTo(returnFrame)
             }
         }
@@ -457,9 +546,10 @@ fun KiaRioInteractiveStage(
         (if (showTrunkAnim) 1 else 0)
 
     val activeRoadDirection = if (telemetry.roadEffectEnabled && activePanelsCount == 0) {
-        when (selectedViewMode) {
-            CarViewMode.FRONT -> RoadMotionDirection.FRONT
-            CarViewMode.BACK -> RoadMotionDirection.BACK
+        when {
+            selectedViewMode == CarViewMode.FRONT -> RoadMotionDirection.FRONT
+            selectedViewMode == CarViewMode.BACK -> RoadMotionDirection.BACK
+            isAutoViewMode && autoDrivingBackActive -> RoadMotionDirection.BACK
             else -> null
         }
     } else {
@@ -781,7 +871,10 @@ fun KiaRioInteractiveStage(
                         onDragStart = {
                             onDragStateChanged(true)
                             isUserDraggingTurntable = true
-                            selectedViewMode = null
+                            CarViewSessionState.selectedViewMode = null
+                            CarViewSessionState.hasManualCustomAngle = true
+                            CarViewSessionState.autoDrivingBackActive = false
+                            CarViewSessionState.stoppedSinceElapsedMs = 0L
                         },
                         onDragEnd = {
                             onDragStateChanged(false)
@@ -803,11 +896,19 @@ fun KiaRioInteractiveStage(
                 .pointerInput(rightOpenNow, leftOpenNow, trunkOpenNow) {
                     detectTapGestures(
                         onDoubleTap = {
-                            val defaultFrame = CarViewMode.FRONT_45.targetFrame ?: 72f
                             isUserDraggingTurntable = rightOpenNow || leftOpenNow || trunkOpenNow
-                            selectedViewMode = CarViewMode.FRONT_45
+                            CarViewSessionState.selectedViewMode = null
+                            CarViewSessionState.hasManualCustomAngle = false
+                            CarViewSessionState.stoppedSinceElapsedMs = 0L
+                            val movingFast = latestSpeedKmh > AUTO_BACK_SPEED_THRESHOLD_KMH
+                            CarViewSessionState.autoDrivingBackActive = movingFast
+                            val targetFrame = if (movingFast) {
+                                CarViewMode.BACK.targetFrame ?: 164f
+                            } else {
+                                CarViewMode.FRONT_45.targetFrame ?: 72f
+                            }
                             scope.launch {
-                                animateTurntableTo(defaultFrame)
+                                animateTurntableTo(targetFrame)
                             }
                         }
                     )
@@ -822,7 +923,10 @@ fun KiaRioInteractiveStage(
             modifier = Modifier.offset(y = (-10).dp),
             selectedMode = selectedViewMode,
             onSelectMode = { mode ->
-                selectedViewMode = mode
+                CarViewSessionState.selectedViewMode = mode
+                CarViewSessionState.hasManualCustomAngle = false
+                CarViewSessionState.autoDrivingBackActive = false
+                CarViewSessionState.stoppedSinceElapsedMs = 0L
                 val target = mode.targetFrame
                 if (target == null) {
                     isUserDraggingTurntable = rightOpenNow || leftOpenNow || trunkOpenNow
