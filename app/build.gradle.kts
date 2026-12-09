@@ -11,8 +11,8 @@ android {
         applicationId = "id.bangsadigital.riosense"
         minSdk = 26
         targetSdk = 34
-        versionCode = 8
-        versionName = "1.0.0-beta.8"
+        versionCode = 9
+        versionName = "1.0.0-beta.9"
         // Head units (and phones used for testing) are ARM. Dropping x86/x86_64 removes ~45 MB of unused
         // native libraries.
         ndk {

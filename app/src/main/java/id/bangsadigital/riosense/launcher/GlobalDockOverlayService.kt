@@ -134,16 +134,8 @@ class GlobalDockOverlayService : Service() {
         }
         floatingMicJob = serviceScope.launch {
             launch {
-                IslandSignals.voiceButtonStyle.collect { style ->
-                    if (!ExternalProjectionGuard.active.value &&
-                        !ScreenBlackoutController.isScreenOff.value &&
-                        style == VoiceButtonStyle.FLOATING &&
-                        Settings.canDrawOverlays(this@GlobalDockOverlayService)
-                    ) {
-                        floatingMicOverlay?.attach()
-                    } else {
-                        floatingMicOverlay?.detach()
-                    }
+                IslandSignals.voiceButtonStyle.collect {
+                    syncFloatingMicOverlay()
                 }
             }
             launch {
@@ -163,11 +155,7 @@ class GlobalDockOverlayService : Service() {
                 } else if (!ScreenBlackoutController.isScreenOff.value) {
                     rebuildOverlays()
                     dynamicIsland?.attach(islandTopOffsetPx())
-                    if (IslandSignals.voiceButtonStyle.value == VoiceButtonStyle.FLOATING &&
-                        Settings.canDrawOverlays(this@GlobalDockOverlayService)
-                    ) {
-                        floatingMicOverlay?.attach()
-                    }
+                    syncFloatingMicOverlay()
                 }
             }
         }
@@ -183,11 +171,7 @@ class GlobalDockOverlayService : Service() {
                     if (!ExternalProjectionGuard.active.value) {
                         rebuildOverlays()
                         dynamicIsland?.attach(islandTopOffsetPx())
-                        if (IslandSignals.voiceButtonStyle.value == VoiceButtonStyle.FLOATING &&
-                            Settings.canDrawOverlays(this@GlobalDockOverlayService)
-                        ) {
-                            floatingMicOverlay?.attach()
-                        }
+                        syncFloatingMicOverlay()
                     }
                 }
             }
@@ -208,6 +192,18 @@ class GlobalDockOverlayService : Service() {
     private var floatingMicJob: kotlinx.coroutines.Job? = null
     private var projectionGuardJob: kotlinx.coroutines.Job? = null
     private var blackoutJob: kotlinx.coroutines.Job? = null
+
+    private fun syncFloatingMicOverlay() {
+        val shouldShow = !ExternalProjectionGuard.active.value &&
+            !ScreenBlackoutController.isScreenOff.value &&
+            IslandSignals.voiceButtonStyle.value == VoiceButtonStyle.FLOATING &&
+            Settings.canDrawOverlays(this)
+        if (shouldShow) {
+            floatingMicOverlay?.attach()
+        } else {
+            floatingMicOverlay?.detach()
+        }
+    }
 
     private fun scaledDensity(): Float = resources.displayMetrics.density * computeHeadUnitUiScale(this)
 
@@ -271,6 +267,7 @@ class GlobalDockOverlayService : Service() {
         }
 
         dynamicIsland?.attach(islandTopOffsetPx())
+        syncFloatingMicOverlay()
         return START_STICKY
     }
 
