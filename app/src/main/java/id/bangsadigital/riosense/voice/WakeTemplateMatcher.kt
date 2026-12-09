@@ -222,8 +222,8 @@ object WakeTemplateMatcher {
                 bestTop2 = top2
             }
         }
-        val matched = (bestD1 <= 1.85f && bestTop2 <= 1.98f) ||
-            (noisy && bestD1 <= 1.98f && bestTop2 <= 2.10f)
+        val matched = (bestD1 <= 2.05f && bestTop2 <= 2.18f) ||
+            (noisy && bestD1 <= 2.15f && bestTop2 <= 2.28f)
         return MatchScore(matched = matched, best = bestD1, top2Avg = bestTop2)
     }
 
@@ -248,7 +248,7 @@ object WakeTemplateMatcher {
         val windowNorm = normalizeWindow(rawFrames)
         val sortedE = energies.sortedArray()
         val floor25 = sortedE[n / 4]
-        val activeThreshold = maxOf(0.006f, floor25 * 1.45f)
+        val activeThreshold = maxOf(0.0018f, floor25 * 1.45f)
 
         var bestD1 = Float.MAX_VALUE
         var bestTop2 = Float.MAX_VALUE
@@ -261,7 +261,7 @@ object WakeTemplateMatcher {
                 }
             }
             val hit = bestHit ?: continue
-            if (hit.distance > 2.00f || hit.endIdx <= hit.startIdx || hit.endIdx > n) continue
+            if (hit.distance > 2.15f || hit.endIdx <= hit.startIdx || hit.endIdx > n) continue
 
             var activeFrames = 0
             for (k in hit.startIdx until hit.endIdx) {
@@ -286,7 +286,7 @@ object WakeTemplateMatcher {
                 bestTop2 = top2
             }
         }
-        val matched = bestD1 <= 1.92f && bestTop2 <= 2.05f
+        val matched = bestD1 <= 2.05f && bestTop2 <= 2.18f
         return MatchScore(matched = matched, best = bestD1, top2Avg = bestTop2)
     }
 

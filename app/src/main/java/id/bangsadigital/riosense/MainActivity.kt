@@ -400,8 +400,12 @@ class MainActivity : ComponentActivity() {
             WakeWordSignals.detected.collect {
                 if (!voiceCommandController.uiState.value.isListening) handleMicToggle()
                 // Safety net: if listening never started (e.g. no permission), give the mic back to the wake word
-                delay(4_000L)
-                if (!voiceCommandController.uiState.value.isListening) WakeWordSignals.pausedByRioSense = false
+                launch {
+                    delay(4_000L)
+                    if (!voiceCommandController.uiState.value.isListening && !voiceReplyEngine.isSpeaking.value) {
+                        WakeWordSignals.pausedByRioSense = false
+                    }
+                }
             }
         }
         // Keep the wake word off the mic while RioSense listens or speaks, then resume cleanly afterwards

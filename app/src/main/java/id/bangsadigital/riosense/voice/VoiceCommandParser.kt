@@ -164,10 +164,30 @@ object VoiceCommandParser {
         parseExactVolumePercent(text, requireVolumeKeyword = true)?.let {
             return VoiceCommand.SetVolumePercent(it)
         }
-        if (containsAny(text, "volume naik", "naikkan volume", "besarkan volume", "volume up", "turn up", "louder", "tambah volume", "keraskan suara", "keraskan volume")) {
+        parseRelativeVolume(text)?.let { return it }
+        if (containsAny(
+                text,
+                "volume naik", "naikkan volume", "naikin volume", "naikkan suara", "naikin suara", "suara naik",
+                "besarkan volume", "besarin volume", "besarkan suara", "besarin suara",
+                "tambah volume", "tambahin volume", "volume tambah", "tambah suara", "tambahin suara",
+                "keraskan suara", "kerasin suara", "keraskan volume", "kerasin volume",
+                "kencangkan suara", "kencengin suara", "kencangkan volume", "kencengin volume",
+                "gedein volume", "gedein suara", "tinggikan volume", "tinggikan suara",
+                "volume up", "turn up", "increase volume", "raise volume", "volume higher", "louder"
+            )
+        ) {
             return VoiceCommand.VolumeControl(VolumeAction.UP)
         }
-        if (containsAny(text, "volume turun", "turunkan volume", "kecilkan volume", "volume down", "turn down", "quieter", "kurangi volume", "pelankan suara", "pelankan volume")) {
+        if (containsAny(
+                text,
+                "volume turun", "turunkan volume", "turunin volume", "turunkan suara", "turunin suara", "suara turun",
+                "kecilkan volume", "kecilin volume", "kecilkan suara", "kecilin suara",
+                "kurangi volume", "kurangin volume", "volume kurang", "kurangi suara", "kurangin suara",
+                "pelankan suara", "pelanin suara", "pelankan volume", "pelanin volume",
+                "rendahkan volume", "rendahkan suara",
+                "volume down", "turn down", "decrease volume", "lower volume", "quieter", "softer"
+            )
+        ) {
             return VoiceCommand.VolumeControl(VolumeAction.DOWN)
         }
         if (!text.contains("alarm") && containsAny(text, "unmute", "nyalakan suara", "hidupkan suara", "aktifkan suara", "bunyikan lagi", "nyalakan volume", "hidupkan volume")) {
@@ -460,6 +480,26 @@ object VoiceCommandParser {
         }
 
         return s
+    }
+
+    private fun parseRelativeVolume(text: String): VoiceCommand.VolumeControl? {
+        if (text.contains("alarm") || Regex("\\d").containsMatchIn(text)) return null
+        val w = words(text)
+        val hasVolumeNoun = mentionsSound(text) || w.any { it == "sound" || it == "audio" }
+        if (!hasVolumeNoun) return null
+        val upVerbs = setOf(
+            "naik", "naikkan", "naikin", "besar", "besarkan", "besarin", "tambah", "tambahkan", "tambahin",
+            "keras", "keraskan", "kerasin", "kencang", "kencangkan", "kencengin", "gede", "gedekan", "gedein",
+            "tinggi", "tinggikan", "tinggiin", "raise", "increase", "higher", "louder", "up", "boost"
+        )
+        val downVerbs = setOf(
+            "turun", "turunkan", "turunin", "kecil", "kecilkan", "kecilin", "kurang", "kurangi", "kurangkan", "kurangin",
+            "pelan", "pelankan", "pelanin", "rendah", "rendahkan", "rendahin", "lower", "decrease", "quieter", "softer", "down", "reduce"
+        )
+        val isUp = w.any { it in upVerbs }
+        val isDown = w.any { it in downVerbs }
+        if (isUp == isDown) return null
+        return VoiceCommand.VolumeControl(if (isUp) VolumeAction.UP else VolumeAction.DOWN)
     }
 
     private fun parseExactVolumePercent(text: String, requireVolumeKeyword: Boolean): Int? {

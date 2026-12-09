@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.media.AudioManager
 import android.net.Uri
+import android.os.Build
 import android.os.SystemClock
 import android.provider.MediaStore
 import android.view.KeyEvent
@@ -27,6 +28,15 @@ class VoiceActionExecutor(
     private val context: Context,
     private val repository: VehicleRepository
 ) {
+    @Volatile
+    private var lastUnmutedVolumeIndex: Int = -1
+
+    private data class VolumeApplyResult(
+        val beforePct: Int,
+        val afterPct: Int,
+        val moved: Boolean,
+        val fixedBySystem: Boolean
+    )
     suspend fun execute(
         command: VoiceCommand,
         language: AppLanguage,
@@ -187,21 +197,46 @@ class VoiceActionExecutor(
             }
 
             is VoiceCommand.VolumeControl -> {
-                adjustMediaVolume(command.action)
-                val label = when (command.action) {
-                    VolumeAction.UP -> if (isId) "Volume dinaikkan" else "Volume raised"
-                    VolumeAction.DOWN -> if (isId) "Volume diturunkan" else "Volume lowered"
-                    VolumeAction.MUTE -> if (isId) "Suara dibisukan" else "Sound muted"
-                    VolumeAction.UNMUTE -> if (isId) "Suara dinyalakan" else "Sound on"
+                val res = adjustMediaVolume(command.action)
+                val label = when {
+                    res.fixedBySystem -> if (isId) {
+                        "Volume media dikunci sistem/MCU Head Unit (${res.afterPct}%)"
+                    } else {
+                        "Media volume locked by Head Unit system/MCU (${res.afterPct}%)"
+                    }
+                    command.action == VolumeAction.UP -> when {
+                        !res.moved && res.beforePct >= 100 ->
+                            if (isId) "Volume sudah maksimal (${res.afterPct}%)" else "Volume already at max (${res.afterPct}%)"
+                        !res.moved ->
+                            if (isId) "Volume media dikunci sistem/MCU Head Unit (${res.afterPct}%)" else "Media volume locked by Head Unit system/MCU (${res.afterPct}%)"
+                        else ->
+                            if (isId) "Volume dinaikkan (${res.afterPct}%)" else "Volume raised (${res.afterPct}%)"
+                    }
+                    command.action == VolumeAction.DOWN -> when {
+                        !res.moved && res.beforePct <= 0 ->
+                            if (isId) "Volume sudah minimum (${res.afterPct}%)" else "Volume already at minimum (${res.afterPct}%)"
+                        !res.moved ->
+                            if (isId) "Volume media dikunci sistem/MCU Head Unit (${res.afterPct}%)" else "Media volume locked by Head Unit system/MCU (${res.afterPct}%)"
+                        else ->
+                            if (isId) "Volume diturunkan (${res.afterPct}%)" else "Volume lowered (${res.afterPct}%)"
+                    }
+                    command.action == VolumeAction.MUTE ->
+                        if (isId) "Suara dibisukan" else "Sound muted"
+                    else ->
+                        if (isId) "Suara dinyalakan (${res.afterPct}%)" else "Sound on (${res.afterPct}%)"
                 }
                 VoiceFeedbackCard(title = "Volume", subtitle = label)
             }
 
             is VoiceCommand.SetVolumePercent -> {
-                val appliedPercent = setMediaVolumePercent(command.percent)
+                val (appliedPercent, fixedBySystem) = setMediaVolumePercent(command.percent)
                 VoiceFeedbackCard(
                     title = "Volume",
-                    subtitle = if (isId) "Volume diatur ke $appliedPercent%" else "Volume set to $appliedPercent%"
+                    subtitle = if (fixedBySystem) {
+                        if (isId) "Volume media dikunci sistem/MCU Head Unit ($appliedPercent%)" else "Media volume locked by Head Unit system/MCU ($appliedPercent%)"
+                    } else {
+                        if (isId) "Volume diatur ke $appliedPercent%" else "Volume set to $appliedPercent%"
+                    }
                 )
             }
 
@@ -1031,20 +1066,99 @@ class VoiceActionExecutor(
         audioManager.dispatchMediaKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_UP, keyCode, 0))
     }
 
-    private fun adjustMediaVolume(action: VolumeAction) {
-        val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
-        val direction = when (action) {
-            VolumeAction.UP -> AudioManager.ADJUST_RAISE
-            VolumeAction.DOWN -> AudioManager.ADJUST_LOWER
-            // Explicit (not toggle): saying "mute" twice keeps it muted
-            VolumeAction.MUTE -> AudioManager.ADJUST_MUTE
-            VolumeAction.UNMUTE -> AudioManager.ADJUST_UNMUTE
+    private fun adjustMediaVolume(action: VolumeAction): VolumeApplyResult {
+        val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+            ?: return VolumeApplyResult(beforePct = 0, afterPct = 0, moved = false, fixedBySystem = false)
+        val maxVol = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+        val minVol = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            runCatching { audioManager.getStreamMinVolume(AudioManager.STREAM_MUSIC) }.getOrDefault(0).coerceIn(0, maxVol)
+        } else {
+            0
         }
-        // Step twice for noticeable in-car volume change on UP/DOWN
-        val steps = if (action == VolumeAction.MUTE || action == VolumeAction.UNMUTE) 1 else 2
-        repeat(steps) {
-            audioManager.adjustStreamVolume(AudioManager.STREAM_MUSIC, direction, AudioManager.FLAG_SHOW_UI)
+        val span = (maxVol - minVol).coerceAtLeast(1)
+        val before = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC).coerceIn(minVol, maxVol)
+        val wasMuted = runCatching { audioManager.isStreamMute(AudioManager.STREAM_MUSIC) }.getOrDefault(false)
+        val isFixed = runCatching { audioManager.isVolumeFixed }.getOrDefault(false)
+        val step = maxOf(2, kotlin.math.ceil(maxVol * 0.12f).toInt())
+
+        fun toPct(idx: Int): Int = kotlin.math.round(((idx - minVol).toFloat() / span) * 100f).toInt().coerceIn(0, 100)
+
+        if (!isFixed) {
+            when (action) {
+                VolumeAction.UP -> {
+                    if (wasMuted) {
+                        runCatching {
+                            audioManager.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_UNMUTE, 0)
+                        }
+                    }
+                    val target = (before + step).coerceAtMost(maxVol)
+                    runCatching {
+                        audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, target, AudioManager.FLAG_SHOW_UI)
+                    }
+                    val mid = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
+                    if (mid == before && before < maxVol) {
+                        runCatching {
+                            audioManager.adjustSuggestedStreamVolume(
+                                AudioManager.ADJUST_RAISE,
+                                AudioManager.USE_DEFAULT_STREAM_TYPE,
+                                AudioManager.FLAG_SHOW_UI
+                            )
+                            audioManager.adjustVolume(AudioManager.ADJUST_RAISE, AudioManager.FLAG_SHOW_UI)
+                        }
+                    }
+                }
+                VolumeAction.DOWN -> {
+                    val target = (before - step).coerceAtLeast(minVol)
+                    runCatching {
+                        audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, target, AudioManager.FLAG_SHOW_UI)
+                    }
+                    val mid = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
+                    if (mid == before && before > minVol) {
+                        runCatching {
+                            audioManager.adjustSuggestedStreamVolume(
+                                AudioManager.ADJUST_LOWER,
+                                AudioManager.USE_DEFAULT_STREAM_TYPE,
+                                AudioManager.FLAG_SHOW_UI
+                            )
+                            audioManager.adjustVolume(AudioManager.ADJUST_LOWER, AudioManager.FLAG_SHOW_UI)
+                        }
+                    }
+                }
+                VolumeAction.MUTE -> {
+                    if (before > minVol) lastUnmutedVolumeIndex = before
+                    runCatching {
+                        audioManager.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_MUTE, AudioManager.FLAG_SHOW_UI)
+                    }
+                    val nowMuted = runCatching { audioManager.isStreamMute(AudioManager.STREAM_MUSIC) }.getOrDefault(false)
+                    if (!nowMuted && audioManager.getStreamVolume(AudioManager.STREAM_MUSIC) > minVol) {
+                        runCatching {
+                            audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, minVol, AudioManager.FLAG_SHOW_UI)
+                        }
+                    }
+                }
+                VolumeAction.UNMUTE -> {
+                    runCatching {
+                        audioManager.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_UNMUTE, AudioManager.FLAG_SHOW_UI)
+                    }
+                    if (audioManager.getStreamVolume(AudioManager.STREAM_MUSIC) <= minVol) {
+                        val restore = lastUnmutedVolumeIndex.takeIf { it > minVol }
+                            ?: maxOf(minVol + step, maxVol / 3).coerceAtMost(maxVol)
+                        runCatching {
+                            audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, restore, AudioManager.FLAG_SHOW_UI)
+                        }
+                    }
+                }
+            }
         }
+
+        val after = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC).coerceIn(minVol, maxVol)
+        val nowMuted = runCatching { audioManager.isStreamMute(AudioManager.STREAM_MUSIC) }.getOrDefault(false)
+        return VolumeApplyResult(
+            beforePct = toPct(before),
+            afterPct = toPct(after),
+            moved = after != before || nowMuted != wasMuted,
+            fixedBySystem = isFixed
+        )
     }
 
     private fun unmuteMediaIfMuted() {
@@ -1054,13 +1168,28 @@ class VoiceActionExecutor(
         }
     }
 
-    private fun setMediaVolumePercent(percent: Int): Int {
+    private fun setMediaVolumePercent(percent: Int): Pair<Int, Boolean> {
         val clamped = percent.coerceIn(0, 100)
-        val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return clamped
-        val maxVol = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
-        val targetIndex = kotlin.math.round((clamped / 100f) * maxVol).toInt().coerceIn(0, maxVol)
-        audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, targetIndex, AudioManager.FLAG_SHOW_UI)
-        return clamped
+        val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+            ?: return clamped to false
+        val maxVol = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+        val minVol = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            runCatching { audioManager.getStreamMinVolume(AudioManager.STREAM_MUSIC) }.getOrDefault(0).coerceIn(0, maxVol)
+        } else {
+            0
+        }
+        val span = (maxVol - minVol).coerceAtLeast(1)
+        val isFixed = runCatching { audioManager.isVolumeFixed }.getOrDefault(false)
+        val targetIndex = minVol + kotlin.math.round((clamped / 100f) * span).toInt().coerceIn(0, span)
+        if (!isFixed) {
+            if (targetIndex > minVol) unmuteMediaIfMuted()
+            runCatching {
+                audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, targetIndex, AudioManager.FLAG_SHOW_UI)
+            }
+        }
+        val actual = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC).coerceIn(minVol, maxVol)
+        val actualPct = kotlin.math.round(((actual - minVol).toFloat() / span) * 100f).toInt().coerceIn(0, 100)
+        return actualPct to isFixed
     }
 }
 

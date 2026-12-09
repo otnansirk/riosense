@@ -1148,6 +1148,7 @@ private fun WakeWordSubPage(isIdLang: Boolean) {
     val context = LocalContext.current
     val wakeWordOn by WakeWordSignals.enabled.collectAsState()
     val voices by WakeWordSignals.voices.collectAsState()
+    val liveStatus by WakeWordSignals.liveStatus.collectAsState()
     var confirmDelete by remember { mutableStateOf<Int?>(null) }
 
     val previewScope = rememberCoroutineScope()
@@ -1170,6 +1171,39 @@ private fun WakeWordSubPage(isIdLang: Boolean) {
                     if (on && WakeWordSignals.voices.value.isEmpty()) WakeWordSignals.startEnrollment(context)
                     else WakeWordSignals.setEnabled(context, on)
                 }
+            )
+        }
+    }
+
+    if (wakeWordOn && voices.isNotEmpty() && liveStatus.isNotEmpty()) {
+        val statusText: String
+        val statusColor: Color
+        when {
+            liveStatus == "listening" -> {
+                statusText = if (isIdLang) "Aktif mendengarkan \"Hai Rio\"" else "Actively listening for \"Hey Rio\""
+                statusColor = ObsidianColors.EmeraldNominal
+            }
+            liveStatus == "micError" -> {
+                statusText = if (isIdLang) "Mikrofon tidak dapat dibuka" else "Microphone unavailable"
+                statusColor = ObsidianColors.CrimsonAlert
+            }
+            liveStatus.startsWith("paused:") -> {
+                val reason = liveStatus.removePrefix("paused:")
+                statusText = if (isIdLang) "Dijeda sementara ($reason)" else "Paused ($reason)"
+                statusColor = ObsidianColors.AmberCaution
+            }
+            else -> {
+                statusText = ""
+                statusColor = ObsidianColors.MutedSilver
+            }
+        }
+        if (statusText.isNotEmpty()) {
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = statusText,
+                color = statusColor,
+                fontSize = 11.sp,
+                modifier = Modifier.padding(horizontal = 4.dp)
             )
         }
     }
