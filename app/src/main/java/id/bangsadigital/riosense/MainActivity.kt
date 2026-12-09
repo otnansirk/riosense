@@ -46,6 +46,7 @@ import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
 import id.bangsadigital.riosense.audio.VoiceReminderEngine
+import id.bangsadigital.riosense.data.AppUpdateManager
 import id.bangsadigital.riosense.data.RioSenseCacheManager
 import id.bangsadigital.riosense.data.TripGpsTracker
 import id.bangsadigital.riosense.data.TripTrackingService
@@ -465,6 +466,10 @@ class MainActivity : ComponentActivity() {
         lifecycleScope.launch(Dispatchers.IO) {
             delay(5_000L)
             RioSenseCacheManager.runScheduledAutoCleanup(applicationContext)
+        }
+        lifecycleScope.launch(Dispatchers.IO) {
+            delay(8_000L)
+            AppUpdateManager.checkForUpdates(applicationContext, force = false)
         }
 
         setContent {

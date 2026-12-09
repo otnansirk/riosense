@@ -107,6 +107,7 @@ import androidx.compose.ui.unit.sp
 import id.bangsadigital.riosense.BuildConfig
 import id.bangsadigital.riosense.R
 import id.bangsadigital.riosense.VoiceDashboardNavigation
+import id.bangsadigital.riosense.data.AppUpdateManager
 import id.bangsadigital.riosense.data.VehicleRepository
 import id.bangsadigital.riosense.launcher.InstalledAppsRepository
 import id.bangsadigital.riosense.launcher.MediaSessionBridge
@@ -303,6 +304,7 @@ fun RioSenseDashboardScreen(
     val appDrawerPages by repository.appDrawerPages.collectAsState()
     val hasCompletedAppTour by repository.hasCompletedAppTour.collectAsState()
     val isScreenOff by ScreenBlackoutController.isScreenOff.collectAsState()
+    val appUpdateState by AppUpdateManager.state.collectAsState()
     val tourRegistry = remember { AppTourRegistry() }
     var activeTourStep by remember { mutableStateOf<AppTourStep?>(null) }
     var initialTourEvaluated by remember { mutableStateOf(false) }
@@ -1859,7 +1861,7 @@ fun RioSenseDashboardScreen(
                                     telemetry = telemetry,
                                     isTripRecordingActive = isTripRecordingActive,
                                     showSimulatorEntry = SHOW_SIMULATOR_TOOLS,
-                                    hasServiceReminder = dueServiceItems.isNotEmpty(),
+                                    hasServiceReminder = dueServiceItems.isNotEmpty() || AppUpdateManager.hasUpdate(appUpdateState),
                                     isVoiceListening = voiceUiState.isListening,
                                     activeTripKm = if (isTripRecordingActive) activeTrip?.distanceKm else null,
                                     onSelectPaint = { repository.setPaintColor(it) },

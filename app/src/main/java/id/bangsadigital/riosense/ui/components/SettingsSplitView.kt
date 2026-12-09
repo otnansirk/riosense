@@ -27,6 +27,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -64,11 +65,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import id.bangsadigital.riosense.BuildConfig
 import id.bangsadigital.riosense.R
 import id.bangsadigital.riosense.audio.VoiceReplyPolicy
+import id.bangsadigital.riosense.data.AppUpdateManager
 import id.bangsadigital.riosense.data.BackgroundAppTrimmer
 import id.bangsadigital.riosense.data.SystemHealth
 import id.bangsadigital.riosense.data.SystemHealthSnapshot
+import id.bangsadigital.riosense.data.UpdateState
 import id.bangsadigital.riosense.launcher.ForegroundAppTracker
 import id.bangsadigital.riosense.launcher.IconPackInfo
 import id.bangsadigital.riosense.launcher.IconPackManager
@@ -169,6 +173,7 @@ internal fun IPadSettingsContainer(
     var selectedCategory by remember { mutableStateOf(SettingsCategory.GENERAL) }
     var activeSubPage by remember { mutableStateOf<SettingsSubPage?>(null) }
     val wakeEnrollment by WakeWordSignals.enrollment.collectAsState()
+    val updateState by AppUpdateManager.state.collectAsState()
 
     DisposableEffect(Unit) {
         onDispose { WakeWordSignals.cancelEnrollment(context) }
@@ -341,6 +346,14 @@ internal fun IPadSettingsContainer(
                                     .size(6.dp)
                                     .clip(CircleShape)
                                     .background(ObsidianColors.CobaltAccent)
+                            )
+                        }
+                        if (cat == SettingsCategory.SYSTEM_DIAGNOSTICS && AppUpdateManager.hasUpdate(updateState)) {
+                            Box(
+                                modifier = Modifier
+                                    .size(6.dp)
+                                    .clip(CircleShape)
+                                    .background(ObsidianColors.EmeraldNominal)
                             )
                         }
                     }
@@ -524,6 +537,7 @@ internal fun IPadSettingsContainer(
                                 )
                                 selectedCategory == SettingsCategory.SYSTEM_DIAGNOSTICS -> SystemDiagnosticsPane(
                                     healthSnapshot = healthSnapshot,
+                                    updateState = updateState,
                                     isIdLang = isIdLang
                                 )
                             }
@@ -1470,12 +1484,246 @@ private fun BatteryAlarmsSubPage(
 @Composable
 private fun SystemDiagnosticsPane(
     healthSnapshot: SystemHealthSnapshot?,
+    updateState: UpdateState,
     isIdLang: Boolean
 ) {
     val context = LocalContext.current
     val h = healthSnapshot
     val ramOptimizeOn by BackgroundAppTrimmer.enabled.collectAsState()
     val lastTrim by BackgroundAppTrimmer.lastRun.collectAsState()
+
+    SettingsSectionGroup(title = if (isIdLang) "TENTANG & PEMBARUAN" else "ABOUT & UPDATES") {
+        SettingsInsetCard {
+            DiagnosticsRow(
+                label = if (isIdLang) "Versi RioSense" else "RioSense version",
+                value = "v${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE})"
+            )
+            SettingsHairlineDivider()
+            when (updateState) {
+                is UpdateState.Idle,
+                is UpdateState.UpToDate -> {
+                    val subtitle = if (updateState is UpdateState.UpToDate) {
+                        if (isIdLang) "Versi terbaru sudah terpasang" else "You're up to date"
+                    } else {
+                        if (isIdLang) "Cek pembaruan dari GitHub Releases" else "Check GitHub Releases for updates"
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 10.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(end = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text(
+                                text = if (isIdLang) "Pembaruan aplikasi" else "App updates",
+                                color = ObsidianColors.PureSilver,
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Medium
+                            )
+                            Text(
+                                text = subtitle,
+                                color = ObsidianColors.DimSilver,
+                                fontSize = 10.sp
+                            )
+                        }
+                        ObsidianTextAction(
+                            text = if (isIdLang) "Periksa" else "Check",
+                            onClick = { AppUpdateManager.checkForUpdates(context, force = true) }
+                        )
+                    }
+                }
+                is UpdateState.Checking -> {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 10.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = if (isIdLang) "Memeriksa GitHub Releases..." else "Checking GitHub Releases...",
+                            color = ObsidianColors.MutedSilver,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
+                }
+                is UpdateState.UpdateAvailable -> {
+                    val rel = updateState.release
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(end = 10.dp),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Text(
+                                    text = if (isIdLang) "Pembaruan tersedia · ${rel.tag}" else "Update available · ${rel.tag}",
+                                    color = ObsidianColors.EmeraldNominal,
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                if (rel.releaseNotes.isNotBlank()) {
+                                    Text(
+                                        text = rel.releaseNotes,
+                                        color = ObsidianColors.MutedSilver,
+                                        fontSize = 10.5.sp,
+                                        lineHeight = 14.sp,
+                                        maxLines = 4,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                            ObsidianTextAction(
+                                text = if (isIdLang) "Unduh & Install" else "Download & Install",
+                                color = ObsidianColors.CobaltAccent,
+                                onClick = { AppUpdateManager.downloadAndInstall(context, rel) }
+                            )
+                        }
+                    }
+                }
+                is UpdateState.Downloading -> {
+                    val dlMb = String.format(Locale.US, "%.1f", updateState.downloadedBytes / (1024f * 1024f))
+                    val progressText = if (updateState.totalBytes > 0L) {
+                        val totMb = String.format(Locale.US, "%.1f", updateState.totalBytes / (1024f * 1024f))
+                        val pct = ((updateState.downloadedBytes * 100L) / updateState.totalBytes).coerceIn(0L, 100L)
+                        "$dlMb / $totMb MB · $pct%"
+                    } else {
+                        "$dlMb MB"
+                    }
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(end = 10.dp),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Text(
+                                    text = if (isIdLang) "Mengunduh ${updateState.release.tag}..." else "Downloading ${updateState.release.tag}...",
+                                    color = ObsidianColors.PureSilver,
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.Medium
+                                )
+                                Text(
+                                    text = progressText,
+                                    color = ObsidianColors.DimSilver,
+                                    fontSize = 10.sp
+                                )
+                            }
+                            ObsidianTextAction(
+                                text = if (isIdLang) "Batal" else "Cancel",
+                                color = ObsidianColors.CrimsonAlert,
+                                onClick = { AppUpdateManager.cancelDownload() }
+                            )
+                        }
+                        if (updateState.totalBytes > 0L) {
+                            LinearProgressIndicator(
+                                progress = {
+                                    (updateState.downloadedBytes.toFloat() / updateState.totalBytes.toFloat()).coerceIn(0f, 1f)
+                                },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(4.dp)
+                                    .clip(RoundedCornerShape(2.dp)),
+                                color = ObsidianColors.CobaltAccent,
+                                trackColor = Color(0xFF1F2430)
+                            )
+                        } else {
+                            LinearProgressIndicator(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(4.dp)
+                                    .clip(RoundedCornerShape(2.dp)),
+                                color = ObsidianColors.CobaltAccent,
+                                trackColor = Color(0xFF1F2430)
+                            )
+                        }
+                    }
+                }
+                is UpdateState.ReadyToInstall -> {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 10.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(end = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text(
+                                text = if (isIdLang) "Siap dipasang · ${updateState.release.tag}" else "Ready to install · ${updateState.release.tag}",
+                                color = ObsidianColors.EmeraldNominal,
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = if (isIdLang) "Ketuk Install untuk memperbarui tanpa menghapus data" else "Tap Install to update without losing data",
+                                color = ObsidianColors.MutedSilver,
+                                fontSize = 10.sp
+                            )
+                        }
+                        ObsidianTextAction(
+                            text = if (isIdLang) "Install Sekarang" else "Install now",
+                            color = ObsidianColors.EmeraldNominal,
+                            onClick = { AppUpdateManager.triggerInstall(context, updateState.apkFile) }
+                        )
+                    }
+                }
+                is UpdateState.Error -> {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 10.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = if (isIdLang) updateState.messageId else updateState.messageEn,
+                            color = ObsidianColors.AmberCaution,
+                            fontSize = 10.5.sp,
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(end = 10.dp)
+                        )
+                        ObsidianTextAction(
+                            text = if (isIdLang) "Coba lagi" else "Retry",
+                            onClick = { AppUpdateManager.checkForUpdates(context, force = true) }
+                        )
+                    }
+                }
+            }
+        }
+    }
 
     SettingsSectionGroup(title = if (isIdLang) "KESEHATAN PERANGKAT" else "DEVICE HEALTH") {
         SettingsInsetCard {
