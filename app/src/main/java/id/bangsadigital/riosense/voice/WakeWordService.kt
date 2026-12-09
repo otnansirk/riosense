@@ -24,6 +24,8 @@ import id.bangsadigital.riosense.MainActivity
 import id.bangsadigital.riosense.R
 import id.bangsadigital.riosense.launcher.CallBridge
 import id.bangsadigital.riosense.launcher.CallPhase
+import id.bangsadigital.riosense.launcher.ExternalProjectionGuard
+import id.bangsadigital.riosense.launcher.ForegroundAppTracker
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -42,6 +44,10 @@ object WakeWordSignals {
     /** Emits each time "Hey Rio" is heard. */
     private val _detected = MutableSharedFlow<Long>(extraBufferCapacity = 1)
     val detected: SharedFlow<Long> = _detected.asSharedFlow()
+
+    /** Emits when enrollment is started without RECORD_AUDIO permission even if wake word is already enabled. */
+    private val _permissionNeeded = MutableSharedFlow<Long>(extraBufferCapacity = 1)
+    val permissionNeeded: SharedFlow<Long> = _permissionNeeded.asSharedFlow()
 
     /** RioSense itself is using the mic / speaking (voice command, spoken reply): release the mic. */
     @Volatile
@@ -85,6 +91,9 @@ object WakeWordSignals {
         // Re-recording buffers new samples in memory until all 3 pass, so cancelling keeps the existing voice untouched
         val id = voice ?: WakeTemplateMatcher.nextVoiceId(context)
         _enrollment.value = Enrollment(voice = id, captured = 0)
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            _permissionNeeded.tryEmit(System.currentTimeMillis())
+        }
         if (_enabled.value) WakeWordService.start(context) else setEnabled(context, true)
     }
 
@@ -182,6 +191,7 @@ class WakeWordService : Service() {
     }
 
     @Volatile private var running = false
+    @Volatile private var lastFgCheckMs = 0L
     private var worker: Thread? = null
     private var aec: AcousticEchoCanceler? = null
     private var ns: NoiseSuppressor? = null
@@ -244,6 +254,14 @@ class WakeWordService : Service() {
 
     /** Why listening is paused right now (null = listen). Mic belongs to someone else / RioSense itself. */
     private fun pauseReason(audioManager: AudioManager, ownSessionId: Int): String? {
+        if (ExternalProjectionGuard.active.value) return "externalProjection"
+        val nowMs = SystemClock.elapsedRealtime()
+        if (nowMs - lastFgCheckMs >= 2_000L) {
+            lastFgCheckMs = nowMs
+            val fg = ForegroundAppTracker.currentForegroundPackage(this)
+            ExternalProjectionGuard.syncFromForeground(fg)
+            if (ExternalProjectionGuard.active.value) return "externalProjection"
+        }
         if (WakeWordSignals.pausedByRioSense) return "rioSenseVoice"
         if (CallBridge.state.value.phase != CallPhase.NONE) return "call"
         val mode = audioManager.mode
@@ -277,6 +295,9 @@ class WakeWordService : Service() {
         var readErrors = 0
         var lastReason: String? = "init"
         var recorder: AudioRecord? = null
+        var recorderForEnrollment = false
+        var silentEnrollChunks = 0
+        var preferMicSource = false
         val shorts = ShortArray(CHUNK_SAMPLES)
         var heard: ShortArray? = null
         val segmenter = UtteranceSegmenter { heard = it }
@@ -301,11 +322,17 @@ class WakeWordService : Service() {
             while (running) {
                 val enrollment = WakeWordSignals.enrollment.value?.takeIf { !it.done }
                 val enrolling = enrollment != null
+                if (templatesVersion != WakeWordSignals.templatesVersion) {
+                    templatesVersion = WakeWordSignals.templatesVersion
+                    voiceGroups = WakeTemplateMatcher.loadVoiceTemplates(this)
+                }
                 if (enrolling && (!wasEnrolling || enrollment!!.voice != enrollVoice)) {
                     enrollVoice = enrollment!!.voice
                     enrolled = ArrayList()
                     enrolledPcm = ArrayList()
                     heard = null
+                    silentEnrollChunks = 0
+                    preferMicSource = false
                     segmenter.reset(resetNoiseFloor = true)
                     streamBuf.clear()
                     chunksSinceStreamCheck = 0
@@ -313,10 +340,25 @@ class WakeWordService : Service() {
                     log("enroll started voice=$enrollVoice")
                 } else if (!enrolling) {
                     enrollVoice = -1
+                    silentEnrollChunks = 0
+                    preferMicSource = false
                     if (enrolled.isNotEmpty()) enrolled.clear()
                     if (enrolledPcm.isNotEmpty()) enrolledPcm.clear()
                 }
                 wasEnrolling = enrolling
+                if (!enrolling && voiceGroups.isEmpty()) {
+                    if (lastReason != "noTemplates") {
+                        log("paused: noTemplates")
+                        lastReason = "noTemplates"
+                    }
+                    releaseRecorder(recorder)
+                    recorder = null
+                    streamBuf.clear()
+                    chunksSinceStreamCheck = 0
+                    recentActiveChunks = 0
+                    Thread.sleep(400)
+                    continue
+                }
                 val ownSession = recorder?.audioSessionId ?: -1
                 val reason = if (enrolling) null else pauseReason(audioManager, ownSession)
                 if (reason != lastReason) {
@@ -334,8 +376,14 @@ class WakeWordService : Service() {
                     Thread.sleep(400)
                     continue
                 }
+                if (recorder != null && recorderForEnrollment != enrolling) {
+                    releaseRecorder(recorder)
+                    recorder = null
+                }
                 if (recorder == null) {
-                    recorder = openRecorder() ?: run { log("mic open failed"); Thread.sleep(1_000); null } ?: continue
+                    recorder = openRecorder(forEnrollment = enrolling, preferMicSource = preferMicSource)
+                        ?: run { log("mic open failed"); Thread.sleep(1_000); null } ?: continue
+                    recorderForEnrollment = enrolling
                     segmenter.reset(resetNoiseFloor = enrolling)
                     streamBuf.clear()
                     chunksSinceStreamCheck = 0
@@ -354,16 +402,33 @@ class WakeWordService : Service() {
                     continue
                 }
                 readErrors = 0
-                segmenter.accept(shorts, read, minThreshold = if (enrolling) 700 else 1_300)
                 if (enrolling) {
+                    segmenter.accept(
+                        shorts,
+                        read,
+                        minThreshold = 220,
+                        noiseRatio = 1.65f,
+                        minFrames = 12,
+                        endQuietFrames = 10,
+                        blendRawHalf = true
+                    )
                     var peak = 0
                     for (i in 0 until read) peak = maxOf(peak, kotlin.math.abs(shorts[i].toInt()))
-                    WakeWordSignals.setMicLevel((peak / 6_000f).coerceIn(0f, 1f))
-                } else {
-                    if (templatesVersion != WakeWordSignals.templatesVersion) {
-                        templatesVersion = WakeWordSignals.templatesVersion
-                        voiceGroups = WakeTemplateMatcher.loadVoiceTemplates(this)
+                    if (peak < 40 && !preferMicSource) {
+                        if (++silentEnrollChunks >= 15) {
+                            silentEnrollChunks = 0
+                            preferMicSource = true
+                            log("enroll silent input detected, reopening recorder with MIC source")
+                            releaseRecorder(recorder)
+                            recorder = null
+                            continue
+                        }
+                    } else {
+                        silentEnrollChunks = 0
                     }
+                    WakeWordSignals.setMicLevel((peak / 3_500f).coerceIn(0f, 1f))
+                } else {
+                    segmenter.accept(shorts, read, minThreshold = 1_300)
                     if (voiceGroups.isNotEmpty()) {
                         val hpPeak = streamBuf.push(shorts, read)
                         if (hpPeak > 450) recentActiveChunks = 5 else if (recentActiveChunks > 0) recentActiveChunks--
@@ -394,7 +459,8 @@ class WakeWordService : Service() {
                     val capturedCount = enrolled.size
                     if (capturedCount >= WakeTemplateMatcher.SAMPLES_NEEDED) {
                         enrolledPcm.forEachIndexed { idx, pcm ->
-                            WakeTemplateMatcher.save(this, enrollVoice, idx, pcm)
+                            val normalizedPcm = normalizeQuietPcm(pcm)
+                            WakeTemplateMatcher.save(this, enrollVoice, idx, normalizedPcm)
                         }
                         enrolled.clear()
                         enrolledPcm.clear()
@@ -477,35 +543,70 @@ class WakeWordService : Service() {
         }
     }
 
-    private fun openRecorder(): AudioRecord? = runCatching {
+    private fun normalizeQuietPcm(raw: ShortArray): ShortArray {
+        if (raw.isEmpty()) return raw
+        val peak = raw.maxOf { kotlin.math.abs(it.toInt()).coerceAtMost(Short.MAX_VALUE.toInt()) }
+        if (peak !in 1..10_000) return raw
+        val gain = minOf(18_000f / peak, 4.0f)
+        return ShortArray(raw.size) { i ->
+            (raw[i] * gain).toInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
+        }
+    }
+
+    private fun openRecorder(forEnrollment: Boolean, preferMicSource: Boolean): AudioRecord? = runCatching {
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             return@runCatching null
         }
         val minBuf = AudioRecord.getMinBufferSize(SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
-        val rec = AudioRecord(
-            MediaRecorder.AudioSource.VOICE_RECOGNITION,
-            SAMPLE_RATE,
-            AudioFormat.CHANNEL_IN_MONO,
-            AudioFormat.ENCODING_PCM_16BIT,
-            maxOf(minBuf, CHUNK_SAMPLES * 4)
-        )
-        if (rec.state != AudioRecord.STATE_INITIALIZED) {
-            rec.release()
-            return@runCatching null
+        val sources = if (forEnrollment || preferMicSource) {
+            listOf(
+                MediaRecorder.AudioSource.MIC,
+                MediaRecorder.AudioSource.VOICE_RECOGNITION,
+                MediaRecorder.AudioSource.DEFAULT
+            )
+        } else {
+            listOf(
+                MediaRecorder.AudioSource.VOICE_RECOGNITION,
+                MediaRecorder.AudioSource.MIC,
+                MediaRecorder.AudioSource.DEFAULT
+            )
         }
-        val sessionId = rec.audioSessionId
-        aec = if (runCatching { AcousticEchoCanceler.isAvailable() }.getOrDefault(false)) {
-            runCatching {
-                AcousticEchoCanceler.create(sessionId)?.apply { enabled = true }
+        var rec: AudioRecord? = null
+        var chosenSource = -1
+        for (source in sources) {
+            val candidate = runCatching {
+                AudioRecord(
+                    source,
+                    SAMPLE_RATE,
+                    AudioFormat.CHANNEL_IN_MONO,
+                    AudioFormat.ENCODING_PCM_16BIT,
+                    maxOf(minBuf, CHUNK_SAMPLES * 4)
+                )
             }.getOrNull()
-        } else null
-        ns = if (runCatching { NoiseSuppressor.isAvailable() }.getOrDefault(false)) {
-            runCatching {
-                NoiseSuppressor.create(sessionId)?.apply { enabled = true }
-            }.getOrNull()
-        } else null
-        log("mic opened session=$sessionId aec=${aec != null} ns=${ns != null}")
-        rec.startRecording()
-        rec
+            if (candidate != null && candidate.state == AudioRecord.STATE_INITIALIZED) {
+                rec = candidate
+                chosenSource = source
+                break
+            } else {
+                runCatching { candidate?.release() }
+            }
+        }
+        val activeRec = rec ?: return@runCatching null
+        val sessionId = activeRec.audioSessionId
+        if (!forEnrollment) {
+            aec = if (runCatching { AcousticEchoCanceler.isAvailable() }.getOrDefault(false)) {
+                runCatching {
+                    AcousticEchoCanceler.create(sessionId)?.apply { enabled = true }
+                }.getOrNull()
+            } else null
+            ns = if (runCatching { NoiseSuppressor.isAvailable() }.getOrDefault(false)) {
+                runCatching {
+                    NoiseSuppressor.create(sessionId)?.apply { enabled = true }
+                }.getOrNull()
+            } else null
+        }
+        log("mic opened source=$chosenSource enroll=$forEnrollment session=$sessionId aec=${aec != null} ns=${ns != null}")
+        activeRec.startRecording()
+        activeRec
     }.getOrNull()
 }

@@ -40,6 +40,7 @@ class UsbSerialPort private constructor(
         private const val VENDOR_FTDI = 0x0403
         private const val VENDOR_CP210X = 0x10C4
         private const val VENDOR_PL2303 = 0x067B
+        private const val VENDOR_MICROCHIP = 0x04D8
 
         private val CH340_PIDS = setOf(0x7523, 0x7522, 0x5523, 0x5512)
         private val FTDI_PIDS = setOf(0x6001, 0x6010, 0x6011, 0x6014, 0x6015)
@@ -52,17 +53,14 @@ class UsbSerialPort private constructor(
                 VENDOR_FTDI -> if (device.productId in FTDI_PIDS || findBulkDataEndpoints(device) != null) UsbChipType.FTDI else null
                 VENDOR_CP210X -> if (device.productId in CP210X_PIDS || findBulkDataEndpoints(device) != null) UsbChipType.CP210X else null
                 VENDOR_PL2303 -> if (device.productId in PL2303_PIDS || findBulkDataEndpoints(device) != null) UsbChipType.PL2303 else null
-                else -> {
+                VENDOR_MICROCHIP -> {
                     val hasCdcInterface = (0 until device.interfaceCount).any { idx ->
                         val cls = device.getInterface(idx).interfaceClass
                         cls == UsbConstants.USB_CLASS_COMM || cls == UsbConstants.USB_CLASS_CDC_DATA
                     }
-                    if (hasCdcInterface && findBulkDataEndpoints(device) != null) {
-                        UsbChipType.CDC_ACM
-                    } else {
-                        null
-                    }
+                    if (hasCdcInterface && findBulkDataEndpoints(device) != null) UsbChipType.CDC_ACM else null
                 }
+                else -> null
             }
         }
 

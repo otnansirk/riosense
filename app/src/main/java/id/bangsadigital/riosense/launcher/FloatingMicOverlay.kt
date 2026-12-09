@@ -20,6 +20,7 @@ import android.view.WindowManager
 import android.view.animation.DecelerateInterpolator
 import id.bangsadigital.riosense.MainActivity
 import id.bangsadigital.riosense.ui.components.IslandSignals
+import id.bangsadigital.riosense.ui.theme.computeHeadUnitUiScale
 import kotlin.math.hypot
 import kotlin.math.roundToInt
 
@@ -39,7 +40,7 @@ class FloatingMicOverlay(
         const val DEFAULT_Y_FRACTION = 0.58f
     }
 
-    private val density = context.resources.displayMetrics.density
+    private val density = context.resources.displayMetrics.density * computeHeadUnitUiScale(context)
     private val buttonSizePx = (52f * density).roundToInt()
     private val edgeMarginPx = (12f * density).roundToInt()
 
@@ -153,7 +154,7 @@ class FloatingMicOverlay(
 
     private inner class FloatingMicCanvasView(context: Context) : View(context) {
         private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop.toFloat()
-        private val dp = resources.displayMetrics.density
+        private val dp = resources.displayMetrics.density * computeHeadUnitUiScale(context)
 
         private val outerRadius = 15f * dp
         private val innerInset = 7f * dp

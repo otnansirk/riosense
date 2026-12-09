@@ -63,6 +63,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.ColorMatrix
@@ -520,6 +521,13 @@ fun KiaRioInteractiveStage(
             modifier = Modifier
                 .fillMaxSize()
                 .offset(y = (-12).dp)
+                .then(
+                    if (activePanelsCount < 2) {
+                        Modifier.graphicsLayer { scaleX = 1.08f; scaleY = 1.08f }
+                    } else {
+                        Modifier
+                    }
+                )
         ) {
         when {
             // CASE 1: Multiple Panels Open Simultaneously (Left + Right doors or Doors + Tailgate)
@@ -653,7 +661,6 @@ fun KiaRioInteractiveStage(
                         colorFilter = paintColorFilter,
                         modifier = Modifier
                             .fillMaxSize()
-                            .padding(vertical = 6.dp)
                     )
                 }
             }
@@ -670,7 +677,6 @@ fun KiaRioInteractiveStage(
                         colorFilter = paintColorFilter,
                         modifier = Modifier
                             .fillMaxSize()
-                            .padding(vertical = 6.dp)
                     )
                 }
             }
@@ -687,7 +693,6 @@ fun KiaRioInteractiveStage(
                         colorFilter = paintColorFilter,
                         modifier = Modifier
                             .fillMaxSize()
-                            .padding(vertical = 6.dp)
                     )
                 }
             }
@@ -716,7 +721,6 @@ fun KiaRioInteractiveStage(
                         colorFilter = paintColorFilter,
                         modifier = Modifier
                             .fillMaxSize()
-                            .padding(vertical = 6.dp)
                     )
                 }
 
@@ -727,7 +731,6 @@ fun KiaRioInteractiveStage(
                     Canvas(
                         modifier = Modifier
                             .fillMaxSize()
-                            .padding(vertical = 6.dp)
                     ) {
                         drawExteriorLightsOverlay(
                             isFrontView = isFrontView,

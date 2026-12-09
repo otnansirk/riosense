@@ -54,6 +54,7 @@ import id.bangsadigital.riosense.model.LauncherSettings
 import id.bangsadigital.riosense.model.VehicleTelemetry
 import id.bangsadigital.riosense.model.VoiceButtonStyle
 import id.bangsadigital.riosense.ui.components.IslandSignals
+import id.bangsadigital.riosense.ui.theme.computeHeadUnitUiScale
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -132,7 +133,10 @@ class GlobalDockOverlayService : Service() {
         floatingMicJob = serviceScope.launch {
             launch {
                 IslandSignals.voiceButtonStyle.collect { style ->
-                    if (style == VoiceButtonStyle.FLOATING && Settings.canDrawOverlays(this@GlobalDockOverlayService)) {
+                    if (!ExternalProjectionGuard.active.value &&
+                        style == VoiceButtonStyle.FLOATING &&
+                        Settings.canDrawOverlays(this@GlobalDockOverlayService)
+                    ) {
                         floatingMicOverlay?.attach()
                     } else {
                         floatingMicOverlay?.detach()
@@ -142,6 +146,23 @@ class GlobalDockOverlayService : Service() {
             launch {
                 IslandSignals.voice.collect { state ->
                     floatingMicOverlay?.setListening(state.isListening)
+                }
+            }
+        }
+        projectionGuardJob = serviceScope.launch {
+            ExternalProjectionGuard.active.collect { projectionActive ->
+                if (projectionActive) {
+                    clearAllOverlays()
+                    dynamicIsland?.detach()
+                    floatingMicOverlay?.detach()
+                } else {
+                    rebuildOverlays()
+                    dynamicIsland?.attach(islandTopOffsetPx())
+                    if (IslandSignals.voiceButtonStyle.value == VoiceButtonStyle.FLOATING &&
+                        Settings.canDrawOverlays(this@GlobalDockOverlayService)
+                    ) {
+                        floatingMicOverlay?.attach()
+                    }
                 }
             }
         }
@@ -159,10 +180,13 @@ class GlobalDockOverlayService : Service() {
     private val serviceScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Main)
     private var iconStyleJob: kotlinx.coroutines.Job? = null
     private var floatingMicJob: kotlinx.coroutines.Job? = null
+    private var projectionGuardJob: kotlinx.coroutines.Job? = null
+
+    private fun scaledDensity(): Float = resources.displayMetrics.density * computeHeadUnitUiScale(this)
 
     /** Keeps the island clear of an always-visible dock pinned to the top edge. */
     private fun islandTopOffsetPx(): Int {
-        val density = resources.displayMetrics.density
+        val density = scaledDensity()
         val dockOnTop = currentSettings.dockEnabled &&
             currentSettings.dockDisplayMode == DockDisplayMode.ALWAYS_VISIBLE &&
             currentSettings.dockPosition == DockPosition.TOP
@@ -209,6 +233,13 @@ class GlobalDockOverlayService : Service() {
             if (!unchanged) rebuildOverlays()
         }
 
+        if (ExternalProjectionGuard.active.value) {
+            clearAllOverlays()
+            dynamicIsland?.detach()
+            floatingMicOverlay?.detach()
+            return START_STICKY
+        }
+
         dynamicIsland?.attach(islandTopOffsetPx())
         return START_STICKY
     }
@@ -227,6 +258,8 @@ class GlobalDockOverlayService : Service() {
         dynamicIsland = null
         floatingMicJob?.cancel()
         floatingMicJob = null
+        projectionGuardJob?.cancel()
+        projectionGuardJob = null
         floatingMicOverlay?.detach()
         floatingMicOverlay = null
         iconStyleJob?.cancel()
@@ -315,7 +348,7 @@ class GlobalDockOverlayService : Service() {
         clearAllOverlays()
         builtForSettings = currentSettings
 
-        if (!currentSettings.dockEnabled || !Settings.canDrawOverlays(this)) return
+        if (ExternalProjectionGuard.active.value || !currentSettings.dockEnabled || !Settings.canDrawOverlays(this)) return
 
         when (currentSettings.dockDisplayMode) {
             DockDisplayMode.ALWAYS_VISIBLE -> {
@@ -502,7 +535,7 @@ class GlobalDockOverlayService : Service() {
 
     private fun buildDockPillView(position: DockPosition, autoHideOnAction: Boolean): View {
         val isHorizontal = position == DockPosition.BOTTOM || position == DockPosition.TOP
-        val density = resources.displayMetrics.density
+        val density = scaledDensity()
         val dockSize = currentSettings.dockSize
 
         val containerBg = GradientDrawable().apply {
@@ -766,7 +799,7 @@ class GlobalDockOverlayService : Service() {
 
             val ghostBg = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
-                cornerRadius = dockSize.tileCornerDp * resources.displayMetrics.density
+                cornerRadius = dockSize.tileCornerDp * scaledDensity()
                 setColor(0xD9161B26.toInt())
             }
             val ghost = ImageView(this).apply {
@@ -774,7 +807,7 @@ class GlobalDockOverlayService : Service() {
                 scaleType = ImageView.ScaleType.FIT_CENTER
                 background = ghostBg
                 setPadding(dp(4), dp(4), dp(4), dp(4))
-                elevation = 14f * resources.displayMetrics.density
+                elevation = 14f * scaledDensity()
                 scaleX = 1.16f
                 scaleY = 1.16f
             }
@@ -945,7 +978,7 @@ class GlobalDockOverlayService : Service() {
         isLast: Boolean,
         onClick: () -> Unit
     ): ImageView {
-        val density = resources.displayMetrics.density
+        val density = scaledDensity()
         val tileSizePx = dp(dockSize.tileDp)
         val spacingPx = dp(dockSize.itemSpacingDp)
         val shape = GradientDrawable().apply {
@@ -1035,5 +1068,5 @@ class GlobalDockOverlayService : Service() {
         return bmp
     }
 
-    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).roundToInt()
+    private fun dp(value: Int): Int = (value * scaledDensity()).roundToInt()
 }

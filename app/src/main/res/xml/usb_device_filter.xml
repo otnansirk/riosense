@@ -12,6 +12,4 @@
     <!-- Prolific PL2303 / PL2303HXN -->
     <usb-device vendor-id="1659" product-id="8963" />
     <usb-device vendor-id="1659" product-id="9123" />
-    <!-- Generic USB CDC-ACM Serial -->
-    <usb-device class="2" />
 </resources>

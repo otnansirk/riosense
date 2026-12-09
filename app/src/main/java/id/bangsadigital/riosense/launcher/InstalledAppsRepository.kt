@@ -167,6 +167,7 @@ object InstalledAppsRepository {
     }.getOrDefault(false)
 
     fun launchApp(context: Context, packageName: String): Boolean {
+        ExternalProjectionGuard.onAppLaunched(packageName)
         return runCatching {
             val pm = context.packageManager
             if (packageName.contains('/')) {

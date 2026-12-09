@@ -644,7 +644,15 @@ class UtteranceSegmenter(private val onUtterance: (ShortArray) -> Unit) {
         if (resetNoiseFloor) noiseFloor = 300f
     }
 
-    fun accept(data: ShortArray, n: Int, minThreshold: Int = MIN_THRESHOLD) {
+    fun accept(
+        data: ShortArray,
+        n: Int,
+        minThreshold: Int = MIN_THRESHOLD,
+        noiseRatio: Float = 2.1f,
+        minFrames: Int = MIN_FRAMES,
+        endQuietFrames: Int = END_QUIET_FRAMES,
+        blendRawHalf: Boolean = false
+    ) {
         for (i in 0 until n) {
             val s = data[i]
             history[(written % HISTORY).toInt()] = s
@@ -653,10 +661,15 @@ class UtteranceSegmenter(private val onUtterance: (ShortArray) -> Unit) {
             val hp = 0.90f * (hpState + raw - hpPrevIn)
             hpState = hp
             hpPrevIn = raw
-            val a = kotlin.math.abs(hp.roundToInt())
+            val hpAbs = kotlin.math.abs(hp.roundToInt())
+            val a = if (blendRawHalf) {
+                maxOf(hpAbs, kotlin.math.abs(s.toInt()) / 2)
+            } else {
+                hpAbs
+            }
             if (a > framePeak) framePeak = a
             if (++frameFill == FRAME) {
-                onFrame(framePeak, minThreshold)
+                onFrame(framePeak, minThreshold, noiseRatio, minFrames, endQuietFrames)
                 frameIndex++
                 frameFill = 0
                 framePeak = 0
@@ -664,8 +677,14 @@ class UtteranceSegmenter(private val onUtterance: (ShortArray) -> Unit) {
         }
     }
 
-    private fun onFrame(peak: Int, minThreshold: Int) {
-        val threshold = maxOf(minThreshold.toFloat(), noiseFloor * 2.1f)
+    private fun onFrame(
+        peak: Int,
+        minThreshold: Int,
+        noiseRatio: Float,
+        minFrames: Int,
+        endQuietFrames: Int
+    ) {
+        val threshold = maxOf(minThreshold.toFloat(), noiseFloor * noiseRatio)
         val loud = peak > threshold
         if (!loud && speechStart < 0) noiseFloor = noiseFloor * 0.97f + peak * 0.03f
         if (loud) {
@@ -680,9 +699,9 @@ class UtteranceSegmenter(private val onUtterance: (ShortArray) -> Unit) {
             return
         }
         if (speechStart < 0) return
-        if (++quiet > END_QUIET_FRAMES) {
+        if (++quiet > endQuietFrames) {
             val frames = lastLoud - speechStart + 1
-            if (frames in MIN_FRAMES..MAX_FRAMES) {
+            if (frames in minFrames..MAX_FRAMES) {
                 val from = maxOf(speechStart * FRAME - PAD, written - HISTORY)
                 val to = minOf((lastLoud + 1) * FRAME + PAD, written)
                 onUtterance(ShortArray((to - from).toInt()) { history[((from + it) % HISTORY).toInt()] })

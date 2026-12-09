@@ -257,11 +257,16 @@ object MediaSessionBridge {
         return Bitmap.createScaledBitmap(src, dstW, dstH, true)
     }
 
+    private fun isExternalMusicPlaying(context: Context): Boolean {
+        val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return false
+        return runCatching { am.isMusicActive }.getOrDefault(false)
+    }
+
     fun togglePlayPause(context: Context) {
         val ctrl = boundController
-        if (ctrl != null) {
-            val isPlaying = ctrl.playbackState?.state == PlaybackState.STATE_PLAYING
-            if (isPlaying) ctrl.transportControls.pause() else ctrl.transportControls.play()
+        val isCtrlPlaying = ctrl?.playbackState?.state == PlaybackState.STATE_PLAYING
+        if (ctrl != null && (isCtrlPlaying || !isExternalMusicPlaying(context))) {
+            if (isCtrlPlaying) ctrl.transportControls.pause() else ctrl.transportControls.play()
         } else {
             dispatchMediaKey(context, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)
         }
@@ -277,7 +282,8 @@ object MediaSessionBridge {
                 active
             }
         }
-        if (targets.isNotEmpty()) {
+        val hasPlayingCtrl = targets.any { it.playbackState?.state == PlaybackState.STATE_PLAYING }
+        if (targets.isNotEmpty() && (hasPlayingCtrl || !isExternalMusicPlaying(context))) {
             targets.forEach { ctrl ->
                 runCatching { ctrl.transportControls.pause() }
             }
@@ -297,7 +303,8 @@ object MediaSessionBridge {
 
     fun skipNext(context: Context) {
         val ctrl = boundController
-        if (ctrl != null) {
+        val isCtrlPlaying = ctrl?.playbackState?.state == PlaybackState.STATE_PLAYING
+        if (ctrl != null && (isCtrlPlaying || !isExternalMusicPlaying(context))) {
             ctrl.transportControls.skipToNext()
         } else {
             dispatchMediaKey(context, KeyEvent.KEYCODE_MEDIA_NEXT)
@@ -306,7 +313,8 @@ object MediaSessionBridge {
 
     fun skipPrevious(context: Context) {
         val ctrl = boundController
-        if (ctrl != null) {
+        val isCtrlPlaying = ctrl?.playbackState?.state == PlaybackState.STATE_PLAYING
+        if (ctrl != null && (isCtrlPlaying || !isExternalMusicPlaying(context))) {
             ctrl.transportControls.skipToPrevious()
         } else {
             dispatchMediaKey(context, KeyEvent.KEYCODE_MEDIA_PREVIOUS)

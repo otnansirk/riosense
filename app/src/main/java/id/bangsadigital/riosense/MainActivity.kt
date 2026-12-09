@@ -24,10 +24,15 @@ import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.util.Rational
+import android.view.View
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.ui.platform.LocalDensity
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -45,6 +50,7 @@ import id.bangsadigital.riosense.data.RioSenseCacheManager
 import id.bangsadigital.riosense.data.TripGpsTracker
 import id.bangsadigital.riosense.data.TripTrackingService
 import id.bangsadigital.riosense.data.VehicleRepository
+import id.bangsadigital.riosense.launcher.ExternalProjectionGuard
 import id.bangsadigital.riosense.launcher.GlobalDockOverlayService
 import id.bangsadigital.riosense.launcher.InstalledAppsRepository
 import id.bangsadigital.riosense.launcher.RioSenseVisibility
@@ -59,6 +65,7 @@ import id.bangsadigital.riosense.ui.components.ControlsTab
 import id.bangsadigital.riosense.ui.i18n.AppLanguage
 import id.bangsadigital.riosense.ui.i18n.LocalAppLanguage
 import id.bangsadigital.riosense.ui.theme.RioSenseObsidianTheme
+import id.bangsadigital.riosense.ui.theme.rememberHeadUnitScaledDensity
 import id.bangsadigital.riosense.usb.UsbHardwareManager
 import id.bangsadigital.riosense.voice.SemanticNluEngine
 import id.bangsadigital.riosense.voice.VoiceActionExecutor
@@ -227,6 +234,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        applyImmersiveSystemBars()
         SplashPolicy.init(applicationContext)
         // Cold start: skip right after a full HU boot (the HU's own boot logo was just shown -> no double logo)
         if (savedInstanceState == null && SplashPolicy.enabled.value &&
@@ -334,6 +342,13 @@ class MainActivity : ComponentActivity() {
                     PackageManager.PERMISSION_GRANTED
                 if (hasMic) WakeWordService.start(applicationContext)
                 else wakeWordMicPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+            }
+        }
+        lifecycleScope.launch {
+            WakeWordSignals.permissionNeeded.collect {
+                val hasMic = ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.RECORD_AUDIO) ==
+                    PackageManager.PERMISSION_GRANTED
+                if (!hasMic) wakeWordMicPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
             }
         }
         IslandSignals.onToggleVoice = { handleMicToggle() }
@@ -471,7 +486,11 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-            CompositionLocalProvider(LocalAppLanguage provides appLanguage) {
+            val scaledDensity = rememberHeadUnitScaledDensity()
+            CompositionLocalProvider(
+                LocalDensity provides scaledDensity,
+                LocalAppLanguage provides appLanguage
+            ) {
                 RioSenseObsidianTheme {
                     Box(modifier = Modifier.fillMaxSize()) {
                         RioSenseDashboardScreen(
@@ -519,6 +538,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        if (!isInPip) applyImmersiveSystemBars()
         // A mic foreground service may only be started while RioSense is in front
         WakeWordService.start(applicationContext)
         val prevLoc = hasLocationPermission
@@ -559,8 +579,32 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus && !isInPip) applyImmersiveSystemBars()
+    }
+
+    private fun applyImmersiveSystemBars() {
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        val controller = WindowInsetsControllerCompat(window, window.decorView)
+        controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        controller.hide(WindowInsetsCompat.Type.systemBars())
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+            @Suppress("DEPRECATION")
+            window.decorView.systemUiVisibility = (
+                View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or
+                    View.SYSTEM_UI_FLAG_FULLSCREEN or
+                    View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
+                    View.SYSTEM_UI_FLAG_LAYOUT_STABLE or
+                    View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION or
+                    View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                )
+        }
+    }
+
     override fun onStart() {
         super.onStart()
+        ExternalProjectionGuard.onRioSenseVisible()
         RioSenseVisibility.set(true)
         val t = vehicleRepository.telemetry.value
         val needsBg = t.tripRecordingEnabled || (!t.obdConnected && vehicleRepository.maintenance.value.odometerSynced)

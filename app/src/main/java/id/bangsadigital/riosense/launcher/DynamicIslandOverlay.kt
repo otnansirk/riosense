@@ -11,6 +11,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.foundation.layout.padding
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.lifecycle.Lifecycle
@@ -29,6 +30,7 @@ import id.bangsadigital.riosense.ui.components.DynamicIsland
 import id.bangsadigital.riosense.ui.components.IslandSignals
 import id.bangsadigital.riosense.ui.i18n.LocalAppLanguage
 import id.bangsadigital.riosense.ui.theme.RioSenseObsidianTheme
+import id.bangsadigital.riosense.ui.theme.rememberHeadUnitScaledDensity
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -69,12 +71,17 @@ class DynamicIslandOverlay(
             setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnDetachedFromWindow)
             setContent {
                 val rioSenseVisible by RioSenseVisibility.isVisible.collectAsState()
+                val projectionActive by ExternalProjectionGuard.active.collectAsState()
                 val language by IslandSignals.language.collectAsState()
-                CompositionLocalProvider(LocalAppLanguage provides language) {
+                val scaledDensity = rememberHeadUnitScaledDensity()
+                CompositionLocalProvider(
+                    LocalDensity provides scaledDensity,
+                    LocalAppLanguage provides language
+                ) {
                     RioSenseObsidianTheme {
                         // Padding gives the island shadow room inside the window
                         DynamicIsland(
-                            enabled = !rioSenseVisible,
+                            enabled = !rioSenseVisible && !projectionActive,
                             reserveExpandedSpace = true,
                             showServiceReminders = false, // not urgent: never on top of Maps / Spotify
                             onOpenRioSense = { openRioSenseHome() },
@@ -94,11 +101,8 @@ class DynamicIslandOverlay(
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.WRAP_CONTENT,
             type,
-            // LAYOUT_IN_SCREEN: y is measured from the very top of the screen (not below other apps'
-            // status bar), so the island sits at the same height as inside full-screen RioSense
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
