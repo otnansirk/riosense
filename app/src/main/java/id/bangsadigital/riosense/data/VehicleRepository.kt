@@ -3,6 +3,7 @@ package id.bangsadigital.riosense.data
 import android.content.Context
 import android.content.SharedPreferences
 import android.os.SystemClock
+import android.provider.Settings
 import id.bangsadigital.riosense.model.ActiveTripState
 import id.bangsadigital.riosense.model.AppDrawerBackground
 import id.bangsadigital.riosense.model.AppDrawerSlot
@@ -68,8 +69,22 @@ class VehicleRepository(context: Context? = null) {
         private const val MIN_GPS_AUTO_SAVE_KM = 0.1f
         private const val MIN_GPS_EXIT_SAVE_KM = 0.05f
         private const val GPS_SPEED_STALE_MS = 4_500L
+        private const val ACC_STATE_PREFS = "riosense_persistent_state"
+        private const val KEY_ACC_LAST_GREETING_ELAPSED_MS = "acc_last_greeting_elapsed_ms"
+        private const val KEY_ACC_LAST_GREETING_BOOT_COUNT = "acc_last_greeting_boot_count"
+        private const val KEY_ACC_LAST_OFF_ELAPSED_MS = "acc_last_off_elapsed_ms"
+        private const val KEY_ACC_OFF_SINCE_GREETING = "acc_off_since_greeting"
+        private const val MIN_ACC_OFF_CYCLE_MS = 15_000L
+        private const val ENGINE_EVENT_DEDUP_MS = 60_000L
+
+        @Volatile
+        private var lastEngineStartEventElapsedMs: Long = 0L
+
+        @Volatile
+        private var lastEngineOffEventElapsedMs: Long = 0L
     }
 
+    private val appContext: Context? = context?.applicationContext
     private val prefs: RioSensePreferences? = context?.let { RioSensePreferences(it) }
     private val idSeq = AtomicLong(1L)
     private var pollingCycleIndex = 0
@@ -160,21 +175,37 @@ class VehicleRepository(context: Context? = null) {
     private val _engineStartEventTick = MutableStateFlow(0L)
     val engineStartEventTick: StateFlow<Long> = _engineStartEventTick.asStateFlow()
 
-    private var lastEngineStartEventElapsedMs: Long = 0L
-    private var lastEngineOffEventElapsedMs: Long = 0L
     private var obdEngineWasRunning: Boolean = false
     private var obdZeroRpmStreak: Int = 0
-    private val engineEventDedupMs: Long = 45_000L
+
+    private fun readBootCount(): Int {
+        val cr = appContext?.contentResolver ?: return -1
+        return runCatching { Settings.Global.getInt(cr, Settings.Global.BOOT_COUNT, -1) }.getOrDefault(-1)
+    }
+
+    private fun markGreetingPlayedLocked(nowElapsed: Long) {
+        val ctx = appContext ?: return
+        val bootCount = readBootCount()
+        ctx.getSharedPreferences(ACC_STATE_PREFS, Context.MODE_PRIVATE).edit()
+            .putLong(KEY_ACC_LAST_GREETING_ELAPSED_MS, nowElapsed)
+            .putInt(KEY_ACC_LAST_GREETING_BOOT_COUNT, bootCount)
+            .putBoolean(KEY_ACC_OFF_SINCE_GREETING, false)
+            .putLong(KEY_ACC_LAST_OFF_ELAPSED_MS, 0L)
+            .apply()
+    }
 
     private fun emitEngineStartEvent(fromObd: Boolean) {
         if (!fromObd && (liveHardwareObdActive || _telemetry.value.obdConnected || _telemetry.value.simulatorMode)) {
             return
         }
         val elapsed = SystemClock.elapsedRealtime()
-        if (lastEngineStartEventElapsedMs > 0L && (elapsed - lastEngineStartEventElapsedMs) < engineEventDedupMs) {
-            return
+        synchronized(VehicleRepository::class.java) {
+            if (lastEngineStartEventElapsedMs > 0L && (elapsed - lastEngineStartEventElapsedMs) < ENGINE_EVENT_DEDUP_MS) {
+                return
+            }
+            lastEngineStartEventElapsedMs = elapsed
+            markGreetingPlayedLocked(elapsed)
         }
-        lastEngineStartEventElapsedMs = elapsed
         _engineStartEventTick.value = System.currentTimeMillis()
     }
 
@@ -183,18 +214,56 @@ class VehicleRepository(context: Context? = null) {
             return
         }
         val elapsed = SystemClock.elapsedRealtime()
-        if (lastEngineOffEventElapsedMs > 0L && (elapsed - lastEngineOffEventElapsedMs) < engineEventDedupMs) {
-            return
+        synchronized(VehicleRepository::class.java) {
+            if (lastEngineOffEventElapsedMs > 0L && (elapsed - lastEngineOffEventElapsedMs) < ENGINE_EVENT_DEDUP_MS) {
+                return
+            }
+            lastEngineOffEventElapsedMs = elapsed
         }
-        lastEngineOffEventElapsedMs = elapsed
         _engineOffEventTick.value = System.currentTimeMillis()
     }
 
     fun notifyHeadUnitAccOn() {
+        if (liveHardwareObdActive || _telemetry.value.obdConnected || _telemetry.value.simulatorMode) {
+            return
+        }
+        // Driving guard: never fire an Engine-ON welcome greeting while the vehicle is already moving
+        if (_telemetry.value.speedKmh >= 5) {
+            return
+        }
+        val ctx = appContext
+        if (ctx != null) {
+            val sp = ctx.getSharedPreferences(ACC_STATE_PREFS, Context.MODE_PRIVATE)
+            val nowElapsed = SystemClock.elapsedRealtime()
+            val bootCount = readBootCount()
+            val savedGreetingElapsed = sp.getLong(KEY_ACC_LAST_GREETING_ELAPSED_MS, 0L)
+            val savedBootCount = sp.getInt(KEY_ACC_LAST_GREETING_BOOT_COUNT, -1)
+            val offSinceGreeting = sp.getBoolean(KEY_ACC_OFF_SINCE_GREETING, false)
+            val savedOffElapsed = sp.getLong(KEY_ACC_LAST_OFF_ELAPSED_MS, 0L)
+            val isFreshBoot = savedGreetingElapsed <= 0L ||
+                (bootCount >= 0 && savedBootCount >= 0 && bootCount != savedBootCount) ||
+                nowElapsed < savedGreetingElapsed
+            val hadRealOffCycle = offSinceGreeting &&
+                savedOffElapsed > 0L &&
+                (nowElapsed - savedOffElapsed) >= MIN_ACC_OFF_CYCLE_MS
+            if (!isFreshBoot && !hadRealOffCycle) {
+                return
+            }
+        }
         emitEngineStartEvent(fromObd = false)
     }
 
     fun notifyHeadUnitAccOff() {
+        appContext?.getSharedPreferences(ACC_STATE_PREFS, Context.MODE_PRIVATE)?.let { sp ->
+            val alreadyOff = sp.getBoolean(KEY_ACC_OFF_SINCE_GREETING, false)
+            val offAt = sp.getLong(KEY_ACC_LAST_OFF_ELAPSED_MS, 0L)
+            if (!alreadyOff || offAt <= 0L) {
+                sp.edit()
+                    .putLong(KEY_ACC_LAST_OFF_ELAPSED_MS, SystemClock.elapsedRealtime())
+                    .putBoolean(KEY_ACC_OFF_SINCE_GREETING, true)
+                    .apply()
+            }
+        }
         finalizeActiveTripOnExit()
         emitEngineOffEvent(fromObd = false)
     }

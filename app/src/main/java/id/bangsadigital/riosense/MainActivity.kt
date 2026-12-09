@@ -128,7 +128,7 @@ class MainActivity : ComponentActivity() {
                 action == Intent.ACTION_SCREEN_OFF -> {
                     val nowElapsed = android.os.SystemClock.elapsedRealtime()
                     pendingAccOnGreetingJob?.cancel()
-                    screenOffAtMs = nowElapsed
+                    if (screenOffAtMs == 0L) screenOffAtMs = nowElapsed
                     if (::vehicleRepository.isInitialized &&
                         (nowElapsed - lastAwakeAtMs) >= MIN_AWAKE_BEFORE_SCREEN_OFF_MS
                     ) {
@@ -151,13 +151,21 @@ class MainActivity : ComponentActivity() {
                 }
                 action == Intent.ACTION_SHUTDOWN || action in HU_ACC_OFF_ACTIONS -> {
                     pendingAccOnGreetingJob?.cancel()
+                    if (screenOffAtMs == 0L) {
+                        screenOffAtMs = android.os.SystemClock.elapsedRealtime()
+                    }
                     if (::vehicleRepository.isInitialized) {
                         vehicleRepository.notifyHeadUnitAccOff()
                     }
                 }
                 action in HU_ACC_ON_ACTIONS -> {
-                    lastAwakeAtMs = android.os.SystemClock.elapsedRealtime()
-                    scheduleAccOnGreeting(1_800L)
+                    val nowElapsed = android.os.SystemClock.elapsedRealtime()
+                    val sleptMs = if (screenOffAtMs > 0L) nowElapsed - screenOffAtMs else -1L
+                    if (sleptMs < 0L || sleptMs >= MIN_ACC_SLEEP_MS) {
+                        scheduleAccOnGreeting(1_800L)
+                    }
+                    lastAwakeAtMs = nowElapsed
+                    screenOffAtMs = 0L
                 }
             }
         }
@@ -166,7 +174,7 @@ class MainActivity : ComponentActivity() {
     companion object {
         const val EXTRA_LAUNCHER_PAGE = "extra_launcher_page"
         const val EXTRA_START_VOICE = "extra_start_voice"
-        private const val MIN_ACC_SLEEP_MS = 8_000L
+        private const val MIN_ACC_SLEEP_MS = 15_000L
         private const val MIN_AWAKE_BEFORE_SCREEN_OFF_MS = 5_000L
         private val HU_ACC_ON_ACTIONS = setOf(
             "com.xyauto.broadcast.ACC_ON",

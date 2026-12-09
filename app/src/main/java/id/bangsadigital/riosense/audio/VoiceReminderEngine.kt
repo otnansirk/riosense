@@ -3,6 +3,7 @@ package id.bangsadigital.riosense.audio
 import android.content.Context
 import android.media.AudioAttributes
 import android.media.MediaPlayer
+import android.os.SystemClock
 import androidx.annotation.RawRes
 import id.bangsadigital.riosense.R
 import id.bangsadigital.riosense.model.DoorState
@@ -38,6 +39,14 @@ class VoiceReminderEngine(private val context: Context) {
     }
 
     fun playWelcomeGreeting(mode: WelcomeSoundMode, language: AppLanguage) {
+        if (mode == WelcomeSoundMode.OFF) return
+        val now = SystemClock.elapsedRealtime()
+        synchronized(VoiceReminderEngine::class.java) {
+            if (lastWelcomePlayedElapsedMs > 0L && (now - lastWelcomePlayedElapsedMs) < MIN_WELCOME_PLAY_GAP_MS) {
+                return
+            }
+            lastWelcomePlayedElapsedMs = now
+        }
         when (mode) {
             WelcomeSoundMode.OFF -> Unit
             WelcomeSoundMode.CHIME -> playRawClip(R.raw.welcome_startup_chime)
@@ -93,6 +102,11 @@ class VoiceReminderEngine(private val context: Context) {
     }
 
     companion object {
+        private const val MIN_WELCOME_PLAY_GAP_MS = 15_000L
+
+        @Volatile
+        private var lastWelcomePlayedElapsedMs: Long = 0L
+
         @RawRes
         fun selectWelcomeClipResId(hourOfDay: Int, language: AppLanguage): Int {
             return when (language) {
