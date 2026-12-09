@@ -475,47 +475,13 @@ fun KiaRioInteractiveStage(
             .padding(horizontal = 4.dp, vertical = 2.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Box(
+        BoxWithConstraints(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
-                .pointerInput(rightOpenNow, leftOpenNow, trunkOpenNow) {
-                    detectDragGestures(
-                        onDragStart = {
-                            onDragStateChanged(true)
-                            isUserDraggingTurntable = true
-                            selectedViewMode = null
-                        },
-                        onDragEnd = {
-                            onDragStateChanged(false)
-                            if (rightOpenNow || leftOpenNow || trunkOpenNow) {
-                                isUserDraggingTurntable = false
-                            }
-                        },
-                        onDragCancel = {
-                            onDragStateChanged(false)
-                        }
-                    ) { change, dragAmount ->
-                        change.consume()
-                        scope.launch {
-                            // 180 frames (2 deg/frame): ~514px drag spans a full 360° orbit
-                            turntableAnim.snapTo(turntableAnim.value + dragAmount.x * 0.35f)
-                        }
-                    }
-                }
-                .pointerInput(rightOpenNow, leftOpenNow, trunkOpenNow) {
-                    detectTapGestures(
-                        onDoubleTap = {
-                            val defaultFrame = CarViewMode.FRONT_45.targetFrame ?: 72f
-                            isUserDraggingTurntable = rightOpenNow || leftOpenNow || trunkOpenNow
-                            selectedViewMode = CarViewMode.FRONT_45
-                            scope.launch {
-                                animateTurntableTo(defaultFrame)
-                            }
-                        }
-                    )
-                }
         ) {
+        val stageMaxWidth = maxWidth
+        val stageMaxHeight = maxHeight
         // Car stage content (turntable + door/tailgate swing animations) nudged up slightly
         Box(
             modifier = Modifier
@@ -757,48 +723,96 @@ fun KiaRioInteractiveStage(
         if (telemetry.tpmsSignalAvailable) {
             // Readouts hug the car body: front pair a bit below the top, rear pair kept above the
             // showroom horizon line (which sits ~80% down this stage), instead of the stage corners.
-            BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(top = maxHeight * TPMS_TOP_INSET_FRAC, bottom = maxHeight * TPMS_BOTTOM_INSET_FRAC),
-                    verticalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Box(modifier = Modifier.fillMaxWidth()) {
-                        TpmsMinimalReadout(
-                            tire = telemetry.tpms.frontLeft,
-                            telemetry = telemetry,
-                            blinkAlpha = pulseAlpha,
-                            alignRight = false,
-                            modifier = Modifier.align(Alignment.TopStart)
-                        )
-                        TpmsMinimalReadout(
-                            tire = telemetry.tpms.frontRight,
-                            telemetry = telemetry,
-                            blinkAlpha = pulseAlpha,
-                            alignRight = true,
-                            modifier = Modifier.align(Alignment.TopEnd)
-                        )
-                    }
-                    Box(modifier = Modifier.fillMaxWidth()) {
-                        TpmsMinimalReadout(
-                            tire = telemetry.tpms.rearLeft,
-                            telemetry = telemetry,
-                            blinkAlpha = pulseAlpha,
-                            alignRight = false,
-                            modifier = Modifier.align(Alignment.BottomStart)
-                        )
-                        TpmsMinimalReadout(
-                            tire = telemetry.tpms.rearRight,
-                            telemetry = telemetry,
-                            blinkAlpha = pulseAlpha,
-                            alignRight = true,
-                            modifier = Modifier.align(Alignment.BottomEnd)
-                        )
-                    }
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(top = stageMaxHeight * TPMS_TOP_INSET_FRAC, bottom = stageMaxHeight * TPMS_BOTTOM_INSET_FRAC),
+                verticalArrangement = Arrangement.SpaceBetween
+            ) {
+                Box(modifier = Modifier.fillMaxWidth()) {
+                    TpmsMinimalReadout(
+                        tire = telemetry.tpms.frontLeft,
+                        telemetry = telemetry,
+                        blinkAlpha = pulseAlpha,
+                        alignRight = false,
+                        modifier = Modifier.align(Alignment.TopStart)
+                    )
+                    TpmsMinimalReadout(
+                        tire = telemetry.tpms.frontRight,
+                        telemetry = telemetry,
+                        blinkAlpha = pulseAlpha,
+                        alignRight = true,
+                        modifier = Modifier.align(Alignment.TopEnd)
+                    )
+                }
+                Box(modifier = Modifier.fillMaxWidth()) {
+                    TpmsMinimalReadout(
+                        tire = telemetry.tpms.rearLeft,
+                        telemetry = telemetry,
+                        blinkAlpha = pulseAlpha,
+                        alignRight = false,
+                        modifier = Modifier.align(Alignment.BottomStart)
+                    )
+                    TpmsMinimalReadout(
+                        tire = telemetry.tpms.rearRight,
+                        telemetry = telemetry,
+                        blinkAlpha = pulseAlpha,
+                        alignRight = true,
+                        modifier = Modifier.align(Alignment.BottomEnd)
+                    )
                 }
             }
         }
+
+        // Tight turntable drag & double-tap hitbox bounded strictly around the car body
+        // (below color selection/"Double-tap Reset", above horizon line/CarViewSelectionBar, aligned with PSI readouts).
+        val carDragSideInset = (stageMaxWidth * 0.11f).coerceIn(28.dp, 54.dp)
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(
+                    start = carDragSideInset,
+                    end = carDragSideInset,
+                    top = stageMaxHeight * TPMS_TOP_INSET_FRAC,
+                    bottom = stageMaxHeight * TPMS_BOTTOM_INSET_FRAC
+                )
+                .pointerInput(rightOpenNow, leftOpenNow, trunkOpenNow) {
+                    detectDragGestures(
+                        onDragStart = {
+                            onDragStateChanged(true)
+                            isUserDraggingTurntable = true
+                            selectedViewMode = null
+                        },
+                        onDragEnd = {
+                            onDragStateChanged(false)
+                            if (rightOpenNow || leftOpenNow || trunkOpenNow) {
+                                isUserDraggingTurntable = false
+                            }
+                        },
+                        onDragCancel = {
+                            onDragStateChanged(false)
+                        }
+                    ) { change, dragAmount ->
+                        change.consume()
+                        scope.launch {
+                            // 180 frames (2 deg/frame): ~514px drag spans a full 360° orbit
+                            turntableAnim.snapTo(turntableAnim.value + dragAmount.x * 0.35f)
+                        }
+                    }
+                }
+                .pointerInput(rightOpenNow, leftOpenNow, trunkOpenNow) {
+                    detectTapGestures(
+                        onDoubleTap = {
+                            val defaultFrame = CarViewMode.FRONT_45.targetFrame ?: 72f
+                            isUserDraggingTurntable = rightOpenNow || leftOpenNow || trunkOpenNow
+                            selectedViewMode = CarViewMode.FRONT_45
+                            scope.launch {
+                                animateTurntableTo(defaultFrame)
+                            }
+                        }
+                    )
+                }
+        )
         }
 
         Spacer(modifier = Modifier.height(6.dp))
