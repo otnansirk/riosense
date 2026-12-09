@@ -39,43 +39,43 @@ enum class DockSize(
     val reservedSpaceDp: Int
 ) {
     SMALL(
-        tileDp = 32,
+        tileDp = 38,
         iconInnerPadDp = 2,
-        homeGlyphDp = 17,
-        drawerGlyphDp = 15,
-        tileCornerDp = 9,
-        pillCornerDp = 15,
-        pillCrossPadDp = 4,
-        pillMainPadDp = 6,
-        itemSpacingDp = 4,
-        dividerLengthDp = 18,
-        reservedSpaceDp = 50
+        homeGlyphDp = 19,
+        drawerGlyphDp = 17,
+        tileCornerDp = 10,
+        pillCornerDp = 17,
+        pillCrossPadDp = 5,
+        pillMainPadDp = 7,
+        itemSpacingDp = 5,
+        dividerLengthDp = 20,
+        reservedSpaceDp = 58
     ),
     MEDIUM(
-        tileDp = 40,
-        iconInnerPadDp = 3,
-        homeGlyphDp = 20,
-        drawerGlyphDp = 18,
-        tileCornerDp = 11,
-        pillCornerDp = 18,
-        pillCrossPadDp = 5,
-        pillMainPadDp = 8,
-        itemSpacingDp = 5,
-        dividerLengthDp = 22,
-        reservedSpaceDp = 60
-    ),
-    LARGE(
         tileDp = 50,
-        iconInnerPadDp = 4,
-        homeGlyphDp = 25,
-        drawerGlyphDp = 23,
-        tileCornerDp = 14,
-        pillCornerDp = 22,
+        iconInnerPadDp = 3,
+        homeGlyphDp = 24,
+        drawerGlyphDp = 22,
+        tileCornerDp = 13,
+        pillCornerDp = 21,
         pillCrossPadDp = 6,
         pillMainPadDp = 10,
         itemSpacingDp = 6,
-        dividerLengthDp = 28,
-        reservedSpaceDp = 72
+        dividerLengthDp = 26,
+        reservedSpaceDp = 74
+    ),
+    LARGE(
+        tileDp = 60,
+        iconInnerPadDp = 4,
+        homeGlyphDp = 29,
+        drawerGlyphDp = 26,
+        tileCornerDp = 16,
+        pillCornerDp = 25,
+        pillCrossPadDp = 7,
+        pillMainPadDp = 12,
+        itemSpacingDp = 7,
+        dividerLengthDp = 32,
+        reservedSpaceDp = 86
     )
 }
 

@@ -215,12 +215,12 @@ fun TopBarScreenOffButton(
                 indication = null,
                 onClick = onClick
             )
-            .padding(horizontal = 5.dp, vertical = 5.dp),
+            .padding(horizontal = 7.dp, vertical = 7.dp),
         contentAlignment = Alignment.Center
     ) {
         ScreenOffVectorIcon(
             tint = ObsidianColors.MutedSilver,
-            modifier = Modifier.size(15.dp)
+            modifier = Modifier.size(19.dp)
         )
     }
 }

@@ -1150,7 +1150,7 @@ fun LauncherAppDrawerHeader(
                 Text(
                     text = "${s.allAppsTitle} ($totalAppCount)",
                     color = ObsidianColors.PureSilver,
-                    fontSize = 15.sp,
+                    fontSize = 17.sp,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -1159,7 +1159,7 @@ fun LauncherAppDrawerHeader(
                     Text(
                         text = "${appPageIndex + 1}/$totalAppPages",
                         color = ObsidianColors.DimSilver,
-                        fontSize = 11.sp,
+                        fontSize = 12.5.sp,
                         fontFamily = FontFamily.Monospace,
                         fontWeight = FontWeight.Medium
                     )
@@ -2505,12 +2505,12 @@ private fun LauncherSearchIconButton(
 ) {
     Box(
         modifier = modifier
-            .size(34.dp)
+            .size(38.dp)
             .clip(CircleShape)
             .clickable { onClick() },
         contentAlignment = Alignment.Center
     ) {
-        Canvas(modifier = Modifier.size(17.dp)) {
+        Canvas(modifier = Modifier.size(20.dp)) {
             val w = size.width
             val h = size.height
             val stroke = 1.6.dp.toPx()
@@ -2542,12 +2542,12 @@ private fun LauncherAutoOrganizeButton(
 ) {
     Box(
         modifier = modifier
-            .size(34.dp)
+            .size(38.dp)
             .clip(CircleShape)
             .clickable { onClick() },
         contentAlignment = Alignment.Center
     ) {
-        Canvas(modifier = Modifier.size(17.dp)) {
+        Canvas(modifier = Modifier.size(20.dp)) {
             val w = size.width
             val stroke = 1.5.dp.toPx()
             val tint = ObsidianColors.MutedSilver
@@ -2574,12 +2574,12 @@ internal fun LauncherHomeIconButton(
 ) {
     Box(
         modifier = modifier
-            .size(34.dp)
+            .size(38.dp)
             .clip(CircleShape)
             .clickable { onClick() },
         contentAlignment = Alignment.Center
     ) {
-        Canvas(modifier = Modifier.size(17.dp)) {
+        Canvas(modifier = Modifier.size(20.dp)) {
             val w = size.width
             val h = size.height
             val p = Path().apply {
@@ -2607,14 +2607,14 @@ private fun LauncherSettingsGearButton(
 ) {
     Box(
         modifier = modifier
-            .size(34.dp)
+            .size(38.dp)
             .clip(CircleShape)
             .clickable { onClick() },
         contentAlignment = Alignment.Center
     ) {
         SettingsGearVectorIcon(
             tint = ObsidianColors.MutedSilver,
-            modifier = Modifier.size(17.dp)
+            modifier = Modifier.size(20.dp)
         )
     }
 }

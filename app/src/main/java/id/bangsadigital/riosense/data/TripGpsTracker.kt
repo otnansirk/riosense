@@ -10,6 +10,7 @@ import android.location.LocationManager
 import android.os.Build
 import android.os.Bundle
 import android.os.Looper
+import android.os.SystemClock
 import android.util.Log
 import androidx.core.content.ContextCompat
 import id.bangsadigital.riosense.BuildConfig
@@ -30,13 +31,17 @@ class TripGpsTracker(
 
     private var isTracking = false
     private var lastLocation: Location? = null
+    private var lastAcceptedElapsedMs = 0L
+    private var jumpRejectStreak = 0
     private var lastGpsFixMs = 0L
     private var lastFusedFixMs = 0L
 
     private val listener = object : LocationListener {
         override fun onLocationChanged(location: Location) {
-            if (location.accuracy > 80f) return
+            val maxAcc = if (location.provider == LocationManager.NETWORK_PROVIDER) 250f else 150f
+            if (location.hasAccuracy() && location.accuracy > maxAcc) return
             val nowMs = System.currentTimeMillis()
+            val nowElapsedMs = SystemClock.elapsedRealtime()
             when (location.provider) {
                 LocationManager.GPS_PROVIDER -> lastGpsFixMs = nowMs
                 "fused" -> {
@@ -51,7 +56,9 @@ class TripGpsTracker(
             val prev = lastLocation
             val distM = if (prev != null) prev.distanceTo(location) else 0f
             val dtSec = if (prev != null) {
-                if (location.elapsedRealtimeNanos > 0L && prev.elapsedRealtimeNanos > 0L &&
+                if (lastAcceptedElapsedMs > 0L && nowElapsedMs > lastAcceptedElapsedMs) {
+                    (nowElapsedMs - lastAcceptedElapsedMs) / 1000f
+                } else if (location.elapsedRealtimeNanos > 0L && prev.elapsedRealtimeNanos > 0L &&
                     location.elapsedRealtimeNanos > prev.elapsedRealtimeNanos
                 ) {
                     (location.elapsedRealtimeNanos - prev.elapsedRealtimeNanos) / 1_000_000_000f
@@ -70,26 +77,32 @@ class TripGpsTracker(
             onSpeedChanged(liveSpeedKmh)
 
             val deltaKm = if (prev != null) {
-                val minMoveM = if (location.hasSpeed() && location.speed >= 1.5f) {
-                    10f
+                val minMoveM = if (location.hasSpeed() && location.speed >= 1.2f) {
+                    8f
                 } else {
-                    maxOf(12f, location.accuracy * 0.65f)
+                    val accFloor = if (location.hasAccuracy()) location.accuracy * 0.45f else 10f
+                    maxOf(10f, minOf(accFloor, 30f))
                 }
                 if (distM < minMoveM) return
 
                 val validMove = if (dtSec > 0.2f) (distM / dtSec) <= 75f else distM <= 300f
                 if (!validMove) {
-                    if (dtSec > 30f) {
+                    jumpRejectStreak++
+                    if (jumpRejectStreak >= 3 || dtSec > 15f) {
                         lastLocation = location
+                        lastAcceptedElapsedMs = nowElapsedMs
+                        jumpRejectStreak = 0
                     }
                     return
                 }
+                jumpRejectStreak = 0
                 if (distM >= 8f) distM / 1000f else 0f
             } else {
                 0f
             }
 
             lastLocation = location
+            lastAcceptedElapsedMs = nowElapsedMs
 
             if (BuildConfig.DEBUG) {
                 Log.d(
@@ -135,16 +148,20 @@ class TripGpsTracker(
 
     @SuppressLint("MissingPermission")
     fun startTracking() {
-        if (isTracking || !hasFineLocationPermission()) return
+        val hasFine = hasFineLocationPermission()
+        val hasAny = hasLocationPermission()
+        if (isTracking || !hasAny) return
         val lm = locationManager ?: return
         lastLocation = null
+        lastAcceptedElapsedMs = 0L
+        jumpRejectStreak = 0
         lastGpsFixMs = 0L
         lastFusedFixMs = 0L
 
         val providers = runCatching { lm.allProviders }.getOrDefault(emptyList())
         var registeredAny = false
 
-        if (LocationManager.GPS_PROVIDER in providers) {
+        if (hasFine && LocationManager.GPS_PROVIDER in providers) {
             runCatching {
                 lm.requestLocationUpdates(
                     LocationManager.GPS_PROVIDER,
@@ -156,7 +173,7 @@ class TripGpsTracker(
                 registeredAny = true
             }
         }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && LocationManager.FUSED_PROVIDER in providers) {
+        if (hasFine && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && LocationManager.FUSED_PROVIDER in providers) {
             runCatching {
                 lm.requestLocationUpdates(
                     LocationManager.FUSED_PROVIDER,
@@ -188,7 +205,7 @@ class TripGpsTracker(
     }
 
     fun ensureTracking() {
-        if (!isTracking && hasFineLocationPermission()) {
+        if (!isTracking && hasLocationPermission()) {
             startTracking()
         }
     }
@@ -198,6 +215,8 @@ class TripGpsTracker(
         isTracking = false
         runCatching { locationManager?.removeUpdates(listener) }
         lastLocation = null
+        lastAcceptedElapsedMs = 0L
+        jumpRejectStreak = 0
         lastGpsFixMs = 0L
         lastFusedFixMs = 0L
         onSpeedChanged(0)

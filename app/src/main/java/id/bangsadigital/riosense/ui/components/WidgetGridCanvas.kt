@@ -247,14 +247,14 @@ fun LauncherWidgetsHeader(
             Text(
                 text = s.widgetsTitle,
                 color = ObsidianColors.PureSilver,
-                fontSize = 15.sp,
+                fontSize = 17.sp,
                 fontWeight = FontWeight.SemiBold
             )
             if (totalWidgetPages > 1) {
                 Text(
                     text = "${widgetPageIndex + 1}/$totalWidgetPages",
                     color = ObsidianColors.DimSilver,
-                    fontSize = 11.sp,
+                    fontSize = 12.5.sp,
                     fontFamily = FontFamily.Monospace,
                     fontWeight = FontWeight.Medium
                 )
@@ -1984,12 +1984,12 @@ private fun HeaderActionPill(
 private fun HeaderPlusIconButton(onClick: () -> Unit) {
     Box(
         modifier = Modifier
-            .size(34.dp)
+            .size(38.dp)
             .clip(CircleShape)
             .clickable { onClick() },
         contentAlignment = Alignment.Center
     ) {
-        Canvas(modifier = Modifier.size(15.dp)) {
+        Canvas(modifier = Modifier.size(18.dp)) {
             val stroke = 1.7.dp.toPx()
             val c = ObsidianColors.PureSilver
             drawLine(
@@ -2014,12 +2014,12 @@ private fun HeaderPlusIconButton(onClick: () -> Unit) {
 private fun HeaderEditGridIconButton(onClick: () -> Unit) {
     Box(
         modifier = Modifier
-            .size(34.dp)
+            .size(38.dp)
             .clip(CircleShape)
             .clickable { onClick() },
         contentAlignment = Alignment.Center
     ) {
-        Canvas(modifier = Modifier.size(15.dp)) {
+        Canvas(modifier = Modifier.size(18.dp)) {
             val cell = size.width * 0.36f
             val r = CornerRadius(2.dp.toPx())
             val stroke = 1.4.dp.toPx()

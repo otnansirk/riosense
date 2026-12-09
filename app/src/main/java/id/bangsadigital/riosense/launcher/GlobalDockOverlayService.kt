@@ -695,8 +695,8 @@ class GlobalDockOverlayService : Service() {
             }
 
             if (isHorizontal) {
-                val maxW = if (dockSize == DockSize.LARGE) 420 else 340
-                val maxPinnedWidthPx = minOf(dp(maxW), (resources.displayMetrics.widthPixels * 0.56f).roundToInt())
+                val maxW = if (dockSize == DockSize.LARGE) 520 else 440
+                val maxPinnedWidthPx = minOf(dp(maxW), (resources.displayMetrics.widthPixels * 0.64f).roundToInt())
                 val scroller = MaxSizeHorizontalScrollView(this, maxPinnedWidthPx).apply {
                     isHorizontalScrollBarEnabled = false
                     overScrollMode = View.OVER_SCROLL_NEVER
@@ -716,8 +716,8 @@ class GlobalDockOverlayService : Service() {
                     )
                 )
             } else {
-                val maxH = if (dockSize == DockSize.LARGE) 290 else 240
-                val maxPinnedHeightPx = minOf(dp(maxH), (resources.displayMetrics.heightPixels * 0.54f).roundToInt())
+                val maxH = if (dockSize == DockSize.LARGE) 360 else 300
+                val maxPinnedHeightPx = minOf(dp(maxH), (resources.displayMetrics.heightPixels * 0.62f).roundToInt())
                 val scroller = MaxSizeScrollView(this, maxPinnedHeightPx).apply {
                     isVerticalScrollBarEnabled = false
                     overScrollMode = View.OVER_SCROLL_NEVER

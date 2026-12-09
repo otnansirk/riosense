@@ -2862,21 +2862,21 @@ private fun TopObsidianBar(
                     painter = painterResource(id = R.drawable.riosense_wordmark),
                     contentDescription = "RioSense",
                     contentScale = ContentScale.Fit,
-                    modifier = Modifier.height(16.dp)
+                    modifier = Modifier.height(20.dp)
                 )
 
                 TopBarBrandLogo.KIA_CLASSIC -> Image(
                     painter = painterResource(id = R.drawable.ic_kia_classic),
                     contentDescription = "Kia",
                     contentScale = ContentScale.Fit,
-                    modifier = Modifier.height(21.dp)
+                    modifier = Modifier.height(25.dp)
                 )
 
                 TopBarBrandLogo.KIA_MODERN -> Image(
                     painter = painterResource(id = R.drawable.ic_kia_modern),
                     contentDescription = "Kia",
                     contentScale = ContentScale.Fit,
-                    modifier = Modifier.height(14.dp)
+                    modifier = Modifier.height(18.dp)
                 )
             }
 
@@ -2887,14 +2887,14 @@ private fun TopObsidianBar(
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(5.dp)
+                            .size(6.dp)
                             .clip(CircleShape)
                             .background(if (telemetry.obdConnected) Color(0xFF38A169) else Color(0xFF646C7E))
                     )
                     Text(
                         text = if (telemetry.obdConnected) s.obdConnected else s.obdStandby,
                         color = ObsidianColors.DimSilver,
-                        fontSize = 11.sp,
+                        fontSize = 12.5.sp,
                         fontWeight = FontWeight.Normal
                     )
                 }
@@ -2931,13 +2931,13 @@ private fun TopObsidianBar(
         // Paint Swatches (Clean circles without noisy labels)
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             KiaRioPaintColor.entries.forEach { paint ->
                 val isSelected = telemetry.paintColor == paint
                 Box(
                     modifier = Modifier
-                        .size(if (isSelected) 16.dp else 12.dp)
+                        .size(if (isSelected) 20.dp else 15.dp)
                         .clip(CircleShape)
                         .background(paint.primaryHex)
                         .then(
@@ -2973,21 +2973,26 @@ private fun TopObsidianBar(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null
                     ) { onToggleTripRecording() }
-                    .padding(horizontal = 4.dp, vertical = 5.dp),
+                    .padding(horizontal = 6.dp, vertical = 7.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(5.dp)
             ) {
                 TripRouteVectorIcon(
                     tint = if (isTripRecordingActive) ObsidianColors.EmeraldNominal else ObsidianColors.DimSilver,
                     slashed = !isTripRecordingActive,
-                    modifier = Modifier.size(14.dp)
+                    modifier = Modifier.size(19.dp)
                 )
                 if (isTripRecordingActive) {
+                    val km = activeTripKm ?: 0f
                     Text(
-                        text = String.format("%.1f km", activeTripKm ?: 0f),
-                        color = if ((activeTripKm ?: 0f) > 0f) ObsidianColors.PureSilver else ObsidianColors.MutedSilver,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Medium
+                        text = if (km < 10f) {
+                            String.format(java.util.Locale.US, "%.2f km", km)
+                        } else {
+                            String.format(java.util.Locale.US, "%.1f km", km)
+                        },
+                        color = if (km > 0f) ObsidianColors.PureSilver else ObsidianColors.MutedSilver,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold
                     )
                 }
             }
@@ -2999,12 +3004,12 @@ private fun TopObsidianBar(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null
                     ) { onToggleMute() }
-                    .padding(horizontal = 5.dp, vertical = 5.dp),
+                    .padding(horizontal = 7.dp, vertical = 7.dp),
                 contentAlignment = Alignment.Center
             ) {
                 SpeakerChimeVectorIcon(
                     muted = telemetry.audioAlarmMuted,
-                    modifier = Modifier.size(15.dp)
+                    modifier = Modifier.size(19.dp)
                 )
             }
 
@@ -3016,19 +3021,19 @@ private fun TopObsidianBar(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null
                     ) { onOpenControls() }
-                    .padding(horizontal = 5.dp, vertical = 5.dp),
+                    .padding(horizontal = 7.dp, vertical = 7.dp),
                 contentAlignment = Alignment.Center
             ) {
                 ControlsSlidersVectorIcon(
                     tint = ObsidianColors.PureSilver,
-                    modifier = Modifier.size(15.dp)
+                    modifier = Modifier.size(19.dp)
                 )
                 if (hasServiceReminder) {
                     Box(
                         modifier = Modifier
                             .align(Alignment.TopEnd)
                             .offset(x = 2.dp, y = (-2).dp)
-                            .size(5.dp)
+                            .size(6.dp)
                             .clip(CircleShape)
                             .background(ObsidianColors.AmberCaution)
                     )
@@ -3045,12 +3050,12 @@ private fun TopObsidianBar(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null
                     ) { onMinimize() }
-                    .padding(horizontal = 5.dp, vertical = 5.dp),
+                    .padding(horizontal = 7.dp, vertical = 7.dp),
                 contentAlignment = Alignment.Center
             ) {
                 MinimizePipVectorIcon(
                     tint = ObsidianColors.MutedSilver,
-                    modifier = Modifier.size(15.dp)
+                    modifier = Modifier.size(19.dp)
                 )
             }
         }
@@ -3219,12 +3224,12 @@ internal fun TopBarVoiceMicButton(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null
             ) { onClick() }
-            .padding(horizontal = 5.dp, vertical = 5.dp),
+            .padding(horizontal = 7.dp, vertical = 7.dp),
         contentAlignment = Alignment.Center
     ) {
         MicrophoneVectorIcon(
             tint = if (isListening) ObsidianColors.CobaltAccent else ObsidianColors.MutedSilver,
-            modifier = Modifier.size(14.dp)
+            modifier = Modifier.size(19.dp)
         )
     }
 }
