@@ -88,9 +88,9 @@ enum class AppIconSize(
     val cellHeightDp: Int,
     val labelSp: Float
 ) {
-    SMALL(iconDp = 40, cellWidthDp = 86, cellHeightDp = 80, labelSp = 10f),
-    MEDIUM(iconDp = 52, cellWidthDp = 104, cellHeightDp = 96, labelSp = 11f),
-    LARGE(iconDp = 64, cellWidthDp = 124, cellHeightDp = 114, labelSp = 12f)
+    SMALL(iconDp = 48, cellWidthDp = 88, cellHeightDp = 82, labelSp = 10.5f),
+    MEDIUM(iconDp = 62, cellWidthDp = 106, cellHeightDp = 98, labelSp = 11.5f),
+    LARGE(iconDp = 74, cellWidthDp = 126, cellHeightDp = 116, labelSp = 12.5f)
 }
 
 /**
