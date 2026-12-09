@@ -106,23 +106,56 @@ class MainActivity : ComponentActivity() {
     /** Bumped to play the logo splash (cold start not right after boot, or waking from sleep). */
     private var splashToken by mutableLongStateOf(0L)
     private var screenOffAtMs = 0L
+    private var lastAwakeAtMs = 0L
+    private var pendingAccOnGreetingJob: Job? = null
+
+    private fun scheduleAccOnGreeting(delayMs: Long) {
+        pendingAccOnGreetingJob?.cancel()
+        pendingAccOnGreetingJob = lifecycleScope.launch {
+            delay(delayMs)
+            if (::vehicleRepository.isInitialized) {
+                vehicleRepository.notifyHeadUnitAccOn()
+            }
+        }
+    }
+
     private val screenStateReceiver = object : android.content.BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
-            when (intent?.action) {
-                Intent.ACTION_SCREEN_OFF -> screenOffAtMs = android.os.SystemClock.elapsedRealtime()
-                Intent.ACTION_SCREEN_ON -> {
-                    val slept = screenOffAtMs > 0L &&
-                        android.os.SystemClock.elapsedRealtime() - screenOffAtMs >= SplashPolicy.MIN_SLEEP_MS
+            val action = intent?.action ?: return
+            when {
+                action == Intent.ACTION_SCREEN_OFF -> {
+                    val nowElapsed = android.os.SystemClock.elapsedRealtime()
+                    pendingAccOnGreetingJob?.cancel()
+                    screenOffAtMs = nowElapsed
+                    if (::vehicleRepository.isInitialized &&
+                        (nowElapsed - lastAwakeAtMs) >= MIN_AWAKE_BEFORE_SCREEN_OFF_MS
+                    ) {
+                        vehicleRepository.notifyHeadUnitAccOff()
+                    }
+                }
+                action == Intent.ACTION_SCREEN_ON -> {
+                    val nowElapsed = android.os.SystemClock.elapsedRealtime()
+                    val sleptMs = if (screenOffAtMs > 0L) nowElapsed - screenOffAtMs else 0L
+                    val slept = sleptMs >= SplashPolicy.MIN_SLEEP_MS
                     // HU woke from sleep (no reboot -> no HU boot logo): show ours, only if RioSense is on screen
                     if (slept && SplashPolicy.enabled.value && RioSenseVisibility.isVisible.value) {
                         splashToken = System.currentTimeMillis()
                     }
+                    if (sleptMs >= MIN_ACC_SLEEP_MS) {
+                        scheduleAccOnGreeting(1_800L)
+                    }
+                    lastAwakeAtMs = nowElapsed
                     screenOffAtMs = 0L
                 }
-                Intent.ACTION_SHUTDOWN -> {
+                action == Intent.ACTION_SHUTDOWN || action in HU_ACC_OFF_ACTIONS -> {
+                    pendingAccOnGreetingJob?.cancel()
                     if (::vehicleRepository.isInitialized) {
-                        vehicleRepository.finalizeActiveTripOnExit()
+                        vehicleRepository.notifyHeadUnitAccOff()
                     }
+                }
+                action in HU_ACC_ON_ACTIONS -> {
+                    lastAwakeAtMs = android.os.SystemClock.elapsedRealtime()
+                    scheduleAccOnGreeting(1_800L)
                 }
             }
         }
@@ -131,6 +164,23 @@ class MainActivity : ComponentActivity() {
     companion object {
         const val EXTRA_LAUNCHER_PAGE = "extra_launcher_page"
         const val EXTRA_START_VOICE = "extra_start_voice"
+        private const val MIN_ACC_SLEEP_MS = 8_000L
+        private const val MIN_AWAKE_BEFORE_SCREEN_OFF_MS = 5_000L
+        private val HU_ACC_ON_ACTIONS = setOf(
+            "com.xyauto.broadcast.ACC_ON",
+            "com.ts.main.ACC_ON",
+            "com.autochips.acc.on",
+            "com.fyt.acc.on",
+            "android.intent.action.QUICKBOOT_POWERON",
+            "com.htc.intent.action.QUICKBOOT_POWERON"
+        )
+        private val HU_ACC_OFF_ACTIONS = setOf(
+            "com.xyauto.broadcast.ACC_OFF",
+            "com.ts.main.ACC_OFF",
+            "com.autochips.acc.off",
+            "com.fyt.acc.off",
+            "android.intent.action.ACTION_SHUTDOWN"
+        )
     }
 
     private fun checkLocationPermission(): Boolean {
@@ -235,6 +285,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         applyImmersiveSystemBars()
+        lastAwakeAtMs = android.os.SystemClock.elapsedRealtime()
         SplashPolicy.init(applicationContext)
         // Cold start: skip right after a full HU boot (the HU's own boot logo was just shown -> no double logo)
         if (savedInstanceState == null && SplashPolicy.enabled.value &&
@@ -242,17 +293,25 @@ class MainActivity : ComponentActivity() {
         ) {
             splashToken = System.currentTimeMillis()
         }
-        registerReceiver(
+        ContextCompat.registerReceiver(
+            this,
             screenStateReceiver,
             android.content.IntentFilter().apply {
                 addAction(Intent.ACTION_SCREEN_OFF)
                 addAction(Intent.ACTION_SCREEN_ON)
                 addAction(Intent.ACTION_SHUTDOWN)
-            }
+                HU_ACC_ON_ACTIONS.forEach { addAction(it) }
+                HU_ACC_OFF_ACTIONS.forEach { addAction(it) }
+            },
+            ContextCompat.RECEIVER_EXPORTED
         )
 
         // Initialize repository with persistent local storage (SharedPreferences)
         vehicleRepository = VehicleRepository(applicationContext)
+        if (savedInstanceState == null) {
+            // Wait ~3.5s so HU audio amplifier unmutes & USB OBD-II can connect first if plugged in
+            scheduleAccOnGreeting(3_500L)
+        }
         TripTrackingService.onTaskRemovedCallback = {
             vehicleRepository.finalizeActiveTripOnExit()
         }
@@ -291,6 +350,24 @@ class MainActivity : ComponentActivity() {
             }
         }
         voiceReminderEngine = VoiceReminderEngine(applicationContext)
+        // Listen directly in lifecycleScope so Engine-ON greeting & Engine-OFF reminder fire with <5ms latency
+        // even while RioSense is in the background or screen is turning off.
+        lifecycleScope.launch {
+            vehicleRepository.engineOffEventTick.collect { tick ->
+                val t = vehicleRepository.telemetry.value
+                if (tick > 0L && t.engineOffVoiceReminderEnabled && !t.audioAlarmMuted) {
+                    voiceReminderEngine.speakEngineOffReminder(t.doors, vehicleRepository.appLanguage.value)
+                }
+            }
+        }
+        lifecycleScope.launch {
+            vehicleRepository.engineStartEventTick.collect { tick ->
+                val t = vehicleRepository.telemetry.value
+                if (tick > 0L && !t.audioAlarmMuted) {
+                    voiceReminderEngine.playWelcomeGreeting(t.welcomeSoundMode, vehicleRepository.appLanguage.value)
+                }
+            }
+        }
         voiceReplyEngine = VoiceReplyEngine(applicationContext)
         VoiceReplyPolicy.init(applicationContext)
         WakeWordSignals.init(applicationContext)
@@ -379,8 +456,6 @@ class MainActivity : ComponentActivity() {
             val telemetry by vehicleRepository.telemetry.collectAsState()
             val appLanguage by vehicleRepository.appLanguage.collectAsState()
             val launcherSettings by vehicleRepository.launcherSettings.collectAsState()
-            val engineOffTick by vehicleRepository.engineOffEventTick.collectAsState()
-            val engineStartTick by vehicleRepository.engineStartEventTick.collectAsState()
             val voiceUiState by voiceCommandController.uiState.collectAsState()
 
             // Sync Global Obsidian macOS Dock Service whenever dock config, voice button style, or overlay permission changes
@@ -409,20 +484,6 @@ class MainActivity : ComponentActivity() {
             DisposableEffect(Unit) {
                 onDispose {
                     alarmEngine.first.release()
-                }
-            }
-
-            // Speak bilingual Engine-OFF safety reminder (ajar doors + closed windows check)
-            LaunchedEffect(engineOffTick) {
-                if (engineOffTick > 0L && telemetry.engineOffVoiceReminderEnabled && !telemetry.audioAlarmMuted) {
-                    voiceReminderEngine.speakEngineOffReminder(telemetry.doors, appLanguage)
-                }
-            }
-
-            // Play time-of-day Welcome Greeting (Off / Chime / Voice) when engine starts
-            LaunchedEffect(engineStartTick) {
-                if (engineStartTick > 0L && !telemetry.audioAlarmMuted) {
-                    voiceReminderEngine.playWelcomeGreeting(telemetry.welcomeSoundMode, appLanguage)
                 }
             }
 

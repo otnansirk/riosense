@@ -2,6 +2,7 @@ package id.bangsadigital.riosense.data
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.os.SystemClock
 import id.bangsadigital.riosense.model.ActiveTripState
 import id.bangsadigital.riosense.model.AppDrawerBackground
 import id.bangsadigital.riosense.model.AppDrawerSlot
@@ -158,6 +159,45 @@ class VehicleRepository(context: Context? = null) {
 
     private val _engineStartEventTick = MutableStateFlow(0L)
     val engineStartEventTick: StateFlow<Long> = _engineStartEventTick.asStateFlow()
+
+    private var lastEngineStartEventElapsedMs: Long = 0L
+    private var lastEngineOffEventElapsedMs: Long = 0L
+    private var obdEngineWasRunning: Boolean = false
+    private var obdZeroRpmStreak: Int = 0
+    private val engineEventDedupMs: Long = 45_000L
+
+    private fun emitEngineStartEvent(fromObd: Boolean) {
+        if (!fromObd && (liveHardwareObdActive || _telemetry.value.obdConnected || _telemetry.value.simulatorMode)) {
+            return
+        }
+        val elapsed = SystemClock.elapsedRealtime()
+        if (lastEngineStartEventElapsedMs > 0L && (elapsed - lastEngineStartEventElapsedMs) < engineEventDedupMs) {
+            return
+        }
+        lastEngineStartEventElapsedMs = elapsed
+        _engineStartEventTick.value = System.currentTimeMillis()
+    }
+
+    private fun emitEngineOffEvent(fromObd: Boolean) {
+        if (!fromObd && (liveHardwareObdActive || _telemetry.value.obdConnected || _telemetry.value.simulatorMode)) {
+            return
+        }
+        val elapsed = SystemClock.elapsedRealtime()
+        if (lastEngineOffEventElapsedMs > 0L && (elapsed - lastEngineOffEventElapsedMs) < engineEventDedupMs) {
+            return
+        }
+        lastEngineOffEventElapsedMs = elapsed
+        _engineOffEventTick.value = System.currentTimeMillis()
+    }
+
+    fun notifyHeadUnitAccOn() {
+        emitEngineStartEvent(fromObd = false)
+    }
+
+    fun notifyHeadUnitAccOff() {
+        finalizeActiveTripOnExit()
+        emitEngineOffEvent(fromObd = false)
+    }
 
     private val _tripHistory = MutableStateFlow<List<TripRecord>>(
         prefs?.loadTripHistory() ?: emptyList()
@@ -846,6 +886,8 @@ class VehicleRepository(context: Context? = null) {
 
     fun onLiveObdDisconnected() {
         liveHardwareObdActive = false
+        obdEngineWasRunning = false
+        obdZeroRpmStreak = 0
         val prev = _telemetry.value
         if (prev.rpm >= 500) {
             finalizeActiveTrip()
@@ -896,13 +938,25 @@ class VehicleRepository(context: Context? = null) {
         val now = System.currentTimeMillis()
         val src = "USB OBD-II"
 
-        if (prev.rpm >= 500 && next.rpm == 0 && next.speedKmh == 0) {
-            finalizeActiveTrip()
-            _engineOffEventTick.value = now
-        }
-        if (prev.rpm == 0 && next.rpm >= 500) {
-            startNewTripIfNeeded(now)
-            _engineStartEventTick.value = now
+        // Debounce 2 consecutive 0-RPM/0-speed readings so a brief OBD glitch at a traffic light
+        // never triggers a false Engine-OFF reminder (idling at red lights is ~700-900 RPM).
+        if (next.rpm >= 500) {
+            if (!obdEngineWasRunning) {
+                obdEngineWasRunning = true
+                obdZeroRpmStreak = 0
+                startNewTripIfNeeded(now)
+                emitEngineStartEvent(fromObd = true)
+            } else {
+                obdZeroRpmStreak = 0
+            }
+        } else if (next.rpm == 0 && next.speedKmh == 0 && obdEngineWasRunning) {
+            obdZeroRpmStreak++
+            if (obdZeroRpmStreak >= 2) {
+                obdEngineWasRunning = false
+                obdZeroRpmStreak = 0
+                finalizeActiveTrip()
+                emitEngineOffEvent(fromObd = true)
+            }
         }
 
         if (rawFrame != null && pid != null) {
