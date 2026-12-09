@@ -1,9 +1,19 @@
 package id.bangsadigital.riosense.ui.components
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
@@ -159,5 +169,58 @@ fun ServiceWrenchVectorIcon(
                 cap = StrokeCap.Round
             )
         }
+    }
+}
+
+/** Minimalist power-standby arc icon for Screen Off / Night Blackout top bar shortcut. */
+@Composable
+fun ScreenOffVectorIcon(
+    tint: Color,
+    modifier: Modifier = Modifier
+) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val stroke = 1.5.dp.toPx()
+        val inset = w * 0.14f
+        drawArc(
+            color = tint,
+            startAngle = -52f,
+            sweepAngle = 284f,
+            useCenter = false,
+            topLeft = Offset(inset, h * 0.18f),
+            size = Size(w - inset * 2f, h - inset * 2f),
+            style = Stroke(width = stroke, cap = StrokeCap.Round)
+        )
+        drawLine(
+            color = tint,
+            start = Offset(w * 0.50f, h * 0.08f),
+            end = Offset(w * 0.50f, h * 0.46f),
+            strokeWidth = stroke,
+            cap = StrokeCap.Round
+        )
+    }
+}
+
+@Composable
+fun TopBarScreenOffButton(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Box(
+        modifier = modifier
+            .clip(CircleShape)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onClick
+            )
+            .padding(horizontal = 5.dp, vertical = 5.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        ScreenOffVectorIcon(
+            tint = ObsidianColors.MutedSilver,
+            modifier = Modifier.size(15.dp)
+        )
     }
 }

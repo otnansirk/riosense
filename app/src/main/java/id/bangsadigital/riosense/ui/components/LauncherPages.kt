@@ -1133,7 +1133,8 @@ fun LauncherAppDrawerHeader(
     onAutoOrganize: () -> Unit = {},
     showVoiceMic: Boolean = false,
     isVoiceListening: Boolean = false,
-    onToggleVoiceListening: () -> Unit = {}
+    onToggleVoiceListening: () -> Unit = {},
+    onScreenOff: () -> Unit = {}
 ) {
     val s = appStrings()
     Row(
@@ -1181,6 +1182,7 @@ fun LauncherAppDrawerHeader(
             LauncherSearchIconButton(onClick = onOpenSearch)
             LauncherAutoOrganizeButton(onClick = onAutoOrganize)
             LauncherSettingsGearButton(onClick = onOpenSettings)
+            TopBarScreenOffButton(onClick = onScreenOff)
             LauncherHomeIconButton(onClick = onBackToHome)
         }
     }

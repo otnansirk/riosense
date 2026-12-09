@@ -10,6 +10,7 @@ import android.provider.MediaStore
 import android.view.KeyEvent
 import id.bangsadigital.riosense.data.VehicleRepository
 import id.bangsadigital.riosense.launcher.MediaSessionBridge
+import id.bangsadigital.riosense.launcher.ScreenBlackoutController
 import id.bangsadigital.riosense.launcher.WeatherRepository
 import id.bangsadigital.riosense.ui.components.ControlsTab
 import id.bangsadigital.riosense.ui.i18n.AppLanguage
@@ -244,6 +245,24 @@ class VoiceActionExecutor(
                     title = "RioSense",
                     subtitle = if (isId) "Mode mini aktif" else "Minimized mode active"
                 )
+            }
+
+            is VoiceCommand.SetScreenOff -> {
+                if (command.off) {
+                    ScreenBlackoutController.turnOff()
+                    VoiceFeedbackCard(
+                        title = if (isId) "Layar Mati" else "Screen Off",
+                        subtitle = if (isId) "Sentuh layar untuk menyalakan kembali" else "Tap anywhere to wake screen",
+                        spokenText = if (isId) "Layar dimatikan" else "Screen turned off"
+                    )
+                } else {
+                    ScreenBlackoutController.turnOn()
+                    VoiceFeedbackCard(
+                        title = if (isId) "Layar Nyala" else "Screen On",
+                        subtitle = if (isId) "Layar kembali aktif" else "Screen is back on",
+                        spokenText = if (isId) "Layar dinyalakan" else "Screen turned on"
+                    )
+                }
             }
 
             is VoiceCommand.SetAlarmMute -> {

@@ -54,6 +54,7 @@ import id.bangsadigital.riosense.launcher.ExternalProjectionGuard
 import id.bangsadigital.riosense.launcher.GlobalDockOverlayService
 import id.bangsadigital.riosense.launcher.InstalledAppsRepository
 import id.bangsadigital.riosense.launcher.RioSenseVisibility
+import id.bangsadigital.riosense.launcher.ScreenBlackoutController
 import id.bangsadigital.riosense.ui.components.IslandSignals
 import id.bangsadigital.riosense.data.DeviceStatusWatcher
 import id.bangsadigital.riosense.data.BackgroundAppTrimmer
@@ -315,8 +316,22 @@ class MainActivity : ComponentActivity() {
         TripTrackingService.onTaskRemovedCallback = {
             vehicleRepository.finalizeActiveTripOnExit()
         }
-        // Feed the Dynamic Island (also used by the global overlay service while RioSense is in background)
-        lifecycleScope.launch { vehicleRepository.telemetry.collect { IslandSignals.telemetry.value = it } }
+        // Feed the Dynamic Island & wake Screen Blackout automatically on critical alerts
+        lifecycleScope.launch {
+            vehicleRepository.telemetry.collect {
+                IslandSignals.telemetry.value = it
+                if (it.hasAnyCriticalAlert && ScreenBlackoutController.isScreenOff.value) {
+                    ScreenBlackoutController.turnOn()
+                }
+            }
+        }
+        lifecycleScope.launch {
+            ScreenBlackoutController.isScreenOff.collect { off ->
+                val lp = window.attributes
+                lp.screenBrightness = if (off) 0.01f else WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+                window.attributes = lp
+            }
+        }
         lifecycleScope.launch { vehicleRepository.appLanguage.collect { IslandSignals.language.value = it } }
         lifecycleScope.launch { vehicleRepository.maintenance.collect { IslandSignals.maintenance.value = it } }
         DeviceStatusWatcher(vehicleRepository, applicationContext).start(lifecycleScope)
@@ -706,6 +721,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        ScreenBlackoutController.turnOn()
         runCatching { unregisterReceiver(screenStateReceiver) }
         IslandSignals.onToggleVoice = null
         IslandSignals.onStopVoice = null

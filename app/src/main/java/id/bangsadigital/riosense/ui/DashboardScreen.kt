@@ -111,6 +111,7 @@ import id.bangsadigital.riosense.data.VehicleRepository
 import id.bangsadigital.riosense.launcher.InstalledAppsRepository
 import id.bangsadigital.riosense.launcher.MediaSessionBridge
 import id.bangsadigital.riosense.launcher.RioSenseAppWidgetController
+import id.bangsadigital.riosense.launcher.ScreenBlackoutController
 import id.bangsadigital.riosense.model.BackgroundTarget
 import id.bangsadigital.riosense.model.BuiltInWidgetType
 import id.bangsadigital.riosense.model.DockDisplayMode
@@ -182,6 +183,7 @@ import id.bangsadigital.riosense.ui.components.RightEngineTelemetryPanel
 import id.bangsadigital.riosense.ui.components.RoadMotionBackdrop
 import id.bangsadigital.riosense.ui.components.RoadMotionDirection
 import id.bangsadigital.riosense.ui.components.SimulatorAndSettingsSheet
+import id.bangsadigital.riosense.ui.components.TopBarScreenOffButton
 import id.bangsadigital.riosense.ui.components.TripRouteVectorIcon
 import id.bangsadigital.riosense.ui.components.WidgetDragController
 import id.bangsadigital.riosense.ui.components.WidgetDragOverlay
@@ -300,6 +302,7 @@ fun RioSenseDashboardScreen(
     val widgetWorkspace by repository.widgetWorkspace.collectAsState()
     val appDrawerPages by repository.appDrawerPages.collectAsState()
     val hasCompletedAppTour by repository.hasCompletedAppTour.collectAsState()
+    val isScreenOff by ScreenBlackoutController.isScreenOff.collectAsState()
     val tourRegistry = remember { AppTourRegistry() }
     var activeTourStep by remember { mutableStateOf<AppTourStep?>(null) }
     var initialTourEvaluated by remember { mutableStateOf(false) }
@@ -1879,6 +1882,7 @@ fun RioSenseDashboardScreen(
                                         controlsInitialTab = null
                                         showControlsDrawer = !showControlsDrawer
                                     },
+                                    onScreenOff = { ScreenBlackoutController.turnOff() },
                                     onMinimize = { repository.setMinimized(true) }
                                 )
 
@@ -1957,6 +1961,7 @@ fun RioSenseDashboardScreen(
                 onToggleVoiceListening = onToggleVoiceListening,
                 onToggleEditMode = { isWidgetEditMode = it },
                 onOpenWidgetPicker = { showWidgetPicker = true },
+                onScreenOff = { ScreenBlackoutController.turnOff() },
                 onBackToHome = {
                     isWidgetEditMode = false
                     scope.launch { pagerState.animateScrollToPage(homePageIndex) }
@@ -1995,6 +2000,7 @@ fun RioSenseDashboardScreen(
                     controlsInitialTab = ControlsTab.SETTINGS
                     showControlsDrawer = true
                 },
+                onScreenOff = { ScreenBlackoutController.turnOff() },
                 onBackToHome = {
                     scope.launch { pagerState.animateScrollToPage(homePageIndex) }
                 },
@@ -2346,7 +2352,7 @@ fun RioSenseDashboardScreen(
         // 3c. DYNAMIC ISLAND (top-center; alerts > navigation > music; same component as the global overlay).
         // Vehicle alerts and service reminders are shown here on every page (no bottom toast anymore).
         DynamicIsland(
-            enabled = activeTourStep == null,
+            enabled = activeTourStep == null && !isScreenOff,
             onOpenServiceReminders = {
                 showSimulatorDrawer = false
                 controlsInitialTab = ControlsTab.SERVICE
@@ -2803,6 +2809,19 @@ fun RioSenseDashboardScreen(
             }
         }
         }
+
+        // In-app Night Blackout curtain fallback when Overlay permission has not been granted yet
+        if (isScreenOff && !hasOverlayPermission) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black)
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null
+                    ) { ScreenBlackoutController.turnOn() }
+            )
+        }
     }
 }
 
@@ -2820,6 +2839,7 @@ private fun TopObsidianBar(
     onToggleMute: () -> Unit,
     onOpenSimulator: () -> Unit,
     onOpenControls: () -> Unit,
+    onScreenOff: () -> Unit,
     onMinimize: () -> Unit
 ) {
     val s = appStrings()
@@ -3013,7 +3033,10 @@ private fun TopObsidianBar(
                 }
             }
 
-            // 3A. Borderless Minimize / Floating Pill PiP Icon
+            // 3A. Borderless Screen Off / Night Blackout Icon
+            TopBarScreenOffButton(onClick = onScreenOff)
+
+            // 4A. Borderless Minimize / Floating Pill PiP Icon
             Box(
                 modifier = Modifier
                     .clickable(

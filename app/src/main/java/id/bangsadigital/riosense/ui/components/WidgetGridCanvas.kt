@@ -230,7 +230,8 @@ fun LauncherWidgetsHeader(
     modifier: Modifier = Modifier,
     showVoiceMic: Boolean = false,
     isVoiceListening: Boolean = false,
-    onToggleVoiceListening: () -> Unit = {}
+    onToggleVoiceListening: () -> Unit = {},
+    onScreenOff: () -> Unit = {}
 ) {
     val s = appStrings()
 
@@ -292,6 +293,7 @@ fun LauncherWidgetsHeader(
                 }
                 HeaderPlusIconButton(onClick = onOpenWidgetPicker)
                 HeaderEditGridIconButton(onClick = { onToggleEditMode(true) })
+                TopBarScreenOffButton(onClick = onScreenOff)
                 LauncherHomeIconButton(onClick = onBackToHome)
             }
         }

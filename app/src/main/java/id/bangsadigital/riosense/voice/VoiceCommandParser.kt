@@ -38,6 +38,7 @@ sealed interface VoiceCommand {
     data class OpenControls(val tab: ControlsTab?) : VoiceCommand
     data object CloseMenus : VoiceCommand
     data object MinimizeApp : VoiceCommand
+    data class SetScreenOff(val off: Boolean) : VoiceCommand
     data class SetAlarmMute(val muted: Boolean) : VoiceCommand
     data class SetLanguage(val language: AppLanguage) : VoiceCommand
     data class Unknown(val rawText: String) : VoiceCommand
@@ -94,6 +95,51 @@ object VoiceCommandParser {
         val rawLower = rawInput.trim().lowercase().replace(Regex("\\s+"), " ")
         if (rawLower.isEmpty()) return VoiceCommand.Unknown(rawInput)
         val text = normalizeSpokenNumbers(rawLower)
+
+        // 0. Screen Off / Night Blackout & Screen On (before media/volume so "matikan layar" isn't confused with "matikan suara")
+        if (containsAny(
+                text,
+                "matikan layar",
+                "matiin layar",
+                "tutup layar",
+                "gelapkan layar",
+                "layar mati",
+                "layar gelap",
+                "mode malam layar",
+                "off screen",
+                "screen off",
+                "turn off screen",
+                "turn off the screen",
+                "turn off display",
+                "display off",
+                "blackout screen",
+                "sleep screen"
+            )
+        ) {
+            return VoiceCommand.SetScreenOff(off = true)
+        }
+        if (containsAny(
+                text,
+                "nyalakan layar",
+                "nyalain layar",
+                "hidupkan layar",
+                "hidupin layar",
+                "buka layar",
+                "layar nyala",
+                "layar hidup",
+                "terangkan layar",
+                "on screen",
+                "screen on",
+                "turn on screen",
+                "turn on the screen",
+                "turn on display",
+                "display on",
+                "wake screen",
+                "wake up screen"
+            )
+        ) {
+            return VoiceCommand.SetScreenOff(off = false)
+        }
 
         // 1. Media playback controls (Next / Previous / Pause / Play)
         if (containsAny(text, "next song", "next track", "lagu berikutnya", "lagu selanjutnya", "skip lagu", "ganti lagu", "next")) {
