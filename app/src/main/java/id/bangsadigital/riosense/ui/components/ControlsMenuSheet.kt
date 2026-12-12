@@ -61,6 +61,7 @@ import id.bangsadigital.riosense.model.AppIconSize
 import id.bangsadigital.riosense.model.DockDisplayMode
 import id.bangsadigital.riosense.model.DockPosition
 import id.bangsadigital.riosense.model.DockSize
+import id.bangsadigital.riosense.model.HomeStageBackdropMode
 import id.bangsadigital.riosense.model.LauncherSettings
 import id.bangsadigital.riosense.model.MaintenanceState
 import id.bangsadigital.riosense.model.MaintenanceStatus
@@ -99,6 +100,7 @@ fun ControlsMenuSheet(
     onVoiceButtonStyleChange: (VoiceButtonStyle) -> Unit,
     onTripRecordingEnabledChange: (Boolean) -> Unit,
     onTopBarBrandLogoChange: (TopBarBrandLogo) -> Unit,
+    onHomeStageBackdropModeChange: (HomeStageBackdropMode) -> Unit,
     onRoadEffectEnabledChange: (Boolean) -> Unit,
     launcherSettings: LauncherSettings,
     hasOverlayPermission: Boolean,
@@ -246,6 +248,7 @@ fun ControlsMenuSheet(
             onVoiceButtonStyleChange = onVoiceButtonStyleChange,
             onTripRecordingEnabledChange = onTripRecordingEnabledChange,
             onTopBarBrandLogoChange = onTopBarBrandLogoChange,
+            onHomeStageBackdropModeChange = onHomeStageBackdropModeChange,
             onRoadEffectEnabledChange = onRoadEffectEnabledChange,
             launcherSettings = launcherSettings,
             hasOverlayPermission = hasOverlayPermission,

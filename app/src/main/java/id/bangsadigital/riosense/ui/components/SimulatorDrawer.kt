@@ -20,6 +20,7 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -34,6 +35,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import id.bangsadigital.riosense.data.SimulatedMapDriveController
 import id.bangsadigital.riosense.data.SimulatorClearReport
 import id.bangsadigital.riosense.model.KiaRioPaintColor
 import id.bangsadigital.riosense.model.VehicleTelemetry
@@ -46,6 +48,7 @@ import kotlinx.coroutines.withContext
 fun SimulatorAndSettingsSheet(
     telemetry: VehicleTelemetry,
     onSetSimulatorMode: (Boolean) -> Unit,
+    onActivateLiveMapMode: () -> Unit = {},
     simTripCount: Int,
     simServiceCount: Int,
     simLogCount: Int,
@@ -81,6 +84,7 @@ fun SimulatorAndSettingsSheet(
         disabledInactiveTrackColor = Color(0xFF14171D)
     )
     val simEnabled = telemetry.simulatorMode
+    val simRoute by SimulatedMapDriveController.state.collectAsState()
     var actionFeedback by remember { mutableStateOf<String?>(null) }
 
     Column(
@@ -187,6 +191,203 @@ fun SimulatorAndSettingsSheet(
                     onSetSimulatorMode(next)
                 }
             )
+        }
+
+        // Live Map Route Simulator (Yogyakarta Point A -> Point B)
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .background(Color(0xFF13151B))
+                .border(0.7.dp, Color(0xFF222732), RoundedCornerShape(12.dp))
+                .padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text(
+                text = "Live Map Route Simulator (Yogyakarta A → B)",
+                color = ObsidianColors.PureSilver,
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+            Text(
+                text = "Pilih jalan raya untuk langsung lompat ke titik A & jalankan simulasi tanpa harus ke lokasi.",
+                color = ObsidianColors.DimSilver,
+                fontSize = 10.sp
+            )
+
+            SimulatedMapDriveController.presets.chunked(2).forEach { rowPresets ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    rowPresets.forEach { preset ->
+                        val selected = simEnabled && simRoute.activePresetId == preset.id
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(9.dp))
+                                .background(if (selected) Color(0xFF162030) else Color(0xFF171A22))
+                                .border(
+                                    width = 0.8.dp,
+                                    color = if (selected) ObsidianColors.CobaltAccent.copy(alpha = 0.75f) else Color(0xFF232833),
+                                    shape = RoundedCornerShape(9.dp)
+                                )
+                                .clickable {
+                                    actionFeedback = null
+                                    if (!simEnabled) onSetSimulatorMode(true)
+                                    onActivateLiveMapMode()
+                                    SimulatedMapDriveController.selectPreset(preset.id, autoPlay = false)
+                                    onSpeedRpmChange(0, 780)
+                                }
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text(
+                                text = preset.title,
+                                color = ObsidianColors.PureSilver,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = "${preset.subtitle} · ${String.format("%.1f", preset.distanceKm)} km",
+                                color = ObsidianColors.DimSilver,
+                                fontSize = 9.5.sp
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (simEnabled && simRoute.activePresetId != null) {
+                val activePreset = SimulatedMapDriveController.presets.firstOrNull { it.id == simRoute.activePresetId }
+                val traveledKm = simRoute.traveledMeters / 1000f
+                val totalKm = (simRoute.totalMeters / 1000f).coerceAtLeast(0.1f)
+                val statusWord = when {
+                    simRoute.arrivedAtDestination -> "Sampai di B"
+                    simRoute.isPlaying -> "Berjalan (${telemetry.speedKmh} km/h)"
+                    else -> "Siap di A"
+                }
+
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "A → B · ${String.format("%.2f", traveledKm)} / ${String.format("%.2f", totalKm)} km",
+                            color = ObsidianColors.MutedSilver,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                        Text(
+                            text = statusWord,
+                            color = if (simRoute.arrivedAtDestination) ObsidianColors.EmeraldNominal else ObsidianColors.CobaltAccent,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(5.dp)
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(Color(0xFF1E222B))
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth(simRoute.progressFraction.coerceIn(0f, 1f))
+                                .height(5.dp)
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(
+                                    if (simRoute.arrivedAtDestination) ObsidianColors.EmeraldNominal
+                                    else ObsidianColors.CobaltAccent
+                                )
+                        )
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    val isPlayingNow = simRoute.isPlaying
+                    Box(
+                        modifier = Modifier
+                            .weight(1.25f)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(if (isPlayingNow) Color(0xFF282015) else Color(0xFF15293A))
+                            .border(
+                                width = 0.8.dp,
+                                color = if (isPlayingNow) ObsidianColors.AmberCaution.copy(alpha = 0.65f) else ObsidianColors.CobaltAccent.copy(alpha = 0.7f),
+                                shape = RoundedCornerShape(8.dp)
+                            )
+                            .clickable {
+                                if (isPlayingNow) {
+                                    SimulatedMapDriveController.setPlaying(false)
+                                } else {
+                                    onActivateLiveMapMode()
+                                    if (telemetry.speedKmh <= 0) {
+                                        val sp = activePreset?.defaultSpeedKmh ?: 40
+                                        onSpeedRpmChange(sp, estimateSimRpmForSpeed(sp))
+                                    }
+                                    SimulatedMapDriveController.setPlaying(true)
+                                    onClose()
+                                }
+                            }
+                            .padding(vertical = 8.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = if (isPlayingNow) "Pause" else "Jalan A → B",
+                            color = ObsidianColors.PureSilver,
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(Color(0xFF191D26))
+                            .border(0.7.dp, Color(0xFF2A303E), RoundedCornerShape(8.dp))
+                            .clickable {
+                                SimulatedMapDriveController.resetToStart()
+                                onSpeedRpmChange(0, 780)
+                            }
+                            .padding(vertical = 8.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "Reset ke A",
+                            color = ObsidianColors.MutedSilver,
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .weight(0.9f)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(Color(0xFF191D26))
+                            .border(0.7.dp, Color(0xFF2A303E), RoundedCornerShape(8.dp))
+                            .clickable {
+                                SimulatedMapDriveController.clear()
+                                onSpeedRpmChange(0, 780)
+                            }
+                            .padding(vertical = 8.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "GPS Asli",
+                            color = ObsidianColors.MutedSilver,
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
+                }
+            }
         }
 
         // Data Simulator Seeder & Complete Cleanup
@@ -460,17 +661,7 @@ fun SimulatorAndSettingsSheet(
                     value = telemetry.speedKmh.toFloat(),
                     onValueChange = { newSpeed ->
                         val sp = newSpeed.toInt()
-                        val ratio = when {
-                            sp == 0 -> 0f
-                            sp <= 20 -> 7.8f
-                            sp <= 40 -> 14.0f
-                            sp <= 65 -> 20.0f
-                            sp <= 90 -> 26.2f
-                            sp <= 120 -> 32.5f
-                            else -> 39.5f
-                        }
-                        val calcRpm = if (sp == 0) 780 else ((sp * 1000f) / ratio).toInt().coerceIn(900, 6600)
-                        onSpeedRpmChange(sp, calcRpm)
+                        onSpeedRpmChange(sp, estimateSimRpmForSpeed(sp))
                     },
                     enabled = simEnabled,
                     valueRange = 0f..160f,
@@ -805,4 +996,17 @@ private fun LightSimulatorPill(
             maxLines = 1
         )
     }
+}
+
+private fun estimateSimRpmForSpeed(sp: Int): Int {
+    if (sp <= 0) return 780
+    val ratio = when {
+        sp <= 20 -> 7.8f
+        sp <= 40 -> 14.0f
+        sp <= 65 -> 20.0f
+        sp <= 90 -> 26.2f
+        sp <= 120 -> 32.5f
+        else -> 39.5f
+    }
+    return ((sp * 1000f) / ratio).toInt().coerceIn(900, 6600)
 }

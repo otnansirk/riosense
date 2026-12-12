@@ -120,6 +120,11 @@ enum class TopBarBrandLogo {
     KIA_MODERN
 }
 
+enum class HomeStageBackdropMode {
+    DEFAULT_STUDIO,
+    LIVE_MAP
+}
+
 data class VehicleTelemetry(
     val speedKmh: Int = 0,
     val gpsSpeedKmh: Int = 0,
@@ -151,7 +156,12 @@ data class VehicleTelemetry(
     val voiceButtonStyle: VoiceButtonStyle = VoiceButtonStyle.TOP_BAR,
     val tripRecordingEnabled: Boolean = true,
     val topBarBrandLogo: TopBarBrandLogo = TopBarBrandLogo.RIOSENSE,
-    val roadEffectEnabled: Boolean = true
+    val roadEffectEnabled: Boolean = true,
+    val homeStageBackdropMode: HomeStageBackdropMode = HomeStageBackdropMode.DEFAULT_STUDIO,
+    val liveLatitude: Double? = null,
+    val liveLongitude: Double? = null,
+    val liveBearingDeg: Float = 0f,
+    val hasLiveBearing: Boolean = false
 ) {
     companion object {
         const val DEFAULT_SPEED_LOCK_THRESHOLD_KMH = 20

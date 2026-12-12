@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -44,6 +45,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -53,6 +55,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
@@ -66,6 +69,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.ImageBitmap
@@ -79,6 +83,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import id.bangsadigital.riosense.data.SimulatedMapDriveController
+import id.bangsadigital.riosense.model.HomeStageBackdropMode
 import id.bangsadigital.riosense.model.KiaRioPaintColor
 import id.bangsadigital.riosense.model.LightState
 import id.bangsadigital.riosense.model.TireInfo
@@ -101,6 +107,7 @@ private const val REAR_LEFT_DOOR_FRAME = 146f
 private const val AUTO_BACK_SPEED_THRESHOLD_KMH = 10
 private const val AUTO_STOPPED_SPEED_MAX_KMH = 1
 private const val AUTO_RETURN_FRONT_AFTER_STOP_MS = 5 * 60_000L
+private const val LIVE_MAP_BIRD_VIEW_ASSET = "car_sequences/live_map/bird_view_back.png"
 
 enum class RoadMotionDirection {
     FRONT,
@@ -159,6 +166,7 @@ fun KiaRioInteractiveStage(
     }
     // Last frame drawn: shown while a missing frame decodes in the background (no main-thread decode)
     var lastShownFrame by remember { mutableStateOf<ImageBitmap?>(null) }
+    var liveMapBirdViewFrame by remember { mutableStateOf<ImageBitmap?>(null) }
     var frameLoadTick by remember { mutableIntStateOf(0) }
 
     fun getOrLoadTurntableFrame(index: Int): ImageBitmap? {
@@ -181,15 +189,42 @@ fun KiaRioInteractiveStage(
     }
 
     var isUserDraggingTurntable by remember { mutableStateOf(false) }
+    val isLiveMapMode = telemetry.homeStageBackdropMode == HomeStageBackdropMode.LIVE_MAP
     val selectedViewMode = CarViewSessionState.selectedViewMode
     val hasManualCustomAngle = CarViewSessionState.hasManualCustomAngle
     val autoDrivingBackActive = CarViewSessionState.autoDrivingBackActive
-    val isAutoViewMode = selectedViewMode == null && !hasManualCustomAngle
+    val isAutoViewMode = !isLiveMapMode && selectedViewMode == null && !hasManualCustomAngle
     val currentSpeedKmh = telemetry.displaySpeedKmh
     val latestSpeedKmh by rememberUpdatedState(currentSpeedKmh)
     val isFastEnoughForAutoBack = currentSpeedKmh > AUTO_BACK_SPEED_THRESHOLD_KMH
     val isStoppedNow = currentSpeedKmh <= AUTO_STOPPED_SPEED_MAX_KMH
     var isStageForeground by remember { mutableStateOf(true) }
+
+    val simRoute by SimulatedMapDriveController.state.collectAsState()
+    val activeLiveBearing = if (telemetry.simulatorMode && simRoute.activePresetId != null) {
+        simRoute.bearingDeg
+    } else {
+        telemetry.liveBearingDeg
+    }
+    var prevLiveBearing by remember { mutableFloatStateOf(activeLiveBearing) }
+    var targetTurnSwayDeg by remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(isLiveMapMode, activeLiveBearing, currentSpeedKmh) {
+        if (!isLiveMapMode || currentSpeedKmh <= 2) {
+            prevLiveBearing = activeLiveBearing
+            targetTurnSwayDeg = 0f
+            return@LaunchedEffect
+        }
+        val delta = ((activeLiveBearing - prevLiveBearing + 540f) % 360f) - 180f
+        prevLiveBearing = activeLiveBearing
+        targetTurnSwayDeg = (delta * 0.65f).coerceIn(-7.5f, 7.5f)
+        delay(280L)
+        targetTurnSwayDeg = 0f
+    }
+    val turnSwayDeg by animateFloatAsState(
+        targetValue = targetTurnSwayDeg,
+        animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing),
+        label = "liveMapTurnSway"
+    )
 
     // 360° orbit state (0f .. 180f, each 1.0f = 2° smooth step), defaulting to 45° Front View (frame 72)
     val turntableAnim = remember { Animatable(CarViewSessionState.lastTurntableFrame) }
@@ -197,11 +232,29 @@ fun KiaRioInteractiveStage(
     val activeTurntableIdx = ((turntableAnim.value.roundToInt() % TURNTABLE_COUNT) + TURNTABLE_COUNT) % TURNTABLE_COUNT
 
     // Mode-aware background prefetcher:
+    // - Live Map mode: loads only the single bird-view rear PNG (zero turntable frames)
     // - Static preset: small ±5 window + 4 tab anchors (~13 MB vs ~64 MB)
     // - 360° Auto: forward-only 18-frame lookahead (~1.1s ahead at 16 fps)
     // - Manual drag: bidirectional ±14 window
-    LaunchedEffect(activeTurntableIdx, selectedViewMode, isUserDraggingTurntable, isStageForeground) {
-        if (!isStageForeground) return@LaunchedEffect
+    LaunchedEffect(isLiveMapMode, isStageForeground) {
+        if (isLiveMapMode && isStageForeground && liveMapBirdViewFrame == null) {
+            val loaded = withContext(Dispatchers.IO) {
+                runCatching {
+                    context.assets.open(LIVE_MAP_BIRD_VIEW_ASSET).use {
+                        BitmapFactory.decodeStream(it, null, decodeOpts)?.asImageBitmap()
+                    }
+                }.getOrNull()
+            }
+            if (loaded != null) {
+                liveMapBirdViewFrame = loaded
+            }
+        } else if (!isLiveMapMode) {
+            liveMapBirdViewFrame = null
+        }
+    }
+
+    LaunchedEffect(isLiveMapMode, activeTurntableIdx, selectedViewMode, isUserDraggingTurntable, isStageForeground) {
+        if (isLiveMapMode || !isStageForeground) return@LaunchedEffect
         withContext(Dispatchers.IO) {
             when {
                 selectedViewMode == CarViewMode.AUTO_ROTATE -> {
@@ -270,6 +323,7 @@ fun KiaRioInteractiveStage(
                     // Keep only the frame on screen (~0.9 MB) so returning Home draws instantly
                     synchronized(turntableCache) { turntableCache.trimToSize(1) }
                     synchronized(doorCache) { doorCache.evictAll() }
+                    if (!isLiveMapMode) liveMapBirdViewFrame = null
                 }
                 else -> Unit
             }
@@ -280,9 +334,11 @@ fun KiaRioInteractiveStage(
                     // System is about to reclaim memory from background apps: drop everything
                     synchronized(turntableCache) { turntableCache.evictAll() }
                     synchronized(doorCache) { doorCache.evictAll() }
+                    liveMapBirdViewFrame = null
                 } else if (level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) {
                     synchronized(turntableCache) { turntableCache.trimToSize(1) }
                     synchronized(doorCache) { doorCache.evictAll() }
+                    if (!isLiveMapMode) liveMapBirdViewFrame = null
                 } else if (
                     level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW ||
                     level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL
@@ -295,6 +351,7 @@ fun KiaRioInteractiveStage(
             override fun onLowMemory() {
                 synchronized(turntableCache) { turntableCache.trimToSize(1) }
                 synchronized(doorCache) { doorCache.evictAll() }
+                if (!isLiveMapMode) liveMapBirdViewFrame = null
             }
 
             override fun onConfigurationChanged(newConfig: Configuration) = Unit
@@ -310,6 +367,7 @@ fun KiaRioInteractiveStage(
             synchronized(turntableCache) { turntableCache.evictAll() }
             synchronized(doorCache) { doorCache.evictAll() }
             lastShownFrame = null
+            liveMapBirdViewFrame = null
         }
     }
 
@@ -334,10 +392,22 @@ fun KiaRioInteractiveStage(
     // Auto Rotate 360° Mode: advance smoothly on display VSync (~16 frames/sec),
     // pausing automatically while any door or tailgate is open or while stage is backgrounded
     val anyDoorOpen = rightOpenNow || leftOpenNow || trunkOpenNow
-    LaunchedEffect(selectedViewMode, anyDoorOpen, isStageForeground) {
-        if (selectedViewMode == CarViewMode.AUTO_ROTATE && !anyDoorOpen && isStageForeground) {
+    LaunchedEffect(isLiveMapMode, anyDoorOpen, isStageForeground) {
+        if (isLiveMapMode && !anyDoorOpen && isStageForeground) {
+            isUserDraggingTurntable = false
+            onDragStateChanged(false)
+            val backFrame = CarViewMode.BACK.targetFrame ?: 164f
+            val currentMod = ((turntableAnim.value % TURNTABLE_COUNT) + TURNTABLE_COUNT) % TURNTABLE_COUNT
+            if (kotlin.math.abs(currentMod - backFrame) > 0.5f) {
+                animateTurntableTo(backFrame)
+            }
+        }
+    }
+
+    LaunchedEffect(isLiveMapMode, selectedViewMode, anyDoorOpen, isStageForeground) {
+        if (!isLiveMapMode && selectedViewMode == CarViewMode.AUTO_ROTATE && !anyDoorOpen && isStageForeground) {
             var lastNanos = withFrameNanos { it }
-            while (selectedViewMode == CarViewMode.AUTO_ROTATE && !anyDoorOpen && isStageForeground) {
+            while (!isLiveMapMode && selectedViewMode == CarViewMode.AUTO_ROTATE && !anyDoorOpen && isStageForeground) {
                 val now = withFrameNanos { it }
                 val dtSec = ((now - lastNanos) / 1_000_000_000f).coerceAtMost(0.05f)
                 lastNanos = now
@@ -488,13 +558,17 @@ fun KiaRioInteractiveStage(
 
         if (!rightOpenNow && !leftOpenNow && !trunkOpenNow) {
             synchronized(doorCache) { doorCache.evictAll() }
-            if (!isUserDraggingTurntable && selectedViewMode != CarViewMode.AUTO_ROTATE) {
-                // Once all doors are closed, smoothly return to the manually selected view (or Auto view target)
-                // without changing the bottom view-selector indicator
-                val returnFrame = selectedViewMode?.targetFrame ?: if (isAutoViewMode && autoDrivingBackActive) {
+            if (!isUserDraggingTurntable && (isLiveMapMode || selectedViewMode != CarViewMode.AUTO_ROTATE)) {
+                // Once all doors are closed, smoothly return to the locked Back view (Live Map),
+                // manually selected view, or Auto view target without changing the bottom view-selector indicator
+                val returnFrame = if (isLiveMapMode) {
                     CarViewMode.BACK.targetFrame ?: 164f
                 } else {
-                    CarViewMode.FRONT_45.targetFrame ?: 72f
+                    selectedViewMode?.targetFrame ?: if (isAutoViewMode && autoDrivingBackActive) {
+                        CarViewMode.BACK.targetFrame ?: 164f
+                    } else {
+                        CarViewMode.FRONT_45.targetFrame ?: 72f
+                    }
                 }
                 animateTurntableTo(returnFrame)
             }
@@ -514,6 +588,9 @@ fun KiaRioInteractiveStage(
 
     val paintColorFilter = remember(telemetry.paintColor) {
         createCarPaintColorFilter(telemetry.paintColor)
+    }
+    val liveMapNightColorFilter = remember(telemetry.paintColor) {
+        createLiveMapNightCarColorFilter(telemetry.paintColor)
     }
 
     val lights = telemetry.lights
@@ -545,7 +622,7 @@ fun KiaRioInteractiveStage(
         (if (showRightDoorAnim) 1 else 0) +
         (if (showTrunkAnim) 1 else 0)
 
-    val activeRoadDirection = if (telemetry.roadEffectEnabled && activePanelsCount == 0) {
+    val activeRoadDirection = if (!isLiveMapMode && telemetry.roadEffectEnabled && activePanelsCount == 0) {
         when {
             selectedViewMode == CarViewMode.FRONT -> RoadMotionDirection.FRONT
             selectedViewMode == CarViewMode.BACK -> RoadMotionDirection.BACK
@@ -572,14 +649,16 @@ fun KiaRioInteractiveStage(
         ) {
         val stageMaxWidth = maxWidth
         val stageMaxHeight = maxHeight
-        // Car stage content (turntable + door/tailgate swing animations) nudged up slightly
+        val carScale = if (isLiveMapMode) 1.0f else 1.08f
+        val carVerticalOffset = if (isLiveMapMode) 0.dp else (-12).dp
+        // Car stage content (turntable + door/tailgate swing animations or bird-view Live Map asset)
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .offset(y = (-12).dp)
+                .offset(y = carVerticalOffset)
                 .then(
-                    if (activePanelsCount < 2) {
-                        Modifier.graphicsLayer { scaleX = 1.08f; scaleY = 1.08f }
+                    if (activePanelsCount < 2 && !isLiveMapMode) {
+                        Modifier.graphicsLayer { scaleX = carScale; scaleY = carScale }
                     } else {
                         Modifier
                     }
@@ -753,6 +832,24 @@ fun KiaRioInteractiveStage(
                 }
             }
 
+            // CASE 4.5: Bird-view rear silhouette exclusively for Live Map Mode (grounded + night-lit + sway)
+            isLiveMapMode -> {
+                val birdBmp = liveMapBirdViewFrame
+                if (birdBmp != null) {
+                    GroundedLiveMapBirdCar(
+                        birdBmp = birdBmp,
+                        nightColorFilter = liveMapNightColorFilter,
+                        speedKmh = currentSpeedKmh,
+                        isBrakingOrStopped = currentSpeedKmh <= 2 || lights.brake,
+                        turnSwayDeg = turnSwayDeg,
+                        modifier = Modifier
+                            .fillMaxHeight(0.37f)
+                            .aspectRatio(643f / 680f)
+                            .align(BiasAlignment(0f, 0.36f))
+                    )
+                }
+            }
+
             // CASE 5: 360° Turntable Mode — Transparent PNG 2°/Frame (180 frames: 000..179)
             else -> {
                 val frameIdx = ((turntableAnim.value.roundToInt() % TURNTABLE_COUNT) + TURNTABLE_COUNT) % TURNTABLE_COUNT
@@ -800,15 +897,17 @@ fun KiaRioInteractiveStage(
         }
 
         // BORDERLESS MINIMALIST TPMS READOUTS (AUTO-HIDE WHEN NO TPMS SIGNAL); door state is shown by the car animation itself
-        Text(
-            text = "Double-tap Reset",
-            color = Color(0xFF3E4452),
-            fontSize = 9.sp,
-            fontWeight = FontWeight.Medium,
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .padding(top = 6.dp)
-        )
+        if (!isLiveMapMode) {
+            Text(
+                text = "Double-tap Reset",
+                color = Color(0xFF3E4452),
+                fontSize = 9.sp,
+                fontWeight = FontWeight.Medium,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 6.dp)
+            )
+        }
 
         if (telemetry.tpmsSignalAvailable) {
             // Readouts hug the car body: front pair a bit below the top, rear pair kept above the
@@ -856,88 +955,92 @@ fun KiaRioInteractiveStage(
 
         // Tight turntable drag & double-tap hitbox bounded strictly around the car body
         // (below color selection/"Double-tap Reset", above horizon line/CarViewSelectionBar, aligned with PSI readouts).
-        val carDragSideInset = (stageMaxWidth * 0.11f).coerceIn(28.dp, 54.dp)
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(
-                    start = carDragSideInset,
-                    end = carDragSideInset,
-                    top = stageMaxHeight * TPMS_TOP_INSET_FRAC,
-                    bottom = stageMaxHeight * TPMS_BOTTOM_INSET_FRAC
-                )
-                .pointerInput(rightOpenNow, leftOpenNow, trunkOpenNow) {
-                    detectDragGestures(
-                        onDragStart = {
-                            onDragStateChanged(true)
-                            isUserDraggingTurntable = true
-                            CarViewSessionState.selectedViewMode = null
-                            CarViewSessionState.hasManualCustomAngle = true
-                            CarViewSessionState.autoDrivingBackActive = false
-                            CarViewSessionState.stoppedSinceElapsedMs = 0L
-                        },
-                        onDragEnd = {
-                            onDragStateChanged(false)
-                            if (rightOpenNow || leftOpenNow || trunkOpenNow) {
-                                isUserDraggingTurntable = false
+        if (!isLiveMapMode) {
+            val carDragSideInset = (stageMaxWidth * 0.11f).coerceIn(28.dp, 54.dp)
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(
+                        start = carDragSideInset,
+                        end = carDragSideInset,
+                        top = stageMaxHeight * TPMS_TOP_INSET_FRAC,
+                        bottom = stageMaxHeight * TPMS_BOTTOM_INSET_FRAC
+                    )
+                    .pointerInput(rightOpenNow, leftOpenNow, trunkOpenNow) {
+                        detectDragGestures(
+                            onDragStart = {
+                                onDragStateChanged(true)
+                                isUserDraggingTurntable = true
+                                CarViewSessionState.selectedViewMode = null
+                                CarViewSessionState.hasManualCustomAngle = true
+                                CarViewSessionState.autoDrivingBackActive = false
+                                CarViewSessionState.stoppedSinceElapsedMs = 0L
+                            },
+                            onDragEnd = {
+                                onDragStateChanged(false)
+                                if (rightOpenNow || leftOpenNow || trunkOpenNow) {
+                                    isUserDraggingTurntable = false
+                                }
+                            },
+                            onDragCancel = {
+                                onDragStateChanged(false)
                             }
-                        },
-                        onDragCancel = {
-                            onDragStateChanged(false)
-                        }
-                    ) { change, dragAmount ->
-                        change.consume()
-                        scope.launch {
-                            // 180 frames (2 deg/frame): ~514px drag spans a full 360° orbit
-                            turntableAnim.snapTo(turntableAnim.value + dragAmount.x * 0.35f)
+                        ) { change, dragAmount ->
+                            change.consume()
+                            scope.launch {
+                                // 180 frames (2 deg/frame): ~514px drag spans a full 360° orbit
+                                turntableAnim.snapTo(turntableAnim.value + dragAmount.x * 0.35f)
+                            }
                         }
                     }
-                }
-                .pointerInput(rightOpenNow, leftOpenNow, trunkOpenNow) {
-                    detectTapGestures(
-                        onDoubleTap = {
-                            isUserDraggingTurntable = rightOpenNow || leftOpenNow || trunkOpenNow
-                            CarViewSessionState.selectedViewMode = null
-                            CarViewSessionState.hasManualCustomAngle = false
-                            CarViewSessionState.stoppedSinceElapsedMs = 0L
-                            val movingFast = latestSpeedKmh > AUTO_BACK_SPEED_THRESHOLD_KMH
-                            CarViewSessionState.autoDrivingBackActive = movingFast
-                            val targetFrame = if (movingFast) {
-                                CarViewMode.BACK.targetFrame ?: 164f
-                            } else {
-                                CarViewMode.FRONT_45.targetFrame ?: 72f
+                    .pointerInput(rightOpenNow, leftOpenNow, trunkOpenNow) {
+                        detectTapGestures(
+                            onDoubleTap = {
+                                isUserDraggingTurntable = rightOpenNow || leftOpenNow || trunkOpenNow
+                                CarViewSessionState.selectedViewMode = null
+                                CarViewSessionState.hasManualCustomAngle = false
+                                CarViewSessionState.stoppedSinceElapsedMs = 0L
+                                val movingFast = latestSpeedKmh > AUTO_BACK_SPEED_THRESHOLD_KMH
+                                CarViewSessionState.autoDrivingBackActive = movingFast
+                                val targetFrame = if (movingFast) {
+                                    CarViewMode.BACK.targetFrame ?: 164f
+                                } else {
+                                    CarViewMode.FRONT_45.targetFrame ?: 72f
+                                }
+                                scope.launch {
+                                    animateTurntableTo(targetFrame)
+                                }
                             }
-                            scope.launch {
-                                animateTurntableTo(targetFrame)
-                            }
-                        }
-                    )
-                }
-        )
+                        )
+                    }
+            )
+        }
         }
 
-        Spacer(modifier = Modifier.height(6.dp))
+        if (!isLiveMapMode) {
+            Spacer(modifier = Modifier.height(6.dp))
 
-        CarViewSelectionBar(
-            // Nudged up a little, closer to the showroom horizon line
-            modifier = Modifier.offset(y = (-10).dp),
-            selectedMode = selectedViewMode,
-            onSelectMode = { mode ->
-                CarViewSessionState.selectedViewMode = mode
-                CarViewSessionState.hasManualCustomAngle = false
-                CarViewSessionState.autoDrivingBackActive = false
-                CarViewSessionState.stoppedSinceElapsedMs = 0L
-                val target = mode.targetFrame
-                if (target == null) {
-                    isUserDraggingTurntable = rightOpenNow || leftOpenNow || trunkOpenNow
-                } else {
-                    isUserDraggingTurntable = (mode != CarViewMode.BACK_45) && (rightOpenNow || leftOpenNow || trunkOpenNow)
-                    scope.launch {
-                        animateTurntableTo(target)
+            CarViewSelectionBar(
+                // Nudged up a little, closer to the showroom horizon line
+                modifier = Modifier.offset(y = (-10).dp),
+                selectedMode = selectedViewMode,
+                onSelectMode = { mode ->
+                    CarViewSessionState.selectedViewMode = mode
+                    CarViewSessionState.hasManualCustomAngle = false
+                    CarViewSessionState.autoDrivingBackActive = false
+                    CarViewSessionState.stoppedSinceElapsedMs = 0L
+                    val target = mode.targetFrame
+                    if (target == null) {
+                        isUserDraggingTurntable = rightOpenNow || leftOpenNow || trunkOpenNow
+                    } else {
+                        isUserDraggingTurntable = (mode != CarViewMode.BACK_45) && (rightOpenNow || leftOpenNow || trunkOpenNow)
+                        scope.launch {
+                            animateTurntableTo(target)
+                        }
                     }
                 }
-            }
-        )
+            )
+        }
     }
 }
 
@@ -1119,49 +1222,236 @@ private fun CarViewSelectionBar(
     }
 }
 
+private fun paintRgbScale(paintColor: KiaRioPaintColor): Triple<Float, Float, Float> = when (paintColor) {
+    KiaRioPaintColor.SNOW_WHITE_PEARL -> Triple(1.0f, 1.0f, 1.0f)
+    KiaRioPaintColor.BRIGHT_SILVER -> Triple(0.82f, 0.85f, 0.90f)
+    KiaRioPaintColor.SIGNAL_RED -> Triple(0.95f, 0.28f, 0.30f)
+    KiaRioPaintColor.WENDY_BROWN -> Triple(0.68f, 0.54f, 0.44f)
+    KiaRioPaintColor.AURORA_BLACK -> Triple(0.38f, 0.40f, 0.45f)
+}
+
 private fun createCarPaintColorFilter(paintColor: KiaRioPaintColor): ColorFilter? {
-    return when (paintColor) {
-        KiaRioPaintColor.SNOW_WHITE_PEARL -> null
-        KiaRioPaintColor.BRIGHT_SILVER -> ColorFilter.colorMatrix(
-            ColorMatrix(
-                floatArrayOf(
-                    0.82f, 0f, 0f, 0f, 0f,
-                    0f, 0.85f, 0f, 0f, 0f,
-                    0f, 0f, 0.90f, 0f, 0f,
-                    0f, 0f, 0f, 1f, 0f
-                )
+    if (paintColor == KiaRioPaintColor.SNOW_WHITE_PEARL) return null
+    val (r, g, b) = paintRgbScale(paintColor)
+    return ColorFilter.colorMatrix(
+        ColorMatrix(
+            floatArrayOf(
+                r, 0f, 0f, 0f, 0f,
+                0f, g, 0f, 0f, 0f,
+                0f, 0f, b, 0f, 0f,
+                0f, 0f, 0f, 1f, 0f
             )
         )
-        KiaRioPaintColor.SIGNAL_RED -> ColorFilter.colorMatrix(
-            ColorMatrix(
-                floatArrayOf(
-                    0.95f, 0f, 0f, 0f, 0f,
-                    0f, 0.28f, 0f, 0f, 0f,
-                    0f, 0f, 0.30f, 0f, 0f,
-                    0f, 0f, 0f, 1f, 0f
-                )
+    )
+}
+
+private fun createLiveMapNightCarColorFilter(paintColor: KiaRioPaintColor): ColorFilter {
+    val (r, g, b) = paintRgbScale(paintColor)
+    // Cool night-ambient grading so the daylight studio car blends onto the dark night map
+    val nr = r * 0.80f
+    val ng = g * 0.83f
+    val nb = b * 0.88f
+    return ColorFilter.colorMatrix(
+        ColorMatrix(
+            floatArrayOf(
+                nr, 0f, 0f, 0f, 0f,
+                0f, ng, 0f, 0f, 0f,
+                0f, 0f, nb, 0f, 0f,
+                0f, 0f, 0f, 1f, 0f
             )
         )
-        KiaRioPaintColor.WENDY_BROWN -> ColorFilter.colorMatrix(
-            ColorMatrix(
-                floatArrayOf(
-                    0.68f, 0f, 0f, 0f, 0f,
-                    0f, 0.54f, 0f, 0f, 0f,
-                    0f, 0f, 0.44f, 0f, 0f,
-                    0f, 0f, 0f, 1f, 0f
-                )
+    )
+}
+
+@Composable
+private fun GroundedLiveMapBirdCar(
+    birdBmp: ImageBitmap,
+    nightColorFilter: ColorFilter,
+    speedKmh: Int,
+    isBrakingOrStopped: Boolean,
+    turnSwayDeg: Float,
+    modifier: Modifier = Modifier
+) {
+    val brakeGlowAlpha by animateFloatAsState(
+        targetValue = if (isBrakingOrStopped) 1f else 0.42f,
+        animationSpec = tween(durationMillis = 220),
+        label = "liveMapBrakeGlow"
+    )
+    val headlightAlpha by animateFloatAsState(
+        targetValue = if (speedKmh > 2) 0.30f else 0.20f,
+        animationSpec = tween(durationMillis = 260),
+        label = "liveMapHeadlightAlpha"
+    )
+
+    Box(
+        modifier = modifier.graphicsLayer { rotationZ = turnSwayDeg }
+    ) {
+        // Road-plane grounding layer directly beneath the car (unclipped so beams & shadow spill onto asphalt)
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val w = size.width
+            val h = size.height
+
+            // 1. Subtle perspective Tesla/BYD-style ground anchor ring beneath chassis
+            val ringTopLeft = Offset(-w * 0.22f, h * 0.42f)
+            val ringSize = Size(w * 1.44f, h * 0.68f)
+            val ringCenter = Offset(ringTopLeft.x + ringSize.width * 0.5f, ringTopLeft.y + ringSize.height * 0.5f)
+            drawOval(
+                brush = Brush.radialGradient(
+                    0.0f to Color(0xFF6B98FF).copy(alpha = 0.06f),
+                    0.7f to Color(0xFF6B98FF).copy(alpha = 0.03f),
+                    1.0f to Color.Transparent,
+                    center = ringCenter,
+                    radius = ringSize.width * 0.5f
+                ),
+                topLeft = ringTopLeft,
+                size = ringSize
             )
-        )
-        KiaRioPaintColor.AURORA_BLACK -> ColorFilter.colorMatrix(
-            ColorMatrix(
-                floatArrayOf(
-                    0.38f, 0f, 0f, 0f, 0f,
-                    0f, 0.40f, 0f, 0f, 0f,
-                    0f, 0f, 0.45f, 0f, 0f,
-                    0f, 0f, 0f, 1f, 0f
-                )
+            drawOval(
+                color = Color(0xFF7FA6FF).copy(alpha = 0.18f),
+                topLeft = ringTopLeft,
+                size = ringSize,
+                style = Stroke(width = 1.2.dp.toPx())
             )
+
+            // 2. Soft diffused headlight light wash hugging the asphalt right ahead of the hood (zero hard edges)
+            val washCenter = Offset(w * 0.50f, -h * 0.08f)
+            drawOval(
+                brush = Brush.radialGradient(
+                    0.00f to Color(0xFFD6E8FF).copy(alpha = headlightAlpha * 0.46f),
+                    0.50f to Color(0xFFD6E8FF).copy(alpha = headlightAlpha * 0.16f),
+                    1.00f to Color.Transparent,
+                    center = washCenter,
+                    radius = w * 0.72f
+                ),
+                topLeft = Offset(-w * 0.22f, -h * 0.40f),
+                size = Size(w * 1.44f, h * 0.64f),
+                blendMode = BlendMode.Plus
+            )
+            for (lampCenterX in floatArrayOf(w * 0.25f, w * 0.75f)) {
+                val lc = Offset(lampCenterX, -h * 0.02f)
+                drawOval(
+                    brush = Brush.radialGradient(
+                        0.00f to Color(0xFFEBF4FF).copy(alpha = headlightAlpha * 0.52f),
+                        0.50f to Color(0xFFEBF4FF).copy(alpha = headlightAlpha * 0.18f),
+                        1.00f to Color.Transparent,
+                        center = lc,
+                        radius = w * 0.32f
+                    ),
+                    topLeft = Offset(lampCenterX - w * 0.32f, -h * 0.23f),
+                    size = Size(w * 0.64f, h * 0.42f),
+                    blendMode = BlendMode.Plus
+                )
+            }
+
+            // 3. Dual Contact Shadow: soft cast shadow + tight undercarriage & tire Ambient Occlusion
+            val outerShadowCenter = Offset(w * 0.50f, h * 0.78f)
+            drawOval(
+                brush = Brush.radialGradient(
+                    0.00f to Color(0xFF010204).copy(alpha = 0.80f),
+                    0.55f to Color(0xFF010204).copy(alpha = 0.36f),
+                    1.00f to Color.Transparent,
+                    center = outerShadowCenter,
+                    radius = w * 0.60f
+                ),
+                topLeft = Offset(-w * 0.08f, h * 0.54f),
+                size = Size(w * 1.16f, h * 0.48f)
+            )
+            val coreShadowCenter = Offset(w * 0.50f, h * 0.86f)
+            drawOval(
+                brush = Brush.radialGradient(
+                    0.00f to Color.Black.copy(alpha = 0.94f),
+                    0.65f to Color.Black.copy(alpha = 0.62f),
+                    1.00f to Color.Transparent,
+                    center = coreShadowCenter,
+                    radius = w * 0.48f
+                ),
+                topLeft = Offset(w * 0.02f, h * 0.72f),
+                size = Size(w * 0.96f, h * 0.28f)
+            )
+            for (wheelX in floatArrayOf(w * 0.16f, w * 0.84f)) {
+                val wc = Offset(wheelX, h * 0.90f)
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        0.00f to Color.Black.copy(alpha = 0.92f),
+                        0.60f to Color.Black.copy(alpha = 0.45f),
+                        1.00f to Color.Transparent,
+                        center = wc,
+                        radius = w * 0.14f
+                    ),
+                    radius = w * 0.14f,
+                    center = wc
+                )
+            }
+
+            // 4. Rear taillight / brake crimson spill on asphalt behind bumper
+            val spillAlpha = 0.18f + 0.30f * brakeGlowAlpha
+            for (spillX in floatArrayOf(w * 0.18f, w * 0.82f)) {
+                val sc = Offset(spillX, h * 0.97f)
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        0.00f to Color(0xFFFF1E3A).copy(alpha = spillAlpha),
+                        0.55f to Color(0xFFD50020).copy(alpha = spillAlpha * 0.42f),
+                        1.00f to Color.Transparent,
+                        center = sc,
+                        radius = w * 0.26f
+                    ),
+                    radius = w * 0.26f,
+                    center = sc,
+                    blendMode = BlendMode.Plus
+                )
+            }
+        }
+
+        // Car body sprite tinted with night-ambient grading
+        Image(
+            bitmap = birdBmp,
+            contentDescription = "Kia Rio Live Map Rear View",
+            contentScale = ContentScale.Fit,
+            colorFilter = nightColorFilter,
+            modifier = Modifier.fillMaxSize()
         )
+
+        // Precision taillight + spoiler HMSL LED glow overlay aligned to the car silhouette
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val w = size.width
+            val h = size.height
+            val lampRadius = w * 0.14f
+            for (lampX in floatArrayOf(w * 0.155f, w * 0.845f)) {
+                val c = Offset(lampX, h * 0.585f)
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        0.00f to Color(0xFFFF8A80).copy(alpha = 0.55f * brakeGlowAlpha),
+                        0.38f to Color(0xFFFF1744).copy(alpha = 0.72f * brakeGlowAlpha),
+                        1.00f to Color.Transparent,
+                        center = c,
+                        radius = lampRadius
+                    ),
+                    radius = lampRadius,
+                    center = c,
+                    blendMode = BlendMode.Plus
+                )
+            }
+            if (isBrakingOrStopped) {
+                val hStart = Offset(w * 0.39f, h * 0.348f)
+                val hEnd = Offset(w * 0.61f, h * 0.348f)
+                drawLine(
+                    color = Color(0xFFFF1744).copy(alpha = 0.70f),
+                    start = hStart,
+                    end = hEnd,
+                    strokeWidth = h * 0.020f,
+                    cap = StrokeCap.Round,
+                    blendMode = BlendMode.Plus
+                )
+                drawLine(
+                    color = Color(0xFFFFA8A0).copy(alpha = 0.90f),
+                    start = hStart,
+                    end = hEnd,
+                    strokeWidth = h * 0.008f,
+                    cap = StrokeCap.Round,
+                    blendMode = BlendMode.Plus
+                )
+            }
+        }
     }
 }
 

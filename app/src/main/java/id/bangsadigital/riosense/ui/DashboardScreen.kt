@@ -108,6 +108,7 @@ import id.bangsadigital.riosense.BuildConfig
 import id.bangsadigital.riosense.R
 import id.bangsadigital.riosense.VoiceDashboardNavigation
 import id.bangsadigital.riosense.data.AppUpdateManager
+import id.bangsadigital.riosense.data.SimulatedMapDriveController
 import id.bangsadigital.riosense.data.VehicleRepository
 import id.bangsadigital.riosense.launcher.InstalledAppsRepository
 import id.bangsadigital.riosense.launcher.MediaSessionBridge
@@ -117,6 +118,7 @@ import id.bangsadigital.riosense.model.BackgroundTarget
 import id.bangsadigital.riosense.model.BuiltInWidgetType
 import id.bangsadigital.riosense.model.DockDisplayMode
 import id.bangsadigital.riosense.model.DockPosition
+import id.bangsadigital.riosense.model.HomeStageBackdropMode
 import id.bangsadigital.riosense.model.InstalledAppInfo
 import id.bangsadigital.riosense.model.KiaRioPaintColor
 import id.bangsadigital.riosense.model.LAUNCHER_PAGE_APPS
@@ -178,6 +180,7 @@ import id.bangsadigital.riosense.ui.components.LauncherAppDrawerPage
 import id.bangsadigital.riosense.ui.components.LauncherWidgetsHeader
 import id.bangsadigital.riosense.ui.components.LeftSpeedAndSecurityPanel
 import id.bangsadigital.riosense.ui.components.LiquidMagneticPageIndicator
+import id.bangsadigital.riosense.ui.components.LiveRoadMapBackdrop
 import id.bangsadigital.riosense.ui.components.LocalAppTourRegistry
 import id.bangsadigital.riosense.ui.components.PipMiniDashboard
 import id.bangsadigital.riosense.ui.components.RightEngineTelemetryPanel
@@ -247,6 +250,27 @@ fun RioSenseDashboardScreen(
     }
     var isCarDragging by remember { mutableStateOf(false) }
     var homeRoadDirection by remember { mutableStateOf<RoadMotionDirection?>(null) }
+
+    val simMapDrive by SimulatedMapDriveController.state.collectAsState()
+    val latestSimSpeed by rememberUpdatedState(telemetry.speedKmh)
+    LaunchedEffect(telemetry.simulatorMode) {
+        if (!telemetry.simulatorMode) {
+            SimulatedMapDriveController.clear()
+        }
+    }
+    LaunchedEffect(telemetry.simulatorMode, simMapDrive.activePresetId, simMapDrive.isPlaying) {
+        if (!telemetry.simulatorMode || simMapDrive.activePresetId == null || !simMapDrive.isPlaying) {
+            return@LaunchedEffect
+        }
+        while (telemetry.simulatorMode && SimulatedMapDriveController.state.value.isPlaying) {
+            delay(100L)
+            SimulatedMapDriveController.advance(dtSec = 0.1f, speedKmh = latestSimSpeed)
+            if (SimulatedMapDriveController.state.value.arrivedAtDestination) {
+                repository.setSpeedAndRpm(0, 780)
+                break
+            }
+        }
+    }
 
     var installedApps by remember { mutableStateOf<List<InstalledAppInfo>>(emptyList()) }
     var pinFeedback by remember { mutableStateOf<String?>(null) }
@@ -1841,11 +1865,25 @@ fun RioSenseDashboardScreen(
 
                 page == homePageIndex -> {
                     Box(modifier = Modifier.fillMaxSize()) {
-                        RoadMotionBackdrop(
-                            direction = homeRoadDirection,
-                            speedKmh = telemetry.displaySpeedKmh,
-                            modifier = Modifier.fillMaxSize()
-                        )
+                        if (telemetry.homeStageBackdropMode == HomeStageBackdropMode.LIVE_MAP) {
+                            LiveRoadMapBackdrop(
+                                latitude = telemetry.liveLatitude,
+                                longitude = telemetry.liveLongitude,
+                                bearingDeg = telemetry.liveBearingDeg,
+                                hasBearing = telemetry.hasLiveBearing,
+                                speedKmh = telemetry.displaySpeedKmh,
+                                isSimulatorMode = telemetry.simulatorMode,
+                                isPageVisible = pagerState.currentPage == homePageIndex,
+                                isIdLang = LocalAppLanguage.current == AppLanguage.ID,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        } else {
+                            RoadMotionBackdrop(
+                                direction = homeRoadDirection,
+                                speedKmh = telemetry.displaySpeedKmh,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        }
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
@@ -2491,6 +2529,9 @@ fun RioSenseDashboardScreen(
                 SimulatorAndSettingsSheet(
                     telemetry = telemetry,
                     onSetSimulatorMode = { enabled -> repository.setSimulatorMode(enabled) },
+                    onActivateLiveMapMode = {
+                        repository.setHomeStageBackdropMode(HomeStageBackdropMode.LIVE_MAP)
+                    },
                     simTripCount = simTripCount,
                     simServiceCount = simServiceCount,
                     simLogCount = simLogCount,
@@ -2567,6 +2608,12 @@ fun RioSenseDashboardScreen(
                     },
                     onTopBarBrandLogoChange = { logo ->
                         repository.setTopBarBrandLogo(logo)
+                    },
+                    onHomeStageBackdropModeChange = { mode ->
+                        repository.setHomeStageBackdropMode(mode)
+                        if (mode == HomeStageBackdropMode.LIVE_MAP && !hasLocationPermission) {
+                            onRequestPreciseLocationPermission()
+                        }
                     },
                     onRoadEffectEnabledChange = { enabled ->
                         repository.setRoadEffectEnabled(enabled)

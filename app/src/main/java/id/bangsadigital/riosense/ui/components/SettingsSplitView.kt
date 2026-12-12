@@ -82,6 +82,7 @@ import id.bangsadigital.riosense.model.AppIconSize
 import id.bangsadigital.riosense.model.DockDisplayMode
 import id.bangsadigital.riosense.model.DockPosition
 import id.bangsadigital.riosense.model.DockSize
+import id.bangsadigital.riosense.model.HomeStageBackdropMode
 import id.bangsadigital.riosense.model.LauncherSettings
 import id.bangsadigital.riosense.model.TopBarBrandLogo
 import id.bangsadigital.riosense.model.VehicleTelemetry
@@ -141,6 +142,7 @@ internal fun IPadSettingsContainer(
     onVoiceButtonStyleChange: (VoiceButtonStyle) -> Unit,
     onTripRecordingEnabledChange: (Boolean) -> Unit,
     onTopBarBrandLogoChange: (TopBarBrandLogo) -> Unit,
+    onHomeStageBackdropModeChange: (HomeStageBackdropMode) -> Unit,
     onRoadEffectEnabledChange: (Boolean) -> Unit,
     launcherSettings: LauncherSettings,
     hasOverlayPermission: Boolean,
@@ -497,6 +499,7 @@ internal fun IPadSettingsContainer(
                                     launcherSettings = launcherSettings,
                                     isIdLang = isIdLang,
                                     onRoadEffectEnabledChange = onRoadEffectEnabledChange,
+                                    onHomeStageBackdropModeChange = onHomeStageBackdropModeChange,
                                     onTopBarBrandLogoChange = onTopBarBrandLogoChange,
                                     onOpenIconSubPage = { activeSubPage = SettingsSubPage.ICON_STYLE },
                                     onOpenBackgroundPicker = onOpenBackgroundPicker
@@ -615,6 +618,7 @@ private fun DisplaySettingsPane(
     launcherSettings: LauncherSettings,
     isIdLang: Boolean,
     onRoadEffectEnabledChange: (Boolean) -> Unit,
+    onHomeStageBackdropModeChange: (HomeStageBackdropMode) -> Unit,
     onTopBarBrandLogoChange: (TopBarBrandLogo) -> Unit,
     onOpenIconSubPage: () -> Unit,
     onOpenBackgroundPicker: () -> Unit
@@ -638,6 +642,28 @@ private fun DisplaySettingsPane(
 
     SettingsSectionGroup(title = "DASHBOARD") {
         SettingsInsetCard {
+            SettingsRowShell(label = s.homeStageBackdropLabel) {
+                ObsidianSegmentedRow {
+                    listOf(
+                        HomeStageBackdropMode.DEFAULT_STUDIO to s.homeStageBackdropDefault,
+                        HomeStageBackdropMode.LIVE_MAP to s.homeStageBackdropMap
+                    ).forEach { (mode, label) ->
+                        val selected = telemetry.homeStageBackdropMode == mode
+                        ObsidianSegmentBox(
+                            selected = selected,
+                            onClick = { onHomeStageBackdropModeChange(mode) }
+                        ) {
+                            Text(
+                                text = label,
+                                color = obsidianSegmentTextColor(selected),
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
+                    }
+                }
+            }
+            SettingsHairlineDivider()
             SettingsRowShell(label = s.roadEffectLabel) {
                 ObsidianToggle(
                     checked = telemetry.roadEffectEnabled,

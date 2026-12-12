@@ -51,6 +51,7 @@ import id.bangsadigital.riosense.data.RioSenseCacheManager
 import id.bangsadigital.riosense.data.TripGpsTracker
 import id.bangsadigital.riosense.data.TripTrackingService
 import id.bangsadigital.riosense.data.VehicleRepository
+import id.bangsadigital.riosense.model.HomeStageBackdropMode
 import id.bangsadigital.riosense.launcher.ExternalProjectionGuard
 import id.bangsadigital.riosense.launcher.GlobalDockOverlayService
 import id.bangsadigital.riosense.launcher.InstalledAppsRepository
@@ -462,6 +463,9 @@ class MainActivity : ComponentActivity() {
         tripGpsTracker = TripGpsTracker(
             context = applicationContext,
             onSpeedChanged = { kmh -> vehicleRepository.updateGpsSpeed(kmh, signalActive = true) },
+            onPositionChanged = { lat, lng, bearing, hasBearing ->
+                vehicleRepository.updateLiveGpsPosition(lat, lng, bearing, hasBearing)
+            },
             onPointCaptured = { point, deltaKm -> vehicleRepository.recordGpsUpdate(point, deltaKm) }
         )
         appWidgetController = RioSenseAppWidgetController(this)
@@ -523,10 +527,14 @@ class MainActivity : ComponentActivity() {
             val maintenance by vehicleRepository.maintenance.collectAsState()
             val needsBackgroundTripGps = telemetry.tripRecordingEnabled ||
                 (!telemetry.obdConnected && maintenance.odometerSynced)
-            val needsLiveGps = needsBackgroundTripGps || (!telemetry.obdConnected && !telemetry.simulatorMode)
+            val needsLiveGps = needsBackgroundTripGps ||
+                telemetry.homeStageBackdropMode == HomeStageBackdropMode.LIVE_MAP ||
+                (!telemetry.obdConnected && !telemetry.simulatorMode)
             // GPS permission is asked by the tour's last setup step (and on demand by GPS features)
-            LaunchedEffect(needsLiveGps, needsBackgroundTripGps, hasFineLocationPermission) {
-                if (needsLiveGps && hasFineLocationPermission) {
+            LaunchedEffect(needsLiveGps, needsBackgroundTripGps, hasFineLocationPermission, hasLocationPermission, telemetry.homeStageBackdropMode) {
+                val canTrackGps = hasFineLocationPermission ||
+                    (telemetry.homeStageBackdropMode == HomeStageBackdropMode.LIVE_MAP && hasLocationPermission)
+                if (needsLiveGps && canTrackGps) {
                     tripGpsTracker.startTracking()
                 } else {
                     tripGpsTracker.stopTracking()
@@ -647,8 +655,11 @@ class MainActivity : ComponentActivity() {
         val needsBackgroundTripGps = currentTelemetry.tripRecordingEnabled ||
             (!currentTelemetry.obdConnected && vehicleRepository.maintenance.value.odometerSynced)
         val needsLiveGps = needsBackgroundTripGps ||
+            currentTelemetry.homeStageBackdropMode == HomeStageBackdropMode.LIVE_MAP ||
             (!currentTelemetry.obdConnected && !currentTelemetry.simulatorMode)
-        if (needsLiveGps && hasFineLocationPermission) {
+        val canTrackGps = hasFineLocationPermission ||
+            (currentTelemetry.homeStageBackdropMode == HomeStageBackdropMode.LIVE_MAP && hasLocationPermission)
+        if (needsLiveGps && canTrackGps) {
             tripGpsTracker.ensureTracking()
         }
         if (needsBackgroundTripGps && hasFineLocationPermission) {

@@ -10,6 +10,7 @@ import id.bangsadigital.riosense.model.BuiltInWidgetType
 import id.bangsadigital.riosense.model.DockDisplayMode
 import id.bangsadigital.riosense.model.DockPosition
 import id.bangsadigital.riosense.model.DockSize
+import id.bangsadigital.riosense.model.HomeStageBackdropMode
 import id.bangsadigital.riosense.model.KiaRioPaintColor
 import id.bangsadigital.riosense.model.LauncherSettings
 import id.bangsadigital.riosense.model.MAX_WIDGET_PAGES
@@ -60,6 +61,7 @@ class RioSensePreferences(context: Context) {
         private const val KEY_TRIP_RECORDING_ENABLED = "trip_recording_enabled"
         private const val KEY_TOP_BAR_BRAND_LOGO = "top_bar_brand_logo"
         private const val KEY_ROAD_EFFECT_ENABLED = "road_effect_enabled"
+        private const val KEY_HOME_STAGE_BACKDROP_MODE = "home_stage_backdrop_mode"
         private const val KEY_APP_LANGUAGE = "app_language"
         private const val KEY_APP_TOUR_COMPLETED = "app_tour_completed"
         private const val KEY_APP_TOUR_RESUME_STEP = "app_tour_resume_step"
@@ -119,6 +121,11 @@ class RioSensePreferences(context: Context) {
             TopBarBrandLogo.valueOf(brandLogoName ?: base.topBarBrandLogo.name)
         }.getOrDefault(base.topBarBrandLogo)
 
+        val backdropModeName = prefs.getString(KEY_HOME_STAGE_BACKDROP_MODE, base.homeStageBackdropMode.name)
+        val backdropMode = runCatching {
+            HomeStageBackdropMode.valueOf(backdropModeName ?: base.homeStageBackdropMode.name)
+        }.getOrDefault(base.homeStageBackdropMode)
+
         return base.copy(
             paintColor = paintColor,
             audioAlarmMuted = prefs.getBoolean(KEY_AUDIO_MUTED, base.audioAlarmMuted),
@@ -135,6 +142,7 @@ class RioSensePreferences(context: Context) {
             ),
             topBarBrandLogo = brandLogo,
             roadEffectEnabled = prefs.getBoolean(KEY_ROAD_EFFECT_ENABLED, base.roadEffectEnabled),
+            homeStageBackdropMode = backdropMode,
             speedLockAlarmThresholdKmh = prefs.getInt(
                 KEY_SPEED_LOCK_KMH,
                 VehicleTelemetry.DEFAULT_SPEED_LOCK_THRESHOLD_KMH
@@ -177,6 +185,7 @@ class RioSensePreferences(context: Context) {
             .putBoolean(KEY_TRIP_RECORDING_ENABLED, telemetry.tripRecordingEnabled)
             .putString(KEY_TOP_BAR_BRAND_LOGO, telemetry.topBarBrandLogo.name)
             .putBoolean(KEY_ROAD_EFFECT_ENABLED, telemetry.roadEffectEnabled)
+            .putString(KEY_HOME_STAGE_BACKDROP_MODE, telemetry.homeStageBackdropMode.name)
             .putInt(KEY_SPEED_LOCK_KMH, telemetry.speedLockAlarmThresholdKmh)
             .putFloat(KEY_TPMS_LOW_PSI, telemetry.tpmsLowThresholdPsi)
             .putFloat(KEY_TPMS_HIGH_PSI, telemetry.tpmsHighThresholdPsi)

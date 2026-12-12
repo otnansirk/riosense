@@ -24,6 +24,7 @@ import kotlin.math.roundToInt
 class TripGpsTracker(
     private val context: Context,
     private val onSpeedChanged: (Int) -> Unit = {},
+    private val onPositionChanged: (lat: Double, lng: Double, bearingDeg: Float?, hasBearing: Boolean) -> Unit = { _, _, _, _ -> },
     private val onPointCaptured: (TripRoutePoint, Float) -> Unit
 ) {
     private val locationManager =
@@ -75,6 +76,15 @@ class TripGpsTracker(
             }
             val liveSpeedKmh = if (rawSpeedKmh < 3) 0 else rawSpeedKmh
             onSpeedChanged(liveSpeedKmh)
+
+            val computedBearing: Float? = when {
+                location.hasBearing() && ((location.hasSpeed() && location.speed >= 1.0f) || distM >= 4f) ->
+                    ((location.bearing % 360f) + 360f) % 360f
+                prev != null && distM >= 4f ->
+                    ((prev.bearingTo(location) % 360f) + 360f) % 360f
+                else -> null
+            }
+            onPositionChanged(location.latitude, location.longitude, computedBearing, computedBearing != null)
 
             val deltaKm = if (prev != null) {
                 val minMoveM = if (location.hasSpeed() && location.speed >= 1.2f) {
@@ -199,6 +209,25 @@ class TripGpsTracker(
         }
 
         isTracking = registeredAny
+        if (registeredAny) {
+            val seedProviders = buildList {
+                if (hasFine && LocationManager.GPS_PROVIDER in providers) add(LocationManager.GPS_PROVIDER)
+                if (hasFine && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && LocationManager.FUSED_PROVIDER in providers) {
+                    add(LocationManager.FUSED_PROVIDER)
+                }
+                if (LocationManager.NETWORK_PROVIDER in providers) add(LocationManager.NETWORK_PROVIDER)
+            }
+            val latestKnown = seedProviders
+                .mapNotNull { provider -> runCatching { lm.getLastKnownLocation(provider) }.getOrNull() }
+                .filter { !it.hasAccuracy() || it.accuracy <= 250f }
+                .maxByOrNull { it.time }
+            if (latestKnown != null) {
+                val b = if (latestKnown.hasBearing() && latestKnown.bearing.isFinite()) {
+                    ((latestKnown.bearing % 360f) + 360f) % 360f
+                } else null
+                onPositionChanged(latestKnown.latitude, latestKnown.longitude, b, b != null)
+            }
+        }
         if (BuildConfig.DEBUG) {
             Log.d("RioSenseTrip", "startTracking registeredAny=$registeredAny providers=$providers")
         }

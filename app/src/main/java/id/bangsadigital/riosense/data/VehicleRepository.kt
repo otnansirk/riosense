@@ -12,6 +12,7 @@ import id.bangsadigital.riosense.model.DockDisplayMode
 import id.bangsadigital.riosense.model.DockPosition
 import id.bangsadigital.riosense.model.DockSize
 import id.bangsadigital.riosense.model.DoorState
+import id.bangsadigital.riosense.model.HomeStageBackdropMode
 import id.bangsadigital.riosense.model.InstalledAppInfo
 import id.bangsadigital.riosense.model.KiaRioPaintColor
 import id.bangsadigital.riosense.model.LauncherSettings
@@ -1347,6 +1348,33 @@ class VehicleRepository(context: Context? = null) {
         }
     }
 
+    fun updateLiveGpsPosition(lat: Double, lng: Double, bearingDeg: Float?, hasBearing: Boolean) {
+        _telemetry.update { state ->
+            val nextBearing = if (hasBearing && bearingDeg != null && bearingDeg.isFinite()) {
+                ((bearingDeg % 360f) + 360f) % 360f
+            } else {
+                state.liveBearingDeg
+            }
+            val nextHasBearing = (hasBearing && bearingDeg != null && bearingDeg.isFinite()) || state.hasLiveBearing
+            if (state.liveLatitude == lat &&
+                state.liveLongitude == lng &&
+                state.liveBearingDeg == nextBearing &&
+                state.hasLiveBearing == nextHasBearing &&
+                state.gpsSignalActive
+            ) {
+                state
+            } else {
+                state.copy(
+                    liveLatitude = lat,
+                    liveLongitude = lng,
+                    liveBearingDeg = nextBearing,
+                    hasLiveBearing = nextHasBearing,
+                    gpsSignalActive = true
+                )
+            }
+        }
+    }
+
     private fun checkStaleGpsSpeed(nowMs: Long = System.currentTimeMillis()) {
         val state = _telemetry.value
         val lastSpeedAt = lastGpsSpeedUpdateMs
@@ -1404,6 +1432,11 @@ class VehicleRepository(context: Context? = null) {
 
     fun setRoadEffectEnabled(enabled: Boolean) {
         _telemetry.update { it.copy(roadEffectEnabled = enabled) }
+        persistTelemetrySettings()
+    }
+
+    fun setHomeStageBackdropMode(mode: HomeStageBackdropMode) {
+        _telemetry.update { it.copy(homeStageBackdropMode = mode) }
         persistTelemetrySettings()
     }
 

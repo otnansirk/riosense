@@ -85,4 +85,7 @@ dependencies {
     // On-device Offline Semantic AI (ONNX Runtime Android)
     implementation("com.microsoft.onnxruntime:onnxruntime-android:1.19.2")
 
+    // Interactive OpenStreetMap Vector Map Backdrop (OpenGL ES, zero Google Play Services)
+    implementation("org.maplibre.gl:android-sdk-opengl:11.13.0")
+
 }
