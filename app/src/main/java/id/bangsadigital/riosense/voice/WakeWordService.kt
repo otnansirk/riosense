@@ -41,16 +41,10 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 
-enum class WakeWordPhrase(val displayLabel: String, val assetKeywordsPath: String) {
-    HAI_RIO("Hai Rio", "kws/keywords_hai_rio.txt"),
-    HALO_RIO("Halo Rio", "kws/keywords_halo_rio.txt"),
-    OKE_RIO("Oke Rio", "kws/keywords_oke_rio.txt")
-}
-
 enum class WakeWordSensitivity(val keywordsScore: Float, val keywordsThreshold: Float) {
     STRICT(keywordsScore = 1.5f, keywordsThreshold = 0.22f),
-    BALANCED(keywordsScore = 2.1f, keywordsThreshold = 0.12f),
-    SENSITIVE(keywordsScore = 2.8f, keywordsThreshold = 0.06f)
+    BALANCED(keywordsScore = 2.0f, keywordsThreshold = 0.14f),
+    SENSITIVE(keywordsScore = 2.5f, keywordsThreshold = 0.09f)
 }
 
 /**
@@ -59,19 +53,15 @@ enum class WakeWordSensitivity(val keywordsScore: Float, val keywordsThreshold: 
 object WakeWordSignals {
     private const val PREFS = "riosense_persistent_state"
     private const val KEY_ENABLED = "wake_word_enabled"
-    private const val KEY_PHRASE = "wake_word_phrase"
     private const val KEY_SENSITIVITY = "wake_word_sensitivity"
 
     private val _enabled = MutableStateFlow(false)
     val enabled: StateFlow<Boolean> = _enabled.asStateFlow()
 
-    private val _phrase = MutableStateFlow(WakeWordPhrase.HAI_RIO)
-    val phrase: StateFlow<WakeWordPhrase> = _phrase.asStateFlow()
-
     private val _sensitivity = MutableStateFlow(WakeWordSensitivity.BALANCED)
     val sensitivity: StateFlow<WakeWordSensitivity> = _sensitivity.asStateFlow()
 
-    /** Emits each time the configured wake phrase is spotted by the neural KWS model. */
+    /** Emits each time a Rio/Kia wake phrase is spotted by the neural KWS model. */
     private val _detected = MutableSharedFlow<Long>(extraBufferCapacity = 1)
     val detected: SharedFlow<Long> = _detected.asStateFlowCompat()
 
@@ -87,7 +77,7 @@ object WakeWordSignals {
     private val _liveStatus = MutableStateFlow("")
     val liveStatus: StateFlow<String> = _liveStatus.asStateFlow()
 
-    /** Incremented when phrase or sensitivity changes so [WakeWordService] hot-reloads the spotter. */
+    /** Incremented when sensitivity changes so [WakeWordService] hot-reloads the spotter. */
     @Volatile
     internal var configVersion = 0
         private set
@@ -99,23 +89,11 @@ object WakeWordSignals {
     fun init(context: Context) {
         val sp = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         _enabled.value = sp.getBoolean(KEY_ENABLED, false)
-        _phrase.value = runCatching {
-            WakeWordPhrase.valueOf(sp.getString(KEY_PHRASE, WakeWordPhrase.HAI_RIO.name) ?: WakeWordPhrase.HAI_RIO.name)
-        }.getOrDefault(WakeWordPhrase.HAI_RIO)
         _sensitivity.value = runCatching {
             WakeWordSensitivity.valueOf(
                 sp.getString(KEY_SENSITIVITY, WakeWordSensitivity.BALANCED.name) ?: WakeWordSensitivity.BALANCED.name
             )
         }.getOrDefault(WakeWordSensitivity.BALANCED)
-    }
-
-    fun setPhrase(context: Context, phrase: WakeWordPhrase) {
-        if (_phrase.value == phrase) return
-        _phrase.value = phrase
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
-            .putString(KEY_PHRASE, phrase.name)
-            .apply()
-        configVersion++
     }
 
     fun setSensitivity(context: Context, sensitivity: WakeWordSensitivity) {
@@ -171,6 +149,7 @@ class WakeWordService : Service() {
         private const val KWS_DECODER = "kws/decoder-epoch-13-avg-2-chunk-16-left-64.onnx"
         private const val KWS_JOINER = "kws/joiner-epoch-13-avg-2-chunk-16-left-64.int8.onnx"
         private const val KWS_TOKENS = "kws/tokens.txt"
+        private const val KWS_KEYWORDS = "kws/keywords.txt"
 
         @Volatile
         var isRunning = false
@@ -235,7 +214,6 @@ class WakeWordService : Service() {
             this, 0, Intent(this, MainActivity::class.java),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
-        val phraseLabel = WakeWordSignals.phrase.value.displayLabel
         val notification: Notification = (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             Notification.Builder(this, CHANNEL_ID)
         } else {
@@ -243,7 +221,7 @@ class WakeWordService : Service() {
         })
             .setSmallIcon(R.drawable.ic_launcher_monochrome)
             .setContentTitle("Panggil suara aktif")
-            .setContentText("Mendengarkan \"$phraseLabel\" secara offline")
+            .setContentText("Mendengarkan \"Hai / Halo / Oke Rio & Kia\" secara offline")
             .setContentIntent(pi)
             .setOngoing(true)
             .build()
@@ -312,7 +290,7 @@ class WakeWordService : Service() {
         if (BuildConfig.DEBUG) android.util.Log.w("RioSenseWakeWord", msg)
     }
 
-    private fun createSpotter(phrase: WakeWordPhrase, sensitivity: WakeWordSensitivity): KeywordSpotter {
+    private fun createSpotter(sensitivity: WakeWordSensitivity): KeywordSpotter {
         val config = KeywordSpotterConfig(
             featConfig = FeatureConfig(
                 sampleRate = SAMPLE_RATE,
@@ -330,8 +308,8 @@ class WakeWordService : Service() {
                 provider = "cpu",
                 modelType = ""
             ),
-            maxActivePaths = 6,
-            keywordsFile = phrase.assetKeywordsPath,
+            maxActivePaths = 8,
+            keywordsFile = KWS_KEYWORDS,
             keywordsScore = sensitivity.keywordsScore,
             keywordsThreshold = sensitivity.keywordsThreshold,
             numTrailingBlanks = 1
@@ -345,7 +323,6 @@ class WakeWordService : Service() {
         var stream: OnlineStream? = null
         var recorderSession: RecorderSession? = null
 
-        var activePhrase = WakeWordSignals.phrase.value
         var activeSensitivity = WakeWordSignals.sensitivity.value
         var loadedConfigVersion = WakeWordSignals.configVersion
 
@@ -373,14 +350,12 @@ class WakeWordService : Service() {
             stream = null
             spotter = null
 
-            val phrase = WakeWordSignals.phrase.value
             val sens = WakeWordSignals.sensitivity.value
             loadedConfigVersion = WakeWordSignals.configVersion
-            activePhrase = phrase
             activeSensitivity = sens
 
             val loaded = runCatching {
-                createSpotter(phrase, sens)
+                createSpotter(sens)
             }.onFailure { err ->
                 android.util.Log.e("RioSenseWakeWord", "Failed to load Sherpa-ONNX KWS", err)
             }.getOrNull()
@@ -392,7 +367,7 @@ class WakeWordService : Service() {
 
             spotter = loaded
             stream = loaded.createStream()
-            log("KWS loaded phrase=${phrase.name} sens=${sens.name} score=${sens.keywordsScore} thr=${sens.keywordsThreshold}")
+            log("KWS loaded sens=${sens.name} score=${sens.keywordsScore} thr=${sens.keywordsThreshold}")
             return true
         }
 
@@ -408,7 +383,7 @@ class WakeWordService : Service() {
                 val ownSession = recorderSession?.recorder?.audioSessionId ?: -1
                 val reason = pauseReason(audioManager, ownSession)
                 if (reason != lastReason) {
-                    log(if (reason == null) "listening KWS (${activePhrase.displayLabel})" else "paused: $reason")
+                    log(if (reason == null) "listening KWS (Rio & Kia)" else "paused: $reason")
                     lastReason = reason
                 }
                 if (reason != null) {
@@ -486,10 +461,10 @@ class WakeWordService : Service() {
                 }
 
                 val rms = kotlin.math.sqrt(sumSq / read.coerceAtLeast(1)).toFloat()
-                val targetGain = if (rms < 0.0025f) {
+                val targetGain = if (rms < 0.0012f) {
                     1.0f
                 } else {
-                    (0.14f / rms).coerceIn(0.85f, 3.2f)
+                    (0.16f / rms).coerceIn(0.85f, 4.5f)
                 }
                 val smooth = if (targetGain < agcGain) 0.45f else 0.18f
                 agcGain += (targetGain - agcGain) * smooth
@@ -515,14 +490,16 @@ class WakeWordService : Service() {
                 while (activeSpotter.isReady(activeStream)) {
                     activeSpotter.decode(activeStream)
                     windowDecodes++
-                    val detectedKeyword = activeSpotter.getResult(activeStream).keyword.trim()
+                    val result = activeSpotter.getResult(activeStream)
+                    val detectedKeyword = result.keyword.trim()
                     if (detectedKeyword.isNotEmpty()) {
                         activeSpotter.reset(activeStream)
                         val hitMs = SystemClock.elapsedRealtime()
                         if (hitMs >= cooldownUntilMs) {
                             log(
                                 "DETECTED KWS keyword=\"$detectedKeyword\" " +
-                                    "phrase=${activePhrase.name} sens=${activeSensitivity.name} peak=$peak"
+                                    "tokens=\"${result.tokens.joinToString(" ")}\" " +
+                                    "sens=${activeSensitivity.name} peak=$peak"
                             )
                             cooldownUntilMs = hitMs + 2_500L
                             WakeWordSignals.pausedByRioSense = true
@@ -540,7 +517,7 @@ class WakeWordService : Service() {
                     lastHeartbeatMs = nowMs
                     log(
                         "KWS heartbeat peak=$windowPeak chunks=$windowChunks decodes=$windowDecodes " +
-                            "gain=${"%.2f".format(agcGain)} phrase=${activePhrase.name} sens=${activeSensitivity.name}"
+                            "gain=${"%.2f".format(agcGain)} sens=${activeSensitivity.name}"
                     )
                     windowPeak = 0
                     windowChunks = 0

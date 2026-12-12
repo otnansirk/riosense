@@ -93,7 +93,6 @@ import id.bangsadigital.riosense.model.WelcomeSoundMode
 import id.bangsadigital.riosense.ui.i18n.AppLanguage
 import id.bangsadigital.riosense.ui.i18n.appStrings
 import id.bangsadigital.riosense.ui.theme.ObsidianColors
-import id.bangsadigital.riosense.voice.WakeWordPhrase
 import id.bangsadigital.riosense.voice.WakeWordSensitivity
 import id.bangsadigital.riosense.voice.WakeWordSignals
 import kotlinx.coroutines.Dispatchers
@@ -1011,11 +1010,16 @@ private fun VoiceAudioSettingsPane(
     val context = LocalContext.current
     val voiceReplyOn by VoiceReplyPolicy.enabled.collectAsState()
     val wakeWordOn by WakeWordSignals.enabled.collectAsState()
-    val wakePhrase by WakeWordSignals.phrase.collectAsState()
+    val wakeSensitivity by WakeWordSignals.sensitivity.collectAsState()
     var showDeleteConfirm by remember { mutableStateOf(false) }
 
     val wakeSummary = if (wakeWordOn) {
-        "\"${wakePhrase.displayLabel}\""
+        val sensLabel = when (wakeSensitivity) {
+            WakeWordSensitivity.STRICT -> if (isIdLang) "Ketat" else "Strict"
+            WakeWordSensitivity.BALANCED -> "Normal"
+            WakeWordSensitivity.SENSITIVE -> if (isIdLang) "Peka" else "Sensitive"
+        }
+        if (isIdLang) "Aktif · $sensLabel" else "On · $sensLabel"
     } else {
         if (isIdLang) "Nonaktif" else "Off"
     }
@@ -1179,7 +1183,6 @@ private fun VoiceAudioSettingsPane(
 private fun WakeWordSubPage(isIdLang: Boolean) {
     val context = LocalContext.current
     val wakeWordOn by WakeWordSignals.enabled.collectAsState()
-    val wakePhrase by WakeWordSignals.phrase.collectAsState()
     val wakeSensitivity by WakeWordSignals.sensitivity.collectAsState()
     val liveStatus by WakeWordSignals.liveStatus.collectAsState()
 
@@ -1198,9 +1201,9 @@ private fun WakeWordSubPage(isIdLang: Boolean) {
         when {
             liveStatus == "listening" -> {
                 statusText = if (isIdLang) {
-                    "Aktif mendengarkan \"${wakePhrase.displayLabel}\""
+                    "Aktif mendengarkan (Hai / Halo / Oke Rio & Kia)"
                 } else {
-                    "Listening for \"${wakePhrase.displayLabel}\""
+                    "Listening for Hai / Halo / Oke Rio & Kia"
                 }
                 statusColor = ObsidianColors.EmeraldNominal
             }
@@ -1240,18 +1243,6 @@ private fun WakeWordSubPage(isIdLang: Boolean) {
     if (wakeWordOn) {
         SettingsSectionGroup(title = if (isIdLang) "PENGATURAN DETEKSI" else "DETECTION SETTINGS") {
             SettingsInsetCard {
-                SettingsRowShell(label = if (isIdLang) "Kata panggil" else "Wake phrase") {
-                    ObsidianSegmentedRow {
-                        WakeWordPhrase.entries.forEach { option ->
-                            ObsidianSegment(
-                                text = option.displayLabel,
-                                selected = wakePhrase == option,
-                                onClick = { WakeWordSignals.setPhrase(context, option) }
-                            )
-                        }
-                    }
-                }
-                SettingsHairlineDivider()
                 SettingsRowShell(label = if (isIdLang) "Sensitivitas" else "Sensitivity") {
                     ObsidianSegmentedRow {
                         listOf(
@@ -1268,6 +1259,16 @@ private fun WakeWordSubPage(isIdLang: Boolean) {
                     }
                 }
             }
+            Text(
+                text = if (isIdLang) {
+                    "Panggil: Hai Rio, Halo Rio, Oke Rio, Hai Kia, Halo Kia, atau Oke Kia."
+                } else {
+                    "Say: Hai Rio, Halo Rio, Oke Rio, Hai Kia, Halo Kia, or Oke Kia."
+                },
+                color = ObsidianColors.MutedSilver,
+                fontSize = 10.5.sp,
+                modifier = Modifier.padding(start = 4.dp, end = 4.dp, top = 6.dp)
+            )
         }
     }
 }
