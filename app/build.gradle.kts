@@ -85,6 +85,9 @@ dependencies {
     // On-device Offline Semantic AI (ONNX Runtime Android)
     implementation("com.microsoft.onnxruntime:onnxruntime-android:1.19.2")
 
+    // Offline Neural Wake Word & Speech Engine (statically links its own ORT, zero libonnxruntime.so clash)
+    implementation(files("libs/sherpa-onnx-static-link-onnxruntime-2.0.4.aar"))
+
     // Interactive OpenStreetMap Vector Map Backdrop (OpenGL ES, zero Google Play Services)
     implementation("org.maplibre.gl:android-sdk-opengl:11.13.0")
 

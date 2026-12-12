@@ -10,6 +10,10 @@
 -keep class ai.onnxruntime.** { *; }
 -dontwarn ai.onnxruntime.**
 
+# Keep Sherpa-ONNX JNI classes for offline wake word & speech recognition
+-keep class com.k2fsa.sherpa.onnx.** { *; }
+-dontwarn com.k2fsa.sherpa.onnx.**
+
 # Preserve WebView JavascriptInterface bridge methods under R8 minification
 -keepclassmembers class * {
     @android.webkit.JavascriptInterface <methods>;

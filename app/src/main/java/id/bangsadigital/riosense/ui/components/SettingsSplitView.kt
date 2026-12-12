@@ -93,12 +93,11 @@ import id.bangsadigital.riosense.model.WelcomeSoundMode
 import id.bangsadigital.riosense.ui.i18n.AppLanguage
 import id.bangsadigital.riosense.ui.i18n.appStrings
 import id.bangsadigital.riosense.ui.theme.ObsidianColors
-import id.bangsadigital.riosense.voice.WakeTemplateMatcher
+import id.bangsadigital.riosense.voice.WakeWordPhrase
+import id.bangsadigital.riosense.voice.WakeWordSensitivity
 import id.bangsadigital.riosense.voice.WakeWordSignals
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -119,7 +118,6 @@ internal enum class SettingsCategory {
 internal enum class SettingsSubPage {
     ICON_STYLE,
     WAKE_WORD,
-    WAKE_WORD_ENROLL,
     TPMS_ALARMS,
     BATTERY_ALARMS
 }
@@ -177,29 +175,10 @@ internal fun IPadSettingsContainer(
 
     var selectedCategory by remember { mutableStateOf(SettingsCategory.GENERAL) }
     var activeSubPage by remember { mutableStateOf<SettingsSubPage?>(null) }
-    val wakeEnrollment by WakeWordSignals.enrollment.collectAsState()
     val updateState by AppUpdateManager.state.collectAsState()
 
-    DisposableEffect(Unit) {
-        onDispose { WakeWordSignals.cancelEnrollment(context) }
-    }
-
-    LaunchedEffect(wakeEnrollment != null) {
-        if (wakeEnrollment != null) {
-            selectedCategory = SettingsCategory.VOICE_AUDIO
-            activeSubPage = SettingsSubPage.WAKE_WORD_ENROLL
-        } else if (activeSubPage == SettingsSubPage.WAKE_WORD_ENROLL) {
-            activeSubPage = SettingsSubPage.WAKE_WORD
-        }
-    }
-
     fun navigateBackFromSubPage() {
-        if (activeSubPage == SettingsSubPage.WAKE_WORD_ENROLL) {
-            WakeWordSignals.cancelEnrollment(context)
-            activeSubPage = SettingsSubPage.WAKE_WORD
-        } else {
-            activeSubPage = null
-        }
+        activeSubPage = null
     }
 
     BackHandler(enabled = activeSubPage != null) {
@@ -258,7 +237,6 @@ internal fun IPadSettingsContainer(
     fun subPageTitle(page: SettingsSubPage): String = when (page) {
         SettingsSubPage.ICON_STYLE -> if (isIdLang) "Ikon Aplikasi" else "App Icons"
         SettingsSubPage.WAKE_WORD -> if (isIdLang) "Panggil Rio dengan Suara" else "Wake by Voice"
-        SettingsSubPage.WAKE_WORD_ENROLL -> if (isIdLang) "Rekam Suara" else "Record Voice"
         SettingsSubPage.TPMS_ALARMS -> s.tpmsSection
         SettingsSubPage.BATTERY_ALARMS -> s.batterySection
     }
@@ -292,10 +270,7 @@ internal fun IPadSettingsContainer(
                         .size(30.dp)
                         .clip(RoundedCornerShape(8.dp))
                         .background(Color(0xFF171A22))
-                        .clickable {
-                            WakeWordSignals.cancelEnrollment(context)
-                            onBack()
-                        },
+                        .clickable { onBack() },
                     contentAlignment = Alignment.Center
                 ) {
                     BackArrowVector(modifier = Modifier.size(14.dp))
@@ -327,9 +302,6 @@ internal fun IPadSettingsContainer(
                             .clip(RoundedCornerShape(10.dp))
                             .background(if (isSelected) SidebarSelectedBg else Color.Transparent)
                             .clickable {
-                                if (activeSubPage == SettingsSubPage.WAKE_WORD_ENROLL) {
-                                    WakeWordSignals.cancelEnrollment(context)
-                                }
                                 selectedCategory = cat
                                 activeSubPage = null
                             }
@@ -397,11 +369,7 @@ internal fun IPadSettingsContainer(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        val backParentLabel = if (activeSubPage == SettingsSubPage.WAKE_WORD_ENROLL) {
-                            subPageTitle(SettingsSubPage.WAKE_WORD)
-                        } else {
-                            categoryTitle(selectedCategory)
-                        }
+                        val backParentLabel = categoryTitle(selectedCategory)
                         Row(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(8.dp))
@@ -457,103 +425,96 @@ internal fun IPadSettingsContainer(
                     .fillMaxWidth()
                     .weight(1f)
             ) {
-                if (activeSubPage == SettingsSubPage.WAKE_WORD_ENROLL) {
-                    WakeWordEnrollSubPage(
-                        isIdLang = isIdLang,
-                        onBackToWakeWord = { activeSubPage = SettingsSubPage.WAKE_WORD }
-                    )
-                } else {
-                    key(selectedCategory, activeSubPage) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .verticalScroll(rememberScrollState()),
-                            verticalArrangement = Arrangement.spacedBy(14.dp)
-                        ) {
-                            when {
-                                activeSubPage == SettingsSubPage.ICON_STYLE -> IconStyleSubPage(
-                                    isIdLang = isIdLang,
-                                    appIconSize = launcherSettings.appIconSize,
-                                    onAppIconSizeChange = onAppIconSizeChange
-                                )
-                                activeSubPage == SettingsSubPage.WAKE_WORD -> WakeWordSubPage(isIdLang = isIdLang)
-                                activeSubPage == SettingsSubPage.TPMS_ALARMS -> TpmsAlarmsSubPage(
-                                    telemetry = telemetry,
-                                    onTpmsLowPsiChange = onTpmsLowPsiChange,
-                                    onTpmsHighPsiChange = onTpmsHighPsiChange,
-                                    onTpmsHighTempChange = onTpmsHighTempChange,
-                                    sliderColors = sliderColors
-                                )
-                                activeSubPage == SettingsSubPage.BATTERY_ALARMS -> BatteryAlarmsSubPage(
-                                    telemetry = telemetry,
-                                    onBatteryLowChange = onBatteryLowChange,
-                                    onBatteryHighChange = onBatteryHighChange,
-                                    sliderColors = sliderColors
-                                )
-                                selectedCategory == SettingsCategory.GENERAL -> GeneralSettingsPane(
-                                    currentLanguage = currentLanguage,
-                                    onLanguageChange = onLanguageChange,
-                                    tripRecordingEnabled = telemetry.tripRecordingEnabled,
-                                    hasLocationPermission = hasLocationPermission,
-                                    onTripRecordingEnabledChange = onTripRecordingEnabledChange,
-                                    onOpenHomeLauncherSettings = onOpenHomeLauncherSettings,
-                                    onReplayAppTour = onReplayAppTour
-                                )
-                                selectedCategory == SettingsCategory.DISPLAY -> DisplaySettingsPane(
-                                    telemetry = telemetry,
-                                    launcherSettings = launcherSettings,
-                                    isIdLang = isIdLang,
-                                    onRoadEffectEnabledChange = onRoadEffectEnabledChange,
-                                    onHomeStageBackdropModeChange = onHomeStageBackdropModeChange,
-                                    onToggleLiveMapPoiCategory = onToggleLiveMapPoiCategory,
-                                    onTopBarBrandLogoChange = onTopBarBrandLogoChange,
-                                    onOpenIconSubPage = { activeSubPage = SettingsSubPage.ICON_STYLE },
-                                    onOpenBackgroundPicker = onOpenBackgroundPicker
-                                )
-                                selectedCategory == SettingsCategory.DOCK_ISLAND -> DockIslandSettingsPane(
-                                    launcherSettings = launcherSettings,
-                                    hasOverlayPermission = hasOverlayPermission,
-                                    onDockEnabledChange = onDockEnabledChange,
-                                    onDockDisplayModeChange = onDockDisplayModeChange,
-                                    onDockPositionChange = onDockPositionChange,
-                                    onDockSizeChange = onDockSizeChange,
-                                    onRequestOverlayPermission = onRequestOverlayPermission
-                                )
-                                selectedCategory == SettingsCategory.VOICE_AUDIO -> VoiceAudioSettingsPane(
-                                    telemetry = telemetry,
-                                    isIdLang = isIdLang,
-                                    hasOverlayPermission = hasOverlayPermission,
-                                    onRequestOverlayPermission = onRequestOverlayPermission,
-                                    offlinePackStatus = offlinePackStatus,
-                                    offlinePackReady = offlinePackReady,
-                                    offlinePackCanDownload = offlinePackCanDownload,
-                                    onOfflinePackUpdate = { statusText, installedReady, canDownload ->
-                                        offlinePackStatus = statusText
-                                        offlinePackReady = installedReady
-                                        offlinePackCanDownload = canDownload
-                                    },
-                                    onWelcomeSoundModeChange = onWelcomeSoundModeChange,
-                                    onEngineOffVoiceReminderChange = onEngineOffVoiceReminderChange,
-                                    onVoiceButtonStyleChange = onVoiceButtonStyleChange,
-                                    onOpenWakeWordSubPage = { activeSubPage = SettingsSubPage.WAKE_WORD }
-                                )
-                                selectedCategory == SettingsCategory.VEHICLE_ALERTS -> VehicleAlertsSettingsPane(
-                                    telemetry = telemetry,
-                                    isIdLang = isIdLang,
-                                    sliderColors = sliderColors,
-                                    onSpeedLockThresholdChange = onSpeedLockThresholdChange,
-                                    onCoolantOverheatChange = onCoolantOverheatChange,
-                                    onOpenTpmsSubPage = { activeSubPage = SettingsSubPage.TPMS_ALARMS },
-                                    onOpenBatterySubPage = { activeSubPage = SettingsSubPage.BATTERY_ALARMS }
-                                )
-                                selectedCategory == SettingsCategory.SYSTEM_DIAGNOSTICS -> SystemDiagnosticsPane(
-                                    healthSnapshot = healthSnapshot,
-                                    updateState = updateState,
-                                    isIdLang = isIdLang
-                                )
-                            }
-                            Spacer(modifier = Modifier.height(6.dp))
+                key(selectedCategory, activeSubPage) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
+                        when {
+                            activeSubPage == SettingsSubPage.ICON_STYLE -> IconStyleSubPage(
+                                isIdLang = isIdLang,
+                                appIconSize = launcherSettings.appIconSize,
+                                onAppIconSizeChange = onAppIconSizeChange
+                            )
+                            activeSubPage == SettingsSubPage.WAKE_WORD -> WakeWordSubPage(isIdLang = isIdLang)
+                            activeSubPage == SettingsSubPage.TPMS_ALARMS -> TpmsAlarmsSubPage(
+                                telemetry = telemetry,
+                                onTpmsLowPsiChange = onTpmsLowPsiChange,
+                                onTpmsHighPsiChange = onTpmsHighPsiChange,
+                                onTpmsHighTempChange = onTpmsHighTempChange,
+                                sliderColors = sliderColors
+                            )
+                            activeSubPage == SettingsSubPage.BATTERY_ALARMS -> BatteryAlarmsSubPage(
+                                telemetry = telemetry,
+                                onBatteryLowChange = onBatteryLowChange,
+                                onBatteryHighChange = onBatteryHighChange,
+                                sliderColors = sliderColors
+                            )
+                            selectedCategory == SettingsCategory.GENERAL -> GeneralSettingsPane(
+                                currentLanguage = currentLanguage,
+                                onLanguageChange = onLanguageChange,
+                                tripRecordingEnabled = telemetry.tripRecordingEnabled,
+                                hasLocationPermission = hasLocationPermission,
+                                onTripRecordingEnabledChange = onTripRecordingEnabledChange,
+                                onOpenHomeLauncherSettings = onOpenHomeLauncherSettings,
+                                onReplayAppTour = onReplayAppTour
+                            )
+                            selectedCategory == SettingsCategory.DISPLAY -> DisplaySettingsPane(
+                                telemetry = telemetry,
+                                launcherSettings = launcherSettings,
+                                isIdLang = isIdLang,
+                                onRoadEffectEnabledChange = onRoadEffectEnabledChange,
+                                onHomeStageBackdropModeChange = onHomeStageBackdropModeChange,
+                                onToggleLiveMapPoiCategory = onToggleLiveMapPoiCategory,
+                                onTopBarBrandLogoChange = onTopBarBrandLogoChange,
+                                onOpenIconSubPage = { activeSubPage = SettingsSubPage.ICON_STYLE },
+                                onOpenBackgroundPicker = onOpenBackgroundPicker
+                            )
+                            selectedCategory == SettingsCategory.DOCK_ISLAND -> DockIslandSettingsPane(
+                                launcherSettings = launcherSettings,
+                                hasOverlayPermission = hasOverlayPermission,
+                                onDockEnabledChange = onDockEnabledChange,
+                                onDockDisplayModeChange = onDockDisplayModeChange,
+                                onDockPositionChange = onDockPositionChange,
+                                onDockSizeChange = onDockSizeChange,
+                                onRequestOverlayPermission = onRequestOverlayPermission
+                            )
+                            selectedCategory == SettingsCategory.VOICE_AUDIO -> VoiceAudioSettingsPane(
+                                telemetry = telemetry,
+                                isIdLang = isIdLang,
+                                hasOverlayPermission = hasOverlayPermission,
+                                onRequestOverlayPermission = onRequestOverlayPermission,
+                                offlinePackStatus = offlinePackStatus,
+                                offlinePackReady = offlinePackReady,
+                                offlinePackCanDownload = offlinePackCanDownload,
+                                onOfflinePackUpdate = { statusText, installedReady, canDownload ->
+                                    offlinePackStatus = statusText
+                                    offlinePackReady = installedReady
+                                    offlinePackCanDownload = canDownload
+                                },
+                                onWelcomeSoundModeChange = onWelcomeSoundModeChange,
+                                onEngineOffVoiceReminderChange = onEngineOffVoiceReminderChange,
+                                onVoiceButtonStyleChange = onVoiceButtonStyleChange,
+                                onOpenWakeWordSubPage = { activeSubPage = SettingsSubPage.WAKE_WORD }
+                            )
+                            selectedCategory == SettingsCategory.VEHICLE_ALERTS -> VehicleAlertsSettingsPane(
+                                telemetry = telemetry,
+                                isIdLang = isIdLang,
+                                sliderColors = sliderColors,
+                                onSpeedLockThresholdChange = onSpeedLockThresholdChange,
+                                onCoolantOverheatChange = onCoolantOverheatChange,
+                                onOpenTpmsSubPage = { activeSubPage = SettingsSubPage.TPMS_ALARMS },
+                                onOpenBatterySubPage = { activeSubPage = SettingsSubPage.BATTERY_ALARMS }
+                            )
+                            selectedCategory == SettingsCategory.SYSTEM_DIAGNOSTICS -> SystemDiagnosticsPane(
+                                healthSnapshot = healthSnapshot,
+                                updateState = updateState,
+                                isIdLang = isIdLang
+                            )
                         }
+                        Spacer(modifier = Modifier.height(6.dp))
                     }
                 }
             }
@@ -1050,11 +1011,11 @@ private fun VoiceAudioSettingsPane(
     val context = LocalContext.current
     val voiceReplyOn by VoiceReplyPolicy.enabled.collectAsState()
     val wakeWordOn by WakeWordSignals.enabled.collectAsState()
-    val voices by WakeWordSignals.voices.collectAsState()
+    val wakePhrase by WakeWordSignals.phrase.collectAsState()
     var showDeleteConfirm by remember { mutableStateOf(false) }
 
     val wakeSummary = if (wakeWordOn) {
-        if (isIdLang) "Aktif · ${voices.size} suara" else "On · ${voices.size} voices"
+        "\"${wakePhrase.displayLabel}\""
     } else {
         if (isIdLang) "Nonaktif" else "Off"
     }
@@ -1218,41 +1179,38 @@ private fun VoiceAudioSettingsPane(
 private fun WakeWordSubPage(isIdLang: Boolean) {
     val context = LocalContext.current
     val wakeWordOn by WakeWordSignals.enabled.collectAsState()
-    val voices by WakeWordSignals.voices.collectAsState()
+    val wakePhrase by WakeWordSignals.phrase.collectAsState()
+    val wakeSensitivity by WakeWordSignals.sensitivity.collectAsState()
     val liveStatus by WakeWordSignals.liveStatus.collectAsState()
-    var confirmDelete by remember { mutableStateOf<Int?>(null) }
-
-    val previewScope = rememberCoroutineScope()
-    var playingVoice by remember { mutableStateOf<Int?>(null) }
-    var previewJob by remember { mutableStateOf<Job?>(null) }
-    fun stopPreview() {
-        previewJob?.cancel()
-        previewJob = null
-        playingVoice = null
-    }
-    DisposableEffect(Unit) { onDispose { stopPreview() } }
-    val voiceLabel: (Int) -> String = { if (isIdLang) "Suara $it" else "Voice $it" }
 
     SettingsInsetCard {
-        SettingsRowShell(label = if (isIdLang) "Panggil Rio dengan suara" else "Wake Rio by voice") {
+        SettingsRowShell(label = if (isIdLang) "Aktifkan panggil suara" else "Enable wake word") {
             ObsidianToggle(
                 checked = wakeWordOn,
-                onCheckedChange = { on ->
-                    if (!on) stopPreview()
-                    if (on && WakeWordSignals.voices.value.isEmpty()) WakeWordSignals.startEnrollment(context)
-                    else WakeWordSignals.setEnabled(context, on)
-                }
+                onCheckedChange = { WakeWordSignals.setEnabled(context, it) }
             )
         }
     }
 
-    if (wakeWordOn && voices.isNotEmpty() && liveStatus.isNotEmpty()) {
+    if (wakeWordOn && liveStatus.isNotEmpty()) {
         val statusText: String
         val statusColor: Color
         when {
             liveStatus == "listening" -> {
-                statusText = if (isIdLang) "Aktif mendengarkan \"Hai Rio\"" else "Actively listening for \"Hey Rio\""
+                statusText = if (isIdLang) {
+                    "Aktif mendengarkan \"${wakePhrase.displayLabel}\""
+                } else {
+                    "Listening for \"${wakePhrase.displayLabel}\""
+                }
                 statusColor = ObsidianColors.EmeraldNominal
+            }
+            liveStatus == "loading" -> {
+                statusText = if (isIdLang) "Memuat model panggil suara..." else "Loading wake-word model..."
+                statusColor = ObsidianColors.MutedSilver
+            }
+            liveStatus == "modelError" -> {
+                statusText = if (isIdLang) "Gagal memuat model panggil suara" else "Failed to load wake-word model"
+                statusColor = ObsidianColors.CrimsonAlert
             }
             liveStatus == "micError" -> {
                 statusText = if (isIdLang) "Mikrofon tidak dapat dibuka" else "Microphone unavailable"
@@ -1280,164 +1238,35 @@ private fun WakeWordSubPage(isIdLang: Boolean) {
     }
 
     if (wakeWordOn) {
-        SettingsSectionGroup(title = if (isIdLang) "PROFIL SUARA TERDAFTAR" else "ENROLLED VOICES") {
+        SettingsSectionGroup(title = if (isIdLang) "PENGATURAN DETEKSI" else "DETECTION SETTINGS") {
             SettingsInsetCard {
-                voices.forEachIndexed { idx, voice ->
-                    if (idx > 0) SettingsHairlineDivider()
-                    val isPlaying = playingVoice == voice
-                    WakeVoiceRow(text = voiceLabel(voice), textColor = ObsidianColors.PureSilver) {
-                        Box(
-                            modifier = Modifier
-                                .size(28.dp)
-                                .clip(CircleShape)
-                                .clickable {
-                                    if (isPlaying) {
-                                        stopPreview()
-                                    } else {
-                                        stopPreview()
-                                        playingVoice = voice
-                                        previewJob = previewScope.launch {
-                                            try {
-                                                WakeTemplateMatcher.playPreview(context, voice)
-                                            } finally {
-                                                if (playingVoice == voice) playingVoice = null
-                                            }
-                                        }
-                                    }
-                                },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            PlayPauseVectorIcon(
-                                isPlaying = isPlaying,
-                                tint = if (isPlaying) ObsidianColors.EmeraldNominal else ObsidianColors.ChampagneAccent,
-                                modifier = Modifier.size(13.dp)
+                SettingsRowShell(label = if (isIdLang) "Kata panggil" else "Wake phrase") {
+                    ObsidianSegmentedRow {
+                        WakeWordPhrase.entries.forEach { option ->
+                            ObsidianSegment(
+                                text = option.displayLabel,
+                                selected = wakePhrase == option,
+                                onClick = { WakeWordSignals.setPhrase(context, option) }
                             )
                         }
-                        Spacer(modifier = Modifier.width(10.dp))
-                        ObsidianTextAction(
-                            text = if (isIdLang) "Rekam ulang" else "Re-record",
-                            onClick = {
-                                stopPreview()
-                                WakeWordSignals.startEnrollment(context, voice)
-                            },
-                            color = ObsidianColors.MutedSilver
-                        )
-                        Spacer(modifier = Modifier.width(14.dp))
-                        ObsidianTextAction(
-                            text = if (isIdLang) "Hapus" else "Delete",
-                            onClick = { confirmDelete = voice },
-                            color = ObsidianColors.CrimsonAlert
-                        )
                     }
                 }
-                if (voices.isEmpty()) {
-                    WakeVoiceRow(
-                        text = if (isIdLang) "Rekam suaramu agar Rio mengenali" else "Record your voice so Rio knows it",
-                        textColor = ObsidianColors.AmberCaution
-                    ) {
-                        ObsidianTextAction(
-                            text = if (isIdLang) "Rekam" else "Record",
-                            onClick = { WakeWordSignals.startEnrollment(context) },
-                            color = permissionActionColor(false)
-                        )
-                    }
-                } else if (voices.size < WakeTemplateMatcher.MAX_VOICES) {
-                    SettingsHairlineDivider()
-                    WakeVoiceRow(
-                        text = if (isIdLang) "Orang lain juga bisa memanggil" else "Let someone else call Rio too",
-                        textColor = ObsidianColors.DimSilver
-                    ) {
-                        ObsidianTextAction(
-                            text = if (isIdLang) "Tambah suara" else "Add voice",
-                            onClick = {
-                                stopPreview()
-                                WakeWordSignals.startEnrollment(context)
-                            }
-                        )
+                SettingsHairlineDivider()
+                SettingsRowShell(label = if (isIdLang) "Sensitivitas" else "Sensitivity") {
+                    ObsidianSegmentedRow {
+                        listOf(
+                            WakeWordSensitivity.STRICT to (if (isIdLang) "Ketat" else "Strict"),
+                            WakeWordSensitivity.BALANCED to "Normal",
+                            WakeWordSensitivity.SENSITIVE to (if (isIdLang) "Peka" else "Sensitive")
+                        ).forEach { (option, label) ->
+                            ObsidianSegment(
+                                text = label,
+                                selected = wakeSensitivity == option,
+                                onClick = { WakeWordSignals.setSensitivity(context, option) }
+                            )
+                        }
                     }
                 }
-            }
-        }
-    }
-
-    confirmDelete?.let { voice ->
-        AlertDialog(
-            onDismissRequest = { confirmDelete = null },
-            containerColor = ObsidianColors.ObsidianPanel,
-            title = {
-                Text(
-                    text = if (isIdLang) "Hapus \"${voiceLabel(voice)}\"?" else "Delete \"${voiceLabel(voice)}\"?",
-                    color = ObsidianColors.PureSilver,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.SemiBold
-                )
-            },
-            text = {
-                Text(
-                    text = if (isIdLang) "Rio tidak akan merespons panggilan dari suara ini lagi."
-                    else "Rio will no longer respond to this voice.",
-                    color = ObsidianColors.MutedSilver,
-                    fontSize = 12.sp
-                )
-            },
-            confirmButton = {
-                ObsidianTextAction(
-                    text = if (isIdLang) "Hapus" else "Delete",
-                    onClick = {
-                        stopPreview()
-                        WakeWordSignals.deleteVoice(context, voice)
-                        confirmDelete = null
-                    },
-                    color = ObsidianColors.CrimsonAlert
-                )
-            },
-            dismissButton = {
-                ObsidianTextAction(
-                    text = if (isIdLang) "Batal" else "Cancel",
-                    onClick = { confirmDelete = null },
-                    color = ObsidianColors.MutedSilver
-                )
-            }
-        )
-    }
-}
-
-@Composable
-private fun WakeWordEnrollSubPage(
-    isIdLang: Boolean,
-    onBackToWakeWord: () -> Unit
-) {
-    val context = LocalContext.current
-    val enrollment by WakeWordSignals.enrollment.collectAsState()
-
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState()),
-        contentAlignment = Alignment.Center
-    ) {
-        val current = enrollment
-        if (current != null) {
-            Box(
-                modifier = Modifier
-                    .widthIn(min = 260.dp, max = 330.dp)
-                    .wrapContentHeight()
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(InsetCardBg)
-            ) {
-                VoiceEnrollContent(
-                    enrollment = current,
-                    isIdLang = isIdLang,
-                    compact = true,
-                    onCancel = {
-                        WakeWordSignals.cancelEnrollment(context)
-                        onBackToWakeWord()
-                    },
-                    onFinished = {
-                        WakeWordSignals.finishEnrollment()
-                        onBackToWakeWord()
-                    }
-                )
             }
         }
     }
