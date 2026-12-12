@@ -677,25 +677,20 @@ private fun DisplaySettingsPane(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 12.dp)
+                        .padding(vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Text(
                         text = s.liveMapPoiLabel,
                         color = ObsidianColors.PureSilver,
-                        fontSize = 13.sp,
+                        fontSize = 11.5.sp,
                         fontWeight = FontWeight.Medium
                     )
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                    ObsidianSegmentedRow(
+                        modifier = Modifier.horizontalScroll(rememberScrollState())
                     ) {
                         MapPoiCategory.entries.forEach { category ->
                             val enabled = category in telemetry.liveMapPoiCategories
-                            val accent = poiAccentColor(category)
                             val catLabel = when (category) {
                                 MapPoiCategory.FUEL -> s.poiFuel
                                 MapPoiCategory.MINIMARKET -> s.poiMinimarket
@@ -703,36 +698,11 @@ private fun DisplaySettingsPane(
                                 MapPoiCategory.REST_AREA -> s.poiRestArea
                                 MapPoiCategory.WORKSHOP -> s.poiWorkshop
                             }
-                            Row(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(999.dp))
-                                    .background(
-                                        if (enabled) accent.copy(alpha = 0.16f)
-                                        else Color(0xFF161922)
-                                    )
-                                    .border(
-                                        width = 0.8.dp,
-                                        color = if (enabled) accent.copy(alpha = 0.55f) else Color(0xFF242834),
-                                        shape = RoundedCornerShape(999.dp)
-                                    )
-                                    .clickable { onToggleLiveMapPoiCategory(category) }
-                                    .padding(horizontal = 10.dp, vertical = 5.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(6.dp)
-                                        .clip(CircleShape)
-                                        .background(if (enabled) accent else Color(0xFF565F73))
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(
-                                    text = catLabel,
-                                    color = if (enabled) ObsidianColors.PureSilver else Color(0xFF7D8596),
-                                    fontSize = 11.sp,
-                                    fontWeight = if (enabled) FontWeight.SemiBold else FontWeight.Medium
-                                )
-                            }
+                            ObsidianSegment(
+                                text = catLabel,
+                                selected = enabled,
+                                onClick = { onToggleLiveMapPoiCategory(category) }
+                            )
                         }
                     }
                 }
