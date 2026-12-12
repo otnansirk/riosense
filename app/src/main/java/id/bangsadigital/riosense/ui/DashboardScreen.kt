@@ -1875,6 +1875,7 @@ fun RioSenseDashboardScreen(
                                 isSimulatorMode = telemetry.simulatorMode,
                                 isPageVisible = pagerState.currentPage == homePageIndex,
                                 isIdLang = LocalAppLanguage.current == AppLanguage.ID,
+                                enabledPoiCategories = telemetry.liveMapPoiCategories,
                                 modifier = Modifier.fillMaxSize()
                             )
                         } else {
@@ -2614,6 +2615,9 @@ fun RioSenseDashboardScreen(
                         if (mode == HomeStageBackdropMode.LIVE_MAP && !hasLocationPermission) {
                             onRequestPreciseLocationPermission()
                         }
+                    },
+                    onToggleLiveMapPoiCategory = { category ->
+                        repository.toggleLiveMapPoiCategory(category)
                     },
                     onRoadEffectEnabledChange = { enabled ->
                         repository.setRoadEffectEnabled(enabled)

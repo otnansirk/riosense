@@ -20,6 +20,7 @@ import id.bangsadigital.riosense.model.LightState
 import id.bangsadigital.riosense.model.MAX_WIDGET_PAGES
 import id.bangsadigital.riosense.model.MaintenanceItem
 import id.bangsadigital.riosense.model.MaintenanceState
+import id.bangsadigital.riosense.model.MapPoiCategory
 import id.bangsadigital.riosense.model.ServiceRecord
 import id.bangsadigital.riosense.model.ObdActivityEntry
 import id.bangsadigital.riosense.model.ObdDirection
@@ -1437,6 +1438,18 @@ class VehicleRepository(context: Context? = null) {
 
     fun setHomeStageBackdropMode(mode: HomeStageBackdropMode) {
         _telemetry.update { it.copy(homeStageBackdropMode = mode) }
+        persistTelemetrySettings()
+    }
+
+    fun toggleLiveMapPoiCategory(category: MapPoiCategory) {
+        _telemetry.update { current ->
+            val next = if (category in current.liveMapPoiCategories) {
+                current.liveMapPoiCategories - category
+            } else {
+                current.liveMapPoiCategories + category
+            }
+            current.copy(liveMapPoiCategories = next)
+        }
         persistTelemetrySettings()
     }
 

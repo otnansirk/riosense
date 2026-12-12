@@ -190,6 +190,18 @@ class VoiceCommandController(
         }
     }
 
+    fun scheduleDismissFeedback(delayMs: Long = 1_200L) {
+        mainHandler.post {
+            if (_uiState.value.feedbackCard == null) return@post
+            cancelDismissTimer()
+            if (delayMs <= 0L) {
+                _uiState.update { it.copy(feedbackCard = null) }
+            } else {
+                mainHandler.postDelayed(dismissRunnable, delayMs)
+            }
+        }
+    }
+
     fun destroy() {
         mainHandler.post {
             cancelDismissTimer()

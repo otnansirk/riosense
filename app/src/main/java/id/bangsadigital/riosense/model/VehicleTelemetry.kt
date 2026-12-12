@@ -125,6 +125,14 @@ enum class HomeStageBackdropMode {
     LIVE_MAP
 }
 
+enum class MapPoiCategory {
+    FUEL,
+    MINIMARKET,
+    MOSQUE,
+    REST_AREA,
+    WORKSHOP
+}
+
 data class VehicleTelemetry(
     val speedKmh: Int = 0,
     val gpsSpeedKmh: Int = 0,
@@ -158,6 +166,7 @@ data class VehicleTelemetry(
     val topBarBrandLogo: TopBarBrandLogo = TopBarBrandLogo.RIOSENSE,
     val roadEffectEnabled: Boolean = true,
     val homeStageBackdropMode: HomeStageBackdropMode = HomeStageBackdropMode.DEFAULT_STUDIO,
+    val liveMapPoiCategories: Set<MapPoiCategory> = DEFAULT_LIVE_MAP_POI_CATEGORIES,
     val liveLatitude: Double? = null,
     val liveLongitude: Double? = null,
     val liveBearingDeg: Float = 0f,
@@ -171,6 +180,10 @@ data class VehicleTelemetry(
         const val DEFAULT_COOLANT_OVERHEAT_C = 102
         const val DEFAULT_BATTERY_LOW_V = 11.8f
         const val DEFAULT_BATTERY_HIGH_V = 15.0f
+        val DEFAULT_LIVE_MAP_POI_CATEGORIES: Set<MapPoiCategory> = setOf(
+            MapPoiCategory.FUEL,
+            MapPoiCategory.MINIMARKET
+        )
     }
 
     val displaySpeedKmh: Int

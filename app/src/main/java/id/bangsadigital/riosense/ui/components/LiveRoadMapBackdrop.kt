@@ -1,12 +1,31 @@
 package id.bangsadigital.riosense.ui.components
 
+import android.graphics.Bitmap
+import android.graphics.Canvas as AndroidCanvas
 import android.graphics.Color as AndroidColor
+import android.graphics.Paint
+import android.graphics.Path as AndroidPath
+import android.graphics.RectF
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -26,17 +45,24 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import id.bangsadigital.riosense.data.AheadPoiAlert
+import id.bangsadigital.riosense.data.AheadPoiSlots
+import id.bangsadigital.riosense.data.LiveMapPoiEngine
+import id.bangsadigital.riosense.data.PoiRoadSide
 import id.bangsadigital.riosense.data.SimulatedMapDriveController
+import id.bangsadigital.riosense.model.MapPoiCategory
 import id.bangsadigital.riosense.ui.theme.ObsidianColors
 import kotlinx.coroutines.delay
 import org.maplibre.android.MapLibre
@@ -47,6 +73,13 @@ import org.maplibre.android.maps.MapLibreMap
 import org.maplibre.android.maps.MapLibreMapOptions
 import org.maplibre.android.maps.MapView
 import org.maplibre.android.maps.Style
+import org.maplibre.android.style.expressions.Expression
+import org.maplibre.android.style.layers.Property
+import org.maplibre.android.style.layers.PropertyFactory
+import org.maplibre.android.style.layers.SymbolLayer
+import org.maplibre.android.style.sources.GeoJsonSource
+import org.maplibre.android.style.sources.VectorSource
+import org.maplibre.geojson.FeatureCollection
 import kotlin.math.cos
 import kotlin.math.sin
 
@@ -54,6 +87,119 @@ import kotlin.math.sin
 private const val FALLBACK_LAT = -6.193125
 private const val FALLBACK_LNG = 106.823214
 private const val FALLBACK_BEARING = 0f
+
+private const val POI_SOURCE_ID = "riosense-poi-source"
+private const val POI_LAYER_ID = "riosense-poi-layer"
+
+fun poiAccentColor(category: MapPoiCategory): Color = when (category) {
+    MapPoiCategory.FUEL -> Color(0xFFF59E0B)
+    MapPoiCategory.MINIMARKET -> Color(0xFF38BDF8)
+    MapPoiCategory.MOSQUE -> Color(0xFF10B981)
+    MapPoiCategory.REST_AREA -> Color(0xFFEAB308)
+    MapPoiCategory.WORKSHOP -> Color(0xFF94A3B8)
+}
+
+private fun createPoiPinBitmap(category: MapPoiCategory): Bitmap {
+    val size = 56
+    val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+    val canvas = AndroidCanvas(bmp)
+    val cx = size * 0.5f
+    val cy = size * 0.5f
+    val radius = size * 0.41f
+    val accent = poiAccentColor(category).toArgb()
+
+    // Soft outer drop halo
+    val haloPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = AndroidColor.argb(120, 0, 0, 0)
+        style = Paint.Style.FILL
+    }
+    canvas.drawCircle(cx, cy + 1.5f, radius + 2.5f, haloPaint)
+
+    // Obsidian circular fill
+    val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = AndroidColor.argb(235, 13, 16, 23)
+        style = Paint.Style.FILL
+    }
+    canvas.drawCircle(cx, cy, radius, bgPaint)
+
+    // Colored category rim
+    val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = accent
+        style = Paint.Style.STROKE
+        strokeWidth = 3.2f
+    }
+    canvas.drawCircle(cx, cy, radius - 1.5f, borderPaint)
+
+    // Crisp vector icon inside the pin
+    val glyphPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = accent
+        style = Paint.Style.STROKE
+        strokeWidth = 2.6f
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+    }
+    val fillGlyph = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = accent
+        style = Paint.Style.FILL
+    }
+
+    when (category) {
+        MapPoiCategory.FUEL -> {
+            // Minimalist fuel dispenser + nozzle hose
+            canvas.drawRoundRect(RectF(cx - 8f, cy - 10f, cx + 4f, cy + 10f), 2.5f, 2.5f, glyphPaint)
+            canvas.drawRect(cx - 5f, cy - 7f, cx + 1f, cy - 2f, fillGlyph)
+            val hose = AndroidPath().apply {
+                moveTo(cx + 4f, cy - 2f)
+                lineTo(cx + 8.5f, cy - 2f)
+                lineTo(cx + 8.5f, cy + 7f)
+                lineTo(cx + 5.5f, cy + 7f)
+            }
+            canvas.drawPath(hose, glyphPaint)
+        }
+        MapPoiCategory.MINIMARKET -> {
+            // Minimalist store front / basket
+            canvas.drawRoundRect(RectF(cx - 9f, cy - 3f, cx + 9f, cy + 9f), 2f, 2f, glyphPaint)
+            val awning = AndroidPath().apply {
+                moveTo(cx - 11f, cy - 3f)
+                lineTo(cx - 8f, cy - 9f)
+                lineTo(cx + 8f, cy - 9f)
+                lineTo(cx + 11f, cy - 3f)
+                close()
+            }
+            canvas.drawPath(awning, glyphPaint)
+            canvas.drawRect(RectF(cx - 2.5f, cy + 2f, cx + 2.5f, cy + 9f), fillGlyph)
+        }
+        MapPoiCategory.MOSQUE -> {
+            // Minimalist dome + spire
+            val dome = AndroidPath().apply {
+                moveTo(cx - 9f, cy + 3f)
+                quadTo(cx - 9f, cy - 6f, cx, cy - 8f)
+                quadTo(cx + 9f, cy - 6f, cx + 9f, cy + 3f)
+                close()
+            }
+            canvas.drawPath(dome, glyphPaint)
+            canvas.drawLine(cx, cy - 8f, cx, cy - 12f, glyphPaint)
+            canvas.drawLine(cx - 10f, cy + 8f, cx + 10f, cy + 8f, glyphPaint)
+            canvas.drawLine(cx - 6f, cy + 3f, cx - 6f, cy + 8f, glyphPaint)
+            canvas.drawLine(cx + 6f, cy + 3f, cx + 6f, cy + 8f, glyphPaint)
+        }
+        MapPoiCategory.REST_AREA -> {
+            // Minimalist coffee cup + steam
+            canvas.drawRoundRect(RectF(cx - 8f, cy - 3f, cx + 5f, cy + 9f), 3f, 3f, glyphPaint)
+            canvas.drawArc(RectF(cx + 3.5f, cy - 1f, cx + 10f, cy + 5.5f), -90f, 180f, false, glyphPaint)
+            canvas.drawLine(cx - 4f, cy - 7f, cx - 3f, cy - 11f, glyphPaint)
+            canvas.drawLine(cx + 1f, cy - 7f, cx + 2f, cy - 11f, glyphPaint)
+        }
+        MapPoiCategory.WORKSHOP -> {
+            // Minimalist wrench
+            canvas.drawLine(cx - 7f, cy + 7f, cx + 4f, cy - 4f, glyphPaint)
+            canvas.drawCircle(cx + 5.5f, cy - 5.5f, 4.2f, glyphPaint)
+            canvas.drawCircle(cx - 7.5f, cy + 7.5f, 2.2f, fillGlyph)
+        }
+    }
+
+    return bmp
+}
 
 private val TESLA_OBSIDIAN_STYLE_JSON = """
 {
@@ -293,6 +439,17 @@ private val TESLA_OBSIDIAN_STYLE_JSON = """
         "text-halo-color": "#06070A",
         "text-halo-width": 1.4
       }
+    },
+    {
+      "id": "poi-source-keeper",
+      "type": "circle",
+      "source": "openmaptiles",
+      "source-layer": "poi",
+      "minzoom": 13,
+      "paint": {
+        "circle-radius": 0.1,
+        "circle-opacity": 0.0
+      }
     }
   ]
 }
@@ -313,6 +470,7 @@ fun LiveRoadMapBackdrop(
     isSimulatorMode: Boolean,
     isPageVisible: Boolean,
     isIdLang: Boolean,
+    enabledPoiCategories: Set<MapPoiCategory>,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -326,6 +484,7 @@ fun LiveRoadMapBackdrop(
     var mapLibreRef by remember { mutableStateOf<MapLibreMap?>(null) }
     var styleReady by remember { mutableStateOf(false) }
     var hasSnappedInitialCamera by remember { mutableStateOf(false) }
+    var aheadSlots by remember { mutableStateOf(AheadPoiSlots()) }
     val simRoute by SimulatedMapDriveController.state.collectAsState()
     val usingSimRoute = isSimulatorMode &&
         simRoute.activePresetId != null &&
@@ -464,7 +623,33 @@ fun LiveRoadMapBackdrop(
                 isAttributionEnabled = false
                 isQuickZoomGesturesEnabled = false
             }
-            map.setStyle(Style.Builder().fromJson(TESLA_OBSIDIAN_STYLE_JSON)) {
+            map.setStyle(Style.Builder().fromJson(TESLA_OBSIDIAN_STYLE_JSON)) { style ->
+                MapPoiCategory.entries.forEach { category ->
+                    style.addImage(LiveMapPoiEngine.iconIdFor(category), createPoiPinBitmap(category))
+                }
+                if (style.getSource(POI_SOURCE_ID) == null) {
+                    style.addSource(GeoJsonSource(POI_SOURCE_ID))
+                }
+                if (style.getLayer(POI_LAYER_ID) == null) {
+                    style.addLayer(
+                        SymbolLayer(POI_LAYER_ID, POI_SOURCE_ID).withProperties(
+                            PropertyFactory.iconImage(Expression.get("icon")),
+                            PropertyFactory.iconSize(0.68f),
+                            PropertyFactory.iconAllowOverlap(true),
+                            PropertyFactory.iconIgnorePlacement(false),
+                            PropertyFactory.iconPitchAlignment(Property.ICON_PITCH_ALIGNMENT_VIEWPORT),
+                            PropertyFactory.textField(Expression.get("label")),
+                            PropertyFactory.textFont(arrayOf("Noto Sans Regular")),
+                            PropertyFactory.textSize(9.5f),
+                            PropertyFactory.textColor("#CBD5E1"),
+                            PropertyFactory.textHaloColor("#06070A"),
+                            PropertyFactory.textHaloWidth(1.4f),
+                            PropertyFactory.textOffset(arrayOf(0f, 1.55f)),
+                            PropertyFactory.textAnchor(Property.TEXT_ANCHOR_TOP),
+                            PropertyFactory.textOptional(true)
+                        )
+                    )
+                }
                 styleReady = true
             }
         }
@@ -513,6 +698,55 @@ fun LiveRoadMapBackdrop(
                 else -> 850
             }
             map.easeCamera(update, durationMs)
+        }
+    }
+
+    // Zero-network local POI scanner: reads decoded OpenMapTiles "poi" vector features, renders pins
+    // onto GeoJsonSource, and populates sleek Left / Right "Ahead" floating pills.
+    val latestLat by rememberUpdatedState(effectiveLat)
+    val latestLng by rememberUpdatedState(effectiveLng)
+    val latestBearing by rememberUpdatedState(effectiveBearing)
+    LaunchedEffect(mapLibreRef, styleReady, isPageVisible, enabledPoiCategories) {
+        val map = mapLibreRef ?: return@LaunchedEffect
+        if (!styleReady) return@LaunchedEffect
+
+        if (enabledPoiCategories.isEmpty()) {
+            aheadSlots = AheadPoiSlots()
+            map.style?.getSourceAs<GeoJsonSource>(POI_SOURCE_ID)
+                ?.setGeoJson(FeatureCollection.fromFeatures(emptyArray()))
+            return@LaunchedEffect
+        }
+
+        var lastPoiSignature: String? = null
+        while (isPageVisible) {
+            val style = map.style
+            if (style != null) {
+                val features = runCatching {
+                    style.getSourceAs<VectorSource>("openmaptiles")
+                        ?.querySourceFeatures(arrayOf("poi"), null)
+                        .orEmpty()
+                }.getOrDefault(emptyList())
+
+                val pois = LiveMapPoiEngine.extractPoisFromFeatures(
+                    features = features,
+                    enabledCategories = enabledPoiCategories,
+                    refLat = latestLat,
+                    refLng = latestLng
+                )
+                val sig = pois.joinToString("|") { it.id }
+                if (sig != lastPoiSignature) {
+                    lastPoiSignature = sig
+                    style.getSourceAs<GeoJsonSource>(POI_SOURCE_ID)
+                        ?.setGeoJson(LiveMapPoiEngine.buildPoiGeoJson(pois))
+                }
+                aheadSlots = LiveMapPoiEngine.computeAheadPois(
+                    pois = pois,
+                    carLat = latestLat,
+                    carLng = latestLng,
+                    carBearingDeg = latestBearing
+                )
+            }
+            delay(450L)
         }
     }
 
@@ -618,6 +852,54 @@ fun LiveRoadMapBackdrop(
             }
         }
 
+        // Left / Right "Ahead" floating POI pills inside the center map spotlight
+        if (enabledPoiCategories.isNotEmpty()) {
+            var lastLeft by remember { mutableStateOf<AheadPoiAlert?>(null) }
+            var lastRight by remember { mutableStateOf<AheadPoiAlert?>(null) }
+            if (aheadSlots.left != null) lastLeft = aheadSlots.left
+            if (aheadSlots.right != null) lastRight = aheadSlots.right
+
+            Row(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth(0.50f)
+                    .padding(top = if (usingSimRoute) 86.dp else 62.dp, start = 4.dp, end = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier.weight(1f),
+                    contentAlignment = Alignment.CenterStart
+                ) {
+                    androidx.compose.animation.AnimatedVisibility(
+                        visible = aheadSlots.left != null,
+                        enter = fadeIn(tween(240)) + slideInHorizontally(tween(240)) { -it / 3 },
+                        exit = fadeOut(tween(200)) + slideOutHorizontally(tween(200)) { -it / 3 }
+                    ) {
+                        val alert = aheadSlots.left ?: lastLeft
+                        if (alert != null) {
+                            AheadPoiPill(alert = alert)
+                        }
+                    }
+                }
+                Box(
+                    modifier = Modifier.weight(1f),
+                    contentAlignment = Alignment.CenterEnd
+                ) {
+                    androidx.compose.animation.AnimatedVisibility(
+                        visible = aheadSlots.right != null,
+                        enter = fadeIn(tween(240)) + slideInHorizontally(tween(240)) { it / 3 },
+                        exit = fadeOut(tween(200)) + slideOutHorizontally(tween(200)) { it / 3 }
+                    ) {
+                        val alert = aheadSlots.right ?: lastRight
+                        if (alert != null) {
+                            AheadPoiPill(alert = alert)
+                        }
+                    }
+                }
+            }
+        }
+
         Text(
             text = "© OpenStreetMap",
             color = Color.White.copy(alpha = 0.35f),
@@ -625,6 +907,52 @@ fun LiveRoadMapBackdrop(
             modifier = Modifier
                 .align(Alignment.BottomEnd)
                 .padding(end = 10.dp, bottom = 6.dp)
+        )
+    }
+}
+
+@Composable
+private fun AheadPoiPill(
+    alert: AheadPoiAlert,
+    modifier: Modifier = Modifier
+) {
+    val accent = poiAccentColor(alert.poi.category)
+    val arrow = when (alert.side) {
+        PoiRoadSide.LEFT -> "↖"
+        PoiRoadSide.RIGHT -> "↗"
+        PoiRoadSide.AHEAD -> "↑"
+    }
+    Row(
+        modifier = modifier
+            .clip(RoundedCornerShape(999.dp))
+            .background(ObsidianColors.ObsidianPanel.copy(alpha = 0.88f))
+            .border(0.8.dp, accent.copy(alpha = 0.45f), RoundedCornerShape(999.dp))
+            .padding(horizontal = 9.dp, vertical = 5.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            modifier = Modifier
+                .size(8.dp)
+                .clip(CircleShape)
+                .background(accent)
+        )
+        Spacer(modifier = Modifier.width(6.dp))
+        Text(
+            text = alert.poi.shortLabel,
+            color = ObsidianColors.PureSilver,
+            fontSize = 10.5.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f, fill = false)
+        )
+        Spacer(modifier = Modifier.width(5.dp))
+        Text(
+            text = "· ${alert.roundedMeters} m $arrow",
+            color = accent,
+            fontSize = 10.5.sp,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1
         )
     }
 }

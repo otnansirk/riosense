@@ -16,6 +16,7 @@ import id.bangsadigital.riosense.model.LauncherSettings
 import id.bangsadigital.riosense.model.MAX_WIDGET_PAGES
 import id.bangsadigital.riosense.model.MaintenanceItem
 import id.bangsadigital.riosense.model.MaintenanceState
+import id.bangsadigital.riosense.model.MapPoiCategory
 import id.bangsadigital.riosense.model.OdometerSource
 import id.bangsadigital.riosense.model.PlacedWidgetItem
 import id.bangsadigital.riosense.model.ServiceRecord
@@ -62,6 +63,7 @@ class RioSensePreferences(context: Context) {
         private const val KEY_TOP_BAR_BRAND_LOGO = "top_bar_brand_logo"
         private const val KEY_ROAD_EFFECT_ENABLED = "road_effect_enabled"
         private const val KEY_HOME_STAGE_BACKDROP_MODE = "home_stage_backdrop_mode"
+        private const val KEY_LIVE_MAP_POI_CATEGORIES = "live_map_poi_categories"
         private const val KEY_APP_LANGUAGE = "app_language"
         private const val KEY_APP_TOUR_COMPLETED = "app_tour_completed"
         private const val KEY_APP_TOUR_RESUME_STEP = "app_tour_resume_step"
@@ -126,6 +128,17 @@ class RioSensePreferences(context: Context) {
             HomeStageBackdropMode.valueOf(backdropModeName ?: base.homeStageBackdropMode.name)
         }.getOrDefault(base.homeStageBackdropMode)
 
+        val rawPoiCats = prefs.getString(KEY_LIVE_MAP_POI_CATEGORIES, null)
+        val poiCategories = when {
+            rawPoiCats == null -> base.liveMapPoiCategories
+            rawPoiCats.isBlank() -> emptySet()
+            else -> rawPoiCats.split(",")
+                .mapNotNull { token ->
+                    runCatching { MapPoiCategory.valueOf(token.trim()) }.getOrNull()
+                }
+                .toSet()
+        }
+
         return base.copy(
             paintColor = paintColor,
             audioAlarmMuted = prefs.getBoolean(KEY_AUDIO_MUTED, base.audioAlarmMuted),
@@ -143,6 +156,7 @@ class RioSensePreferences(context: Context) {
             topBarBrandLogo = brandLogo,
             roadEffectEnabled = prefs.getBoolean(KEY_ROAD_EFFECT_ENABLED, base.roadEffectEnabled),
             homeStageBackdropMode = backdropMode,
+            liveMapPoiCategories = poiCategories,
             speedLockAlarmThresholdKmh = prefs.getInt(
                 KEY_SPEED_LOCK_KMH,
                 VehicleTelemetry.DEFAULT_SPEED_LOCK_THRESHOLD_KMH
@@ -186,6 +200,10 @@ class RioSensePreferences(context: Context) {
             .putString(KEY_TOP_BAR_BRAND_LOGO, telemetry.topBarBrandLogo.name)
             .putBoolean(KEY_ROAD_EFFECT_ENABLED, telemetry.roadEffectEnabled)
             .putString(KEY_HOME_STAGE_BACKDROP_MODE, telemetry.homeStageBackdropMode.name)
+            .putString(
+                KEY_LIVE_MAP_POI_CATEGORIES,
+                telemetry.liveMapPoiCategories.joinToString(",") { it.name }
+            )
             .putInt(KEY_SPEED_LOCK_KMH, telemetry.speedLockAlarmThresholdKmh)
             .putFloat(KEY_TPMS_LOW_PSI, telemetry.tpmsLowThresholdPsi)
             .putFloat(KEY_TPMS_HIGH_PSI, telemetry.tpmsHighThresholdPsi)

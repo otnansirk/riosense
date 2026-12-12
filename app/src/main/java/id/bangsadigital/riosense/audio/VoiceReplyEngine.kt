@@ -47,6 +47,7 @@ class VoiceReplyEngine(private val context: Context) {
     private var ready = false
     private var pending: Pair<String, AppLanguage>? = null
     private var focusRequest: AudioFocusRequest? = null
+    private var activeUtteranceId: String? = null
     private val _isSpeaking = MutableStateFlow(false)
     val isSpeaking: StateFlow<Boolean> = _isSpeaking.asStateFlow()
 
@@ -74,6 +75,7 @@ class VoiceReplyEngine(private val context: Context) {
 
     fun stop() {
         pending = null
+        activeUtteranceId = null
         _isSpeaking.value = false
         tts?.stop()
         abandonFocus()
@@ -81,6 +83,7 @@ class VoiceReplyEngine(private val context: Context) {
 
     fun release() {
         main.removeCallbacks(releaseRunnable)
+        activeUtteranceId = null
         _isSpeaking.value = false
         abandonFocus()
         tts?.shutdown()
@@ -102,11 +105,17 @@ class VoiceReplyEngine(private val context: Context) {
                 engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                     override fun onStart(utteranceId: String?) = Unit
                     override fun onDone(utteranceId: String?) {
-                        main.post { onFinished() }
+                        main.post { onFinished(utteranceId) }
                     }
                     @Deprecated("Deprecated in Java")
                     override fun onError(utteranceId: String?) {
-                        main.post { onFinished() }
+                        main.post { onFinished(utteranceId) }
+                    }
+                    override fun onError(utteranceId: String?, errorCode: Int) {
+                        main.post { onFinished(utteranceId) }
+                    }
+                    override fun onStop(utteranceId: String?, interrupted: Boolean) {
+                        main.post { onFinished(utteranceId) }
                     }
                 })
                 pending?.let { (text, lang) -> speakNow(engine, text, lang) }
@@ -125,12 +134,18 @@ class VoiceReplyEngine(private val context: Context) {
         }
         engine.setSpeechRate(1.05f)
         requestFocus()
+        val id = "riosense_reply_${System.currentTimeMillis()}"
+        activeUtteranceId = id
         _isSpeaking.value = true
-        engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, "riosense_reply_${System.currentTimeMillis()}")
+        engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, id)
         return true
     }
 
-    private fun onFinished() {
+    private fun onFinished(utteranceId: String? = null) {
+        if (utteranceId != null && activeUtteranceId != null && utteranceId != activeUtteranceId) {
+            return
+        }
+        activeUtteranceId = null
         _isSpeaking.value = false
         abandonFocus()
         scheduleRelease()

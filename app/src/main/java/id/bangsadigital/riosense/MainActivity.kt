@@ -404,6 +404,16 @@ class MainActivity : ComponentActivity() {
         }
         // Voice command is shown in the Dynamic Island (in-app and global overlay)
         lifecycleScope.launch { voiceCommandController.uiState.collect { IslandSignals.voice.value = it } }
+        lifecycleScope.launch {
+            var wasSpeaking = false
+            voiceReplyEngine.isSpeaking.collect { speaking ->
+                IslandSignals.voiceSpeaking.value = speaking
+                if (wasSpeaking && !speaking && voiceCommandController.uiState.value.feedbackCard != null) {
+                    voiceCommandController.scheduleDismissFeedback(delayMs = 1_200L)
+                }
+                wasSpeaking = speaking
+            }
+        }
         // "Hey Rio": start a voice command when the wake word is heard
         lifecycleScope.launch {
             WakeWordSignals.detected.collect {
@@ -458,8 +468,18 @@ class MainActivity : ComponentActivity() {
             }
         }
         IslandSignals.onToggleVoice = { handleMicToggle() }
-        IslandSignals.onStopVoice = { if (voiceCommandController.uiState.value.isListening) handleMicToggle() }
-        IslandSignals.onDismissVoice = { voiceCommandController.dismissFeedback() }
+        IslandSignals.onStopVoice = {
+            voiceReplyEngine.stop()
+            if (voiceCommandController.uiState.value.isListening) {
+                handleMicToggle()
+            } else {
+                voiceCommandController.dismissFeedback()
+            }
+        }
+        IslandSignals.onDismissVoice = {
+            voiceReplyEngine.stop()
+            voiceCommandController.dismissFeedback()
+        }
         tripGpsTracker = TripGpsTracker(
             context = applicationContext,
             onSpeedChanged = { kmh -> vehicleRepository.updateGpsSpeed(kmh, signalActive = true) },
@@ -617,7 +637,10 @@ class MainActivity : ComponentActivity() {
                                 InstalledAppsRepository.openHomeLauncherSettings(this@MainActivity)
                             },
                             onToggleVoiceListening = { handleMicToggle() },
-                            onDismissVoiceFeedback = { voiceCommandController.dismissFeedback() },
+                            onDismissVoiceFeedback = {
+                                voiceReplyEngine.stop()
+                                voiceCommandController.dismissFeedback()
+                            },
                             onEnterPipMode = { enterFloatingPipWindow() },
                             isInPip = isInPip
                         )
@@ -834,8 +857,6 @@ class MainActivity : ComponentActivity() {
             )
 
             val finalCard = baseCard
-            voiceCommandController.showFeedback(finalCard)
-
             // Re-read language after execute() so SetLanguage replies use the new TTS locale,
             // while Q&A cards (time/weather) can speak in the language the user asked in.
             val replyLang = finalCard.replyLanguage ?: vehicleRepository.appLanguage.value
@@ -843,6 +864,12 @@ class MainActivity : ComponentActivity() {
             // or no TTS voice is available for the language.
             val spoken = VoiceReplyPolicy.enabled.value &&
                 voiceReplyEngine.speak(spokenTextFor(finalCard), replyLang)
+            // Keep the Dynamic Island visible for the entire TTS utterance (collector dismisses 1.2s after
+            // speech completes; 45s serves as a safety net if an HU TTS engine never fires onDone).
+            voiceCommandController.showFeedback(
+                card = finalCard,
+                autoDismissMs = if (spoken) 45_000L else 5_200L
+            )
             if (!spoken && !finalCard.isError && !vehicleRepository.telemetry.value.audioAlarmMuted) {
                 voiceReminderEngine.playAckChime()
             }

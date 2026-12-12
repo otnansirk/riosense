@@ -58,6 +58,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import id.bangsadigital.riosense.model.ActiveTripState
 import id.bangsadigital.riosense.model.AppIconSize
+import id.bangsadigital.riosense.model.MapPoiCategory
 import id.bangsadigital.riosense.model.DockDisplayMode
 import id.bangsadigital.riosense.model.DockPosition
 import id.bangsadigital.riosense.model.DockSize
@@ -101,6 +102,7 @@ fun ControlsMenuSheet(
     onTripRecordingEnabledChange: (Boolean) -> Unit,
     onTopBarBrandLogoChange: (TopBarBrandLogo) -> Unit,
     onHomeStageBackdropModeChange: (HomeStageBackdropMode) -> Unit,
+    onToggleLiveMapPoiCategory: (MapPoiCategory) -> Unit,
     onRoadEffectEnabledChange: (Boolean) -> Unit,
     launcherSettings: LauncherSettings,
     hasOverlayPermission: Boolean,
@@ -249,6 +251,7 @@ fun ControlsMenuSheet(
             onTripRecordingEnabledChange = onTripRecordingEnabledChange,
             onTopBarBrandLogoChange = onTopBarBrandLogoChange,
             onHomeStageBackdropModeChange = onHomeStageBackdropModeChange,
+            onToggleLiveMapPoiCategory = onToggleLiveMapPoiCategory,
             onRoadEffectEnabledChange = onRoadEffectEnabledChange,
             launcherSettings = launcherSettings,
             hasOverlayPermission = hasOverlayPermission,
@@ -1131,20 +1134,29 @@ private fun formatDateTimeFull(timestampMs: Long): String {
 internal fun checkOnDeviceOfflinePacks(
     context: Context,
     isId: Boolean,
-    onResult: (statusText: String, allReady: Boolean) -> Unit
+    onResult: (statusText: String, installedReady: Boolean, canDownload: Boolean) -> Unit
 ) {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
         !SpeechRecognizer.isOnDeviceRecognitionAvailable(context)
     ) {
         onResult(
-            if (isId) "Paket offline: Kelola di Android" else "Offline packs: Manage in Android",
+            if (isId) "Paket offline tidak tersedia di perangkat ini"
+            else "Offline packs unavailable on this device",
+            false,
             false
         )
         return
     }
     val recognizer = runCatching {
         SpeechRecognizer.createOnDeviceSpeechRecognizer(context.applicationContext)
-    }.getOrNull() ?: return
+    }.getOrNull() ?: run {
+        onResult(
+            if (isId) "Tidak dapat memeriksa paket offline" else "Unable to check offline packs",
+            false,
+            false
+        )
+        return
+    }
 
     val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
     runCatching {
@@ -1163,30 +1175,63 @@ internal fun checkOnDeviceOfflinePacks(
                     val hasId = installed.any { it.startsWith("id") }
                     val hasEn = installed.any { it.startsWith("en") }
                     val pendingId = pending.any { it.startsWith("id") }
+                    val pendingEn = pending.any { it.startsWith("en") }
                     val supportsId = supported.any { it.startsWith("id") } || hasId || pendingId
-                    val supportsEn = supported.any { it.startsWith("en") } || hasEn
+                    val supportsEn = supported.any { it.startsWith("en") } || hasEn || pendingEn
 
-                    val idLabel = when {
-                        hasId -> if (isId) "ID: Terpasang ✓" else "ID: Installed ✓"
-                        pendingId -> if (isId) "ID: Mengunduh..." else "ID: Downloading..."
-                        supportsId -> if (isId) "ID: Belum diunduh" else "ID: Not downloaded"
-                        else -> if (isId) "ID: Tidak didukung offline di ROM ini" else "ID: Unsupported offline on this ROM"
+                    val activeInstalled = if (isId) hasId else hasEn
+                    val activePending = if (isId) pendingId else pendingEn
+                    val activeSupported = if (isId) supportsId else supportsEn
+                    val canDownload = !activeInstalled && !activePending && activeSupported
+
+                    val statusText = when {
+                        activeInstalled -> {
+                            if (isId) {
+                                buildString {
+                                    append("ID: Terpasang ✓")
+                                    if (hasEn) append("  ·  EN: Terpasang ✓")
+                                }
+                            } else {
+                                buildString {
+                                    append("EN: Installed ✓")
+                                    if (hasId) append("  ·  ID: Installed ✓")
+                                }
+                            }
+                        }
+                        activePending -> {
+                            if (isId) "ID: Mengunduh..." else "EN: Downloading..."
+                        }
+                        activeSupported -> {
+                            if (isId) "ID: Belum diunduh" else "EN: Not downloaded"
+                        }
+                        else -> {
+                            if (isId) "ID: Tidak didukung offline di ROM ini"
+                            else "EN: Unsupported offline on this ROM"
+                        }
                     }
-                    val enLabel = when {
-                        hasEn -> if (isId) "EN: Terpasang ✓" else "EN: Installed ✓"
-                        supportsEn -> if (isId) "EN: Belum diunduh" else "EN: Not downloaded"
-                        else -> if (isId) "EN: Tidak didukung offline" else "EN: Unsupported offline"
-                    }
-                    onResult("$idLabel  ·  $enLabel", hasId && hasEn)
+
+                    onResult(statusText, activeInstalled, canDownload)
                     runCatching { recognizer.destroy() }
                 }
 
                 override fun onError(error: Int) {
+                    onResult(
+                        if (isId) "Tidak dapat memeriksa paket offline"
+                        else "Unable to check offline packs",
+                        false,
+                        false
+                    )
                     runCatching { recognizer.destroy() }
                 }
             }
         )
     }.onFailure {
+        onResult(
+            if (isId) "Tidak dapat memeriksa paket offline"
+            else "Unable to check offline packs",
+            false,
+            false
+        )
         runCatching { recognizer.destroy() }
     }
 }
@@ -1199,7 +1244,7 @@ internal fun checkOnDeviceOfflinePacks(
 internal fun triggerOrOpenOfflineSpeechPacks(
     context: Context,
     isId: Boolean,
-    onStatusUpdate: (statusText: String, allReady: Boolean) -> Unit
+    onStatusUpdate: (statusText: String, installedReady: Boolean, canDownload: Boolean) -> Unit
 ) {
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
         SpeechRecognizer.isOnDeviceRecognitionAvailable(context)
@@ -1211,6 +1256,7 @@ internal fun triggerOrOpenOfflineSpeechPacks(
         if (recognizer != null) {
             onStatusUpdate(
                 if (isId) "Memeriksa ketersediaan paket offline..." else "Checking offline pack support...",
+                false,
                 false
             )
             val checkIntent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
@@ -1230,7 +1276,8 @@ internal fun triggerOrOpenOfflineSpeechPacks(
                                 onStatusUpdate(
                                     if (isId) "Paket offline ${targetLocale.uppercase(Locale.US)} sudah terpasang ✓"
                                     else "Offline pack ${targetLocale.uppercase(Locale.US)} already installed ✓",
-                                    true
+                                    true,
+                                    false
                                 )
                                 runCatching { recognizer.destroy() }
                                 return
@@ -1241,6 +1288,7 @@ internal fun triggerOrOpenOfflineSpeechPacks(
                                 onStatusUpdate(
                                     if (isId) "ROM HP ini tidak menyediakan paket offline Bahasa Indonesia via API Android. Gunakan mode Otomatis."
                                     else "This device ROM does not offer an offline pack for $targetLocale. Use Auto mode.",
+                                    false,
                                     false
                                 )
                                 runCatching { recognizer.destroy() }
@@ -1253,6 +1301,7 @@ internal fun triggerOrOpenOfflineSpeechPacks(
                             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
                                 onStatusUpdate(
                                     if (isId) "Mengunduh paket offline ($exactMatch)..." else "Downloading offline pack ($exactMatch)...",
+                                    false,
                                     false
                                 )
                                 recognizer.triggerModelDownload(
@@ -1263,6 +1312,7 @@ internal fun triggerOrOpenOfflineSpeechPacks(
                                             onStatusUpdate(
                                                 if (isId) "Mengunduh paket offline ($exactMatch): $completedPercent%"
                                                 else "Downloading offline pack ($exactMatch): $completedPercent%",
+                                                false,
                                                 false
                                             )
                                         }
@@ -1276,6 +1326,7 @@ internal fun triggerOrOpenOfflineSpeechPacks(
                                             onStatusUpdate(
                                                 if (isId) "Unduhan dijadwalkan oleh Android (pastikan Wi-Fi aktif)."
                                                 else "Download scheduled by Android (ensure Wi-Fi is connected).",
+                                                false,
                                                 false
                                             )
                                             runCatching { recognizer.destroy() }
@@ -1285,7 +1336,8 @@ internal fun triggerOrOpenOfflineSpeechPacks(
                                             onStatusUpdate(
                                                 if (isId) "Gagal mengunduh (kode $error). Pastikan internet aktif."
                                                 else "Download failed (code $error). Ensure internet is active.",
-                                                false
+                                                false,
+                                                true
                                             )
                                             runCatching { recognizer.destroy() }
                                         }
@@ -1296,6 +1348,7 @@ internal fun triggerOrOpenOfflineSpeechPacks(
                                 onStatusUpdate(
                                     if (isId) "Unduhan paket offline ($exactMatch) diminta ke Android (cek notifikasi)."
                                     else "Offline pack download ($exactMatch) requested (check notifications).",
+                                    false,
                                     false
                                 )
                                 runCatching { recognizer.destroy() }
@@ -1306,6 +1359,7 @@ internal fun triggerOrOpenOfflineSpeechPacks(
                             onStatusUpdate(
                                 if (isId) "Tidak dapat memeriksa paket offline (kode $error). Gunakan mode Otomatis."
                                 else "Unable to check offline packs (code $error). Use Auto mode.",
+                                false,
                                 false
                             )
                             runCatching { recognizer.destroy() }
@@ -1314,12 +1368,24 @@ internal fun triggerOrOpenOfflineSpeechPacks(
                 )
             }.onFailure {
                 runCatching { recognizer.destroy() }
+                onStatusUpdate(
+                    if (isId) "Paket offline tidak tersedia di perangkat ini"
+                    else "Offline packs unavailable on this device",
+                    false,
+                    false
+                )
                 openOfflineSpeechPackSettings(context)
             }
             return
         }
     }
 
+    onStatusUpdate(
+        if (isId) "Paket offline tidak tersedia di perangkat ini"
+        else "Offline packs unavailable on this device",
+        false,
+        false
+    )
     openOfflineSpeechPackSettings(context)
 }
 

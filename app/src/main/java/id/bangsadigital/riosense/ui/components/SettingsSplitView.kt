@@ -6,6 +6,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -84,6 +85,7 @@ import id.bangsadigital.riosense.model.DockPosition
 import id.bangsadigital.riosense.model.DockSize
 import id.bangsadigital.riosense.model.HomeStageBackdropMode
 import id.bangsadigital.riosense.model.LauncherSettings
+import id.bangsadigital.riosense.model.MapPoiCategory
 import id.bangsadigital.riosense.model.TopBarBrandLogo
 import id.bangsadigital.riosense.model.VehicleTelemetry
 import id.bangsadigital.riosense.model.VoiceButtonStyle
@@ -143,6 +145,7 @@ internal fun IPadSettingsContainer(
     onTripRecordingEnabledChange: (Boolean) -> Unit,
     onTopBarBrandLogoChange: (TopBarBrandLogo) -> Unit,
     onHomeStageBackdropModeChange: (HomeStageBackdropMode) -> Unit,
+    onToggleLiveMapPoiCategory: (MapPoiCategory) -> Unit,
     onRoadEffectEnabledChange: (Boolean) -> Unit,
     launcherSettings: LauncherSettings,
     hasOverlayPermission: Boolean,
@@ -218,10 +221,12 @@ internal fun IPadSettingsContainer(
         )
     }
     var offlinePackReady by remember { mutableStateOf(false) }
-    LaunchedEffect(currentLanguage) {
-        checkOnDeviceOfflinePacks(context, isIdLang) { statusText, allReady ->
+    var offlinePackCanDownload by remember { mutableStateOf(false) }
+    LaunchedEffect(currentLanguage, selectedCategory) {
+        checkOnDeviceOfflinePacks(context, isIdLang) { statusText, installedReady, canDownload ->
             offlinePackStatus = statusText
-            offlinePackReady = allReady
+            offlinePackReady = installedReady
+            offlinePackCanDownload = canDownload
         }
     }
 
@@ -500,6 +505,7 @@ internal fun IPadSettingsContainer(
                                     isIdLang = isIdLang,
                                     onRoadEffectEnabledChange = onRoadEffectEnabledChange,
                                     onHomeStageBackdropModeChange = onHomeStageBackdropModeChange,
+                                    onToggleLiveMapPoiCategory = onToggleLiveMapPoiCategory,
                                     onTopBarBrandLogoChange = onTopBarBrandLogoChange,
                                     onOpenIconSubPage = { activeSubPage = SettingsSubPage.ICON_STYLE },
                                     onOpenBackgroundPicker = onOpenBackgroundPicker
@@ -520,9 +526,11 @@ internal fun IPadSettingsContainer(
                                     onRequestOverlayPermission = onRequestOverlayPermission,
                                     offlinePackStatus = offlinePackStatus,
                                     offlinePackReady = offlinePackReady,
-                                    onOfflinePackUpdate = { statusText, allReady ->
+                                    offlinePackCanDownload = offlinePackCanDownload,
+                                    onOfflinePackUpdate = { statusText, installedReady, canDownload ->
                                         offlinePackStatus = statusText
-                                        offlinePackReady = allReady
+                                        offlinePackReady = installedReady
+                                        offlinePackCanDownload = canDownload
                                     },
                                     onWelcomeSoundModeChange = onWelcomeSoundModeChange,
                                     onEngineOffVoiceReminderChange = onEngineOffVoiceReminderChange,
@@ -619,6 +627,7 @@ private fun DisplaySettingsPane(
     isIdLang: Boolean,
     onRoadEffectEnabledChange: (Boolean) -> Unit,
     onHomeStageBackdropModeChange: (HomeStageBackdropMode) -> Unit,
+    onToggleLiveMapPoiCategory: (MapPoiCategory) -> Unit,
     onTopBarBrandLogoChange: (TopBarBrandLogo) -> Unit,
     onOpenIconSubPage: () -> Unit,
     onOpenBackgroundPicker: () -> Unit
@@ -659,6 +668,71 @@ private fun DisplaySettingsPane(
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Medium
                             )
+                        }
+                    }
+                }
+            }
+            if (telemetry.homeStageBackdropMode == HomeStageBackdropMode.LIVE_MAP) {
+                SettingsHairlineDivider()
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 12.dp)
+                ) {
+                    Text(
+                        text = s.liveMapPoiLabel,
+                        color = ObsidianColors.PureSilver,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        MapPoiCategory.entries.forEach { category ->
+                            val enabled = category in telemetry.liveMapPoiCategories
+                            val accent = poiAccentColor(category)
+                            val catLabel = when (category) {
+                                MapPoiCategory.FUEL -> s.poiFuel
+                                MapPoiCategory.MINIMARKET -> s.poiMinimarket
+                                MapPoiCategory.MOSQUE -> s.poiMosque
+                                MapPoiCategory.REST_AREA -> s.poiRestArea
+                                MapPoiCategory.WORKSHOP -> s.poiWorkshop
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(
+                                        if (enabled) accent.copy(alpha = 0.16f)
+                                        else Color(0xFF161922)
+                                    )
+                                    .border(
+                                        width = 0.8.dp,
+                                        color = if (enabled) accent.copy(alpha = 0.55f) else Color(0xFF242834),
+                                        shape = RoundedCornerShape(999.dp)
+                                    )
+                                    .clickable { onToggleLiveMapPoiCategory(category) }
+                                    .padding(horizontal = 10.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(6.dp)
+                                        .clip(CircleShape)
+                                        .background(if (enabled) accent else Color(0xFF565F73))
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = catLabel,
+                                    color = if (enabled) ObsidianColors.PureSilver else Color(0xFF7D8596),
+                                    fontSize = 11.sp,
+                                    fontWeight = if (enabled) FontWeight.SemiBold else FontWeight.Medium
+                                )
+                            }
                         }
                     }
                 }
@@ -995,7 +1069,8 @@ private fun VoiceAudioSettingsPane(
     onRequestOverlayPermission: () -> Unit,
     offlinePackStatus: String,
     offlinePackReady: Boolean,
-    onOfflinePackUpdate: (statusText: String, allReady: Boolean) -> Unit,
+    offlinePackCanDownload: Boolean,
+    onOfflinePackUpdate: (statusText: String, installedReady: Boolean, canDownload: Boolean) -> Unit,
     onWelcomeSoundModeChange: (WelcomeSoundMode) -> Unit,
     onEngineOffVoiceReminderChange: (Boolean) -> Unit,
     onVoiceButtonStyleChange: (VoiceButtonStyle) -> Unit,
@@ -1118,7 +1193,7 @@ private fun VoiceAudioSettingsPane(
                         color = ObsidianColors.CrimsonAlert,
                         onClick = { showDeleteConfirm = true }
                     )
-                } else {
+                } else if (offlinePackCanDownload) {
                     ObsidianTextAction(
                         text = s.voiceSttDownloadBtn,
                         onClick = {

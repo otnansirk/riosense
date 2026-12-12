@@ -177,6 +177,7 @@ object IslandSignals {
     val telemetry = MutableStateFlow<VehicleTelemetry?>(null)
     val maintenance = MutableStateFlow<MaintenanceState?>(null)
     val voice = MutableStateFlow(VoiceUiState())
+    val voiceSpeaking = MutableStateFlow(false)
     val deviceStatus = MutableStateFlow<DeviceStatusEvent?>(null)
     /** Set by MainActivity: toggle listening / stop listening / dismiss the result card. */
     var onToggleVoice: (() -> Unit)? = null
@@ -290,6 +291,7 @@ fun DynamicIsland(
     }
     val hasAlert = alerts.isNotEmpty()
     val voice by IslandSignals.voice.collectAsState()
+    val voiceSpeaking by IslandSignals.voiceSpeaking.collectAsState()
     val hasVoice = enabled && (voice.isListening || voice.feedbackCard != null)
 
     // Device status notices live for STATUS_VISIBLE_MS after they are emitted
@@ -436,22 +438,24 @@ fun DynamicIsland(
         }
     }
 
-    // Swipe up / left / right to dismiss, only while idle (paused music, service reminder). Anything in
-    // active use (call, voice, alert, status, navigation, playing music) can't be swiped away.
+    // Swipe up / left / right to dismiss idle items (paused music, service reminder) or active Voice
+    // (swiping away the Voice Island immediately stops spoken reply / listening).
     val isIdle = activities.isNotEmpty() && !isExpanded && activities.all {
         (it == IslandActivity.MUSIC && !nowPlaying.isPlaying) || it == IslandActivity.SERVICE
     }
+    val isVoiceSwipeable = primary == IslandActivity.VOICE && !isExpanded
+    val canSwipeDismiss = isIdle || isVoiceSwipeable
     // Plain float state (no coroutine per drag event): the pill follows the finger on the very same frame
     val swipeScope = rememberCoroutineScope()
     var swipeX by remember { mutableFloatStateOf(0f) }
     var swipeY by remember { mutableFloatStateOf(0f) }
     var swipeGone by remember { mutableStateOf(false) } // flown away; stays invisible until shown again
     var swipeAnimJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
-    LaunchedEffect(visible) {
+    LaunchedEffect(visible, primary) {
         if (visible) { swipeAnimJob?.cancel(); swipeX = 0f; swipeY = 0f; swipeGone = false }
     }
-    LaunchedEffect(isIdle) {
-        if (!isIdle && (swipeX != 0f || swipeY != 0f || swipeGone)) {
+    LaunchedEffect(canSwipeDismiss) {
+        if (!canSwipeDismiss && (swipeX != 0f || swipeY != 0f || swipeGone)) {
             swipeAnimJob?.cancel()
             swipeGone = false
             val fromX = swipeX
@@ -510,8 +514,8 @@ fun DynamicIsland(
                         scaleX = scale
                         scaleY = scale
                     }
-                    .pointerInput(isIdle) {
-                        if (!isIdle) return@pointerInput
+                    .pointerInput(canSwipeDismiss, isVoiceSwipeable) {
+                        if (!canSwipeDismiss) return@pointerInput
                         val dismissDistance = with(density) { 64.dp.toPx() }
                         val flingVelocity = with(density) { 700.dp.toPx() }
                         val flyDistance = with(density) { 150.dp.toPx() }
@@ -564,7 +568,12 @@ fun DynamicIsland(
                                             swipeY = fromY + (toY - fromY) * t
                                         }
                                         swipeGone = true
-                                        dismissIdle()
+                                        if (isVoiceSwipeable) {
+                                            if (voice.isListening) IslandSignals.onStopVoice?.invoke()
+                                            else IslandSignals.onDismissVoice?.invoke()
+                                        } else {
+                                            dismissIdle()
+                                        }
                                     }
                                 }
                             },
@@ -634,7 +643,7 @@ fun DynamicIsland(
                             onOpenApp = { CallBridge.openCallApp(context) }
                         )
                         activity == IslandActivity.CALL -> CompactCallIsland(call = call)
-                        activity == IslandActivity.VOICE -> VoiceIsland(voice = voice, isId = isId)
+                        activity == IslandActivity.VOICE -> VoiceIsland(voice = voice, isSpeaking = voiceSpeaking, isId = isId)
                         activity == IslandActivity.STATUS -> statusEvent?.let { StatusIsland(event = it, isId = isId) }
                         activity == IslandActivity.ALERT && expandedFace -> ExpandedAlertIsland(
                             alerts = alerts,
@@ -1136,10 +1145,10 @@ private fun ServiceBubble(overdue: Boolean, onClick: () -> Unit) {
  * - Result: green check (or red for errors) + title/subtitle, auto-dismissed by the controller. Tap to close.
  */
 @Composable
-private fun VoiceIsland(voice: VoiceUiState, isId: Boolean) {
+private fun VoiceIsland(voice: VoiceUiState, isSpeaking: Boolean, isId: Boolean) {
     val card = voice.feedbackCard
     if (!voice.isListening && card != null && card.detailLines.isNotEmpty()) {
-        VoiceReportCard(card = card)
+        VoiceReportCard(card = card, isSpeaking = isSpeaking)
         return
     }
     Row(
@@ -1188,13 +1197,19 @@ private fun VoiceIsland(voice: VoiceUiState, isId: Boolean) {
                     )
                 }
             }
+            if (isSpeaking) {
+                VoiceSpeakingBars()
+            }
         }
     }
 }
 
 /** Voice status report (e.g. "cek ban"): title, subtitle and the data lines, island card style. */
 @Composable
-private fun VoiceReportCard(card: id.bangsadigital.riosense.voice.VoiceFeedbackCard) {
+private fun VoiceReportCard(
+    card: id.bangsadigital.riosense.voice.VoiceFeedbackCard,
+    isSpeaking: Boolean
+) {
     Column(
         modifier = Modifier
             .width(360.dp)
@@ -1202,11 +1217,15 @@ private fun VoiceReportCard(card: id.bangsadigital.riosense.voice.VoiceFeedbackC
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         Row(
+            modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(9.dp)
         ) {
             ResultGlyph(isError = card.isError)
-            Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(1.dp)
+            ) {
                 Text(
                     text = card.title,
                     color = if (card.isError) ObsidianColors.CrimsonAlert else ObsidianColors.EmeraldNominal,
@@ -1228,6 +1247,9 @@ private fun VoiceReportCard(card: id.bangsadigital.riosense.voice.VoiceFeedbackC
                     )
                 }
             }
+            if (isSpeaking) {
+                VoiceSpeakingBars()
+            }
         }
         card.detailLines.take(5).forEach { line ->
             Text(
@@ -1237,6 +1259,34 @@ private fun VoiceReportCard(card: id.bangsadigital.riosense.voice.VoiceFeedbackC
                 lineHeight = 13.sp,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+/** Three subtle emerald bars indicating TTS voice reply is still speaking. */
+@Composable
+private fun VoiceSpeakingBars() {
+    val transition = rememberInfiniteTransition(label = "voiceSpeakBars")
+    val bars = listOf(320, 440, 290).mapIndexed { i, ms ->
+        transition.animateFloat(
+            initialValue = 0.28f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(tween(ms, delayMillis = i * 70, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+            label = "speakBar$i"
+        )
+    }
+    Canvas(modifier = Modifier.size(width = 14.dp, height = 14.dp)) {
+        val count = 3
+        val gap = size.width * 0.16f
+        val barW = (size.width - gap * (count - 1)) / count
+        repeat(count) { i ->
+            val h = size.height * bars[i].value.coerceIn(0.25f, 1f)
+            drawRoundRect(
+                color = ObsidianColors.EmeraldNominal,
+                topLeft = Offset(i * (barW + gap), (size.height - h) / 2f),
+                size = Size(barW, h),
+                cornerRadius = androidx.compose.ui.geometry.CornerRadius(barW / 2f)
             )
         }
     }

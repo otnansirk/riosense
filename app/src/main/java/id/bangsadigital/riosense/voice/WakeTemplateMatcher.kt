@@ -35,7 +35,7 @@ object WakeTemplateMatcher {
     const val MATCH_THRESHOLD = 2.0f
 
     /** An enrollment sample must resemble the earlier ones this much (else: "say it again"). */
-    const val ENROLL_CONSISTENCY = 2.4f
+    const val ENROLL_CONSISTENCY = 2.65f
 
     const val FRAME = 400
     const val HOP = 160
@@ -634,6 +634,11 @@ class UtteranceSegmenter(private val onUtterance: (ShortArray) -> Unit) {
     private var speechStart = -1L
     private var lastLoud = -1L
     private var quiet = 0
+    private var calibrationFramesLeft = 0
+    private val calibPeaks = IntArray(12)
+    private var calibCount = 0
+    private var spanPeakSum = 0L
+    private var spanPeakCount = 0
 
     val currentNoiseFloor: Float
         get() = noiseFloor
@@ -641,7 +646,12 @@ class UtteranceSegmenter(private val onUtterance: (ShortArray) -> Unit) {
     fun reset(resetNoiseFloor: Boolean = false) {
         speechStart = -1; quiet = 0; frameFill = 0; framePeak = 0
         hpState = 0f; hpPrevIn = 0f
-        if (resetNoiseFloor) noiseFloor = 300f
+        spanPeakSum = 0L; spanPeakCount = 0
+        if (resetNoiseFloor) {
+            noiseFloor = 300f
+            calibrationFramesLeft = 12
+            calibCount = 0
+        }
     }
 
     fun accept(
@@ -684,17 +694,38 @@ class UtteranceSegmenter(private val onUtterance: (ShortArray) -> Unit) {
         minFrames: Int,
         endQuietFrames: Int
     ) {
+        // Fast initial calibration (~240 ms) so hot mics never get stuck in 2.5s MAX_FRAMES lockouts.
+        if (calibrationFramesLeft > 0) {
+            if (calibCount < calibPeaks.size) calibPeaks[calibCount++] = peak
+            calibrationFramesLeft--
+            if (calibrationFramesLeft == 0 && calibCount > 0) {
+                val sorted = calibPeaks.copyOf(calibCount).also { it.sort() }
+                val p60 = sorted[(calibCount * 3) / 5]
+                noiseFloor = p60.toFloat().coerceIn(120f, 3_500f)
+            }
+            return
+        }
         val threshold = maxOf(minThreshold.toFloat(), noiseFloor * noiseRatio)
         val loud = peak > threshold
         if (!loud && speechStart < 0) noiseFloor = noiseFloor * 0.97f + peak * 0.03f
         if (loud) {
-            if (speechStart < 0) speechStart = frameIndex
+            if (speechStart < 0) {
+                speechStart = frameIndex
+                spanPeakSum = 0L
+                spanPeakCount = 0
+            }
+            spanPeakSum += peak
+            spanPeakCount++
             lastLoud = frameIndex
             quiet = 0
             if (frameIndex - speechStart > MAX_FRAMES) {
-                // Continuous cabin noise / music: gently track background level instead of locking out
-                noiseFloor = noiseFloor * 0.90f + peak * 0.10f
+                // Continuous cabin noise / hot mic: jump noise floor immediately instead of locking out repeatedly.
+                val spanAvg = if (spanPeakCount > 0) spanPeakSum.toFloat() / spanPeakCount else peak.toFloat()
+                noiseFloor = maxOf(noiseFloor * 1.25f, spanAvg * 1.05f).coerceAtMost(4_500f)
                 speechStart = -1
+                quiet = 0
+                spanPeakSum = 0L
+                spanPeakCount = 0
             }
             return
         }
@@ -708,6 +739,8 @@ class UtteranceSegmenter(private val onUtterance: (ShortArray) -> Unit) {
             }
             speechStart = -1
             quiet = 0
+            spanPeakSum = 0L
+            spanPeakCount = 0
         }
     }
 }

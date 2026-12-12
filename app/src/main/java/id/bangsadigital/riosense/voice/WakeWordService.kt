@@ -457,8 +457,8 @@ class WakeWordService : Service() {
                     segmenter.accept(
                         shorts,
                         read,
-                        minThreshold = 220,
-                        noiseRatio = 1.65f,
+                        minThreshold = 240,
+                        noiseRatio = 1.95f,
                         minFrames = 12,
                         endQuietFrames = 10,
                         blendRawHalf = true
@@ -512,7 +512,12 @@ class WakeWordService : Service() {
 
                 if (enrollment != null) {
                     if (utterance == null) continue
-                    val feats = WakeTemplateMatcher.features(utterance)
+                    if (utterance.size !in 4_800..30_400) {
+                        log("enroll ignored outlier len=${utterance.size} floor=${segmenter.currentNoiseFloor.toInt()}")
+                        continue
+                    }
+                    val normalized = normalizeQuietPcm(utterance)
+                    val feats = WakeTemplateMatcher.features(normalized)
                     if (feats.isEmpty()) continue
                     if (enrollment.voice != enrollVoice) {
                         enrollVoice = enrollment.voice
@@ -522,16 +527,15 @@ class WakeWordService : Service() {
                     // Each new sample must resemble the earlier ones (skips coughs / door slams)
                     val d = if (enrolled.isEmpty()) 0f else WakeTemplateMatcher.bestDistance(feats, enrolled)
                     val ok = d <= WakeTemplateMatcher.ENROLL_CONSISTENCY
-                    log("enroll voice=$enrollVoice sample len=${utterance.size} d=$d ok=$ok")
+                    log("enroll voice=$enrollVoice sample len=${utterance.size} d=$d ok=$ok floor=${segmenter.currentNoiseFloor.toInt()}")
                     if (ok) {
                         enrolled.add(feats)
-                        enrolledPcm.add(utterance)
+                        enrolledPcm.add(normalized)
                     }
                     val capturedCount = enrolled.size
                     if (capturedCount >= WakeTemplateMatcher.SAMPLES_NEEDED) {
                         enrolledPcm.forEachIndexed { idx, pcm ->
-                            val normalizedPcm = normalizeQuietPcm(pcm)
-                            WakeTemplateMatcher.save(this, enrollVoice, idx, normalizedPcm)
+                            WakeTemplateMatcher.save(this, enrollVoice, idx, pcm)
                         }
                         enrolled.clear()
                         enrolledPcm.clear()
