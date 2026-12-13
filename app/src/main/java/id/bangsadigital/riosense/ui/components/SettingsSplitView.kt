@@ -193,21 +193,6 @@ internal fun IPadSettingsContainer(
         }
     }
 
-    var offlinePackStatus by remember {
-        mutableStateOf(
-            if (isIdLang) "Memeriksa paket offline..." else "Checking offline packs..."
-        )
-    }
-    var offlinePackReady by remember { mutableStateOf(false) }
-    var offlinePackCanDownload by remember { mutableStateOf(false) }
-    LaunchedEffect(currentLanguage, selectedCategory) {
-        checkOnDeviceOfflinePacks(context, isIdLang) { statusText, installedReady, canDownload ->
-            offlinePackStatus = statusText
-            offlinePackReady = installedReady
-            offlinePackCanDownload = canDownload
-        }
-    }
-
     var healthSnapshot by remember { mutableStateOf<SystemHealthSnapshot?>(null) }
     LaunchedEffect(selectedCategory) {
         if (selectedCategory == SettingsCategory.SYSTEM_DIAGNOSTICS) {
@@ -485,14 +470,6 @@ internal fun IPadSettingsContainer(
                                 isIdLang = isIdLang,
                                 hasOverlayPermission = hasOverlayPermission,
                                 onRequestOverlayPermission = onRequestOverlayPermission,
-                                offlinePackStatus = offlinePackStatus,
-                                offlinePackReady = offlinePackReady,
-                                offlinePackCanDownload = offlinePackCanDownload,
-                                onOfflinePackUpdate = { statusText, installedReady, canDownload ->
-                                    offlinePackStatus = statusText
-                                    offlinePackReady = installedReady
-                                    offlinePackCanDownload = canDownload
-                                },
                                 onWelcomeSoundModeChange = onWelcomeSoundModeChange,
                                 onEngineOffVoiceReminderChange = onEngineOffVoiceReminderChange,
                                 onVoiceButtonStyleChange = onVoiceButtonStyleChange,
@@ -997,10 +974,6 @@ private fun VoiceAudioSettingsPane(
     isIdLang: Boolean,
     hasOverlayPermission: Boolean,
     onRequestOverlayPermission: () -> Unit,
-    offlinePackStatus: String,
-    offlinePackReady: Boolean,
-    offlinePackCanDownload: Boolean,
-    onOfflinePackUpdate: (statusText: String, installedReady: Boolean, canDownload: Boolean) -> Unit,
     onWelcomeSoundModeChange: (WelcomeSoundMode) -> Unit,
     onEngineOffVoiceReminderChange: (Boolean) -> Unit,
     onVoiceButtonStyleChange: (VoiceButtonStyle) -> Unit,
@@ -1011,7 +984,6 @@ private fun VoiceAudioSettingsPane(
     val voiceReplyOn by VoiceReplyPolicy.enabled.collectAsState()
     val wakeWordOn by WakeWordSignals.enabled.collectAsState()
     val wakeSensitivity by WakeWordSignals.sensitivity.collectAsState()
-    var showDeleteConfirm by remember { mutableStateOf(false) }
 
     val wakeSummary = if (wakeWordOn) {
         val sensLabel = when (wakeSensitivity) {
@@ -1096,86 +1068,7 @@ private fun VoiceAudioSettingsPane(
                     )
                 }
             }
-            SettingsHairlineDivider()
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(vertical = 10.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(2.dp)
-                ) {
-                    Text(
-                        text = if (isIdLang) "Perintah suara offline" else "Offline voice pack",
-                        color = ObsidianColors.PureSilver,
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.Medium
-                    )
-                    Text(
-                        text = offlinePackStatus,
-                        color = if (offlinePackReady) ObsidianColors.EmeraldNominal else ObsidianColors.DimSilver,
-                        fontSize = 10.sp,
-                        maxLines = 2
-                    )
-                }
-                Spacer(modifier = Modifier.width(10.dp))
-                if (offlinePackReady) {
-                    ObsidianTextAction(
-                        text = s.voiceSttDeleteBtn,
-                        color = ObsidianColors.CrimsonAlert,
-                        onClick = { showDeleteConfirm = true }
-                    )
-                } else if (offlinePackCanDownload) {
-                    ObsidianTextAction(
-                        text = s.voiceSttDownloadBtn,
-                        onClick = {
-                            triggerOrOpenOfflineSpeechPacks(
-                                context = context,
-                                isId = isIdLang,
-                                onStatusUpdate = onOfflinePackUpdate
-                            )
-                        }
-                    )
-                }
-            }
         }
-    }
-
-    if (showDeleteConfirm) {
-        AlertDialog(
-            onDismissRequest = { showDeleteConfirm = false },
-            containerColor = Color(0xFF14171F),
-            titleContentColor = ObsidianColors.PureSilver,
-            textContentColor = ObsidianColors.MutedSilver,
-            title = {
-                Text(text = s.voiceSttDeleteConfirmTitle, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-            },
-            text = {
-                Text(text = s.voiceSttDeleteConfirmBody, fontSize = 12.sp)
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        showDeleteConfirm = false
-                        openOfflineSpeechPackSettings(context)
-                    }
-                ) {
-                    Text(
-                        text = s.voiceSttDeleteBtn,
-                        color = ObsidianColors.CrimsonAlert,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showDeleteConfirm = false }) {
-                    Text(text = s.cancel, color = ObsidianColors.DimSilver)
-                }
-            }
-        )
     }
 }
 

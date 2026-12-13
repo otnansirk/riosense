@@ -11,14 +11,19 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.speech.ModelDownloadListener
 import android.speech.RecognitionListener
+import android.speech.RecognitionSupport
+import android.speech.RecognitionSupportCallback
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
+import id.bangsadigital.riosense.BuildConfig
 import id.bangsadigital.riosense.ui.i18n.AppLanguage
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import java.util.Locale
 
 data class VoiceFeedbackCard(
     val title: String,
@@ -39,24 +44,35 @@ data class VoiceUiState(
 )
 
 /**
- * Smart Auto-Switch Android SpeechRecognizer controller for RioSense Voice Command.
+ * 3-Tier Seamless Bilingual (ID & EN) Speech-to-Text controller for RioSense:
  *
- * Automatically chooses the optimal recognition engine in the background with zero manual toggling:
- * - Online (internet validated): uses standard Android SpeechRecognizer for maximum accuracy.
- * - Offline (no internet / Airplane Mode / basement): automatically switches to Android 12+
- *   true On-Device SpeechRecognizer (`createOnDeviceSpeechRecognizer`) or `EXTRA_PREFER_OFFLINE`.
- * - Mid-session network drop: automatically retries once on-device if online recognition hits a network error.
+ * 1. **Tier 1 — Online + Google Speech:** uses streaming Android/Google SpeechRecognizer
+ *    (bilingual `id-ID` + `en-US`) while silently checking & downloading missing on-device
+ *    language packs in the background on Android 13+.
+ * 2. **Tier 2 — Offline + Google On-Device Pack ready:** uses Android On-Device SpeechRecognizer.
+ * 3. **Tier 3 — Universal Embedded Fallback:** automatically uses [SherpaOfflineSttEngine]
+ *    (embedded Whisper Tiny INT8) whenever Google Speech is unavailable (e.g. Nakamichi HU),
+ *    when offline without a downloaded pack, or when Android speech errors out.
  */
 class VoiceCommandController(
     private val context: Context,
     private val onTranscriptReady: (transcript: String, usedOfflineStt: Boolean) -> Unit
 ) {
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val sherpaOfflineStt = SherpaOfflineSttEngine(context.applicationContext)
     private var speechRecognizer: SpeechRecognizer? = null
+    private var warmupRecognizer: SpeechRecognizer? = null
     private var recognizerIsOnDevice: Boolean = false
     private var activeLanguage: AppLanguage = AppLanguage.ID
     private var currentSessionOffline: Boolean = false
     private var hasRetriedOfflineThisTurn: Boolean = false
+    private var hasFallenBackToSherpaThisTurn: Boolean = false
+
+    @Volatile private var googleOnDeviceIdReady: Boolean = false
+    @Volatile private var googleOnDeviceEnReady: Boolean = false
+    private var supportChecked: Boolean = false
+    private var silentDownloadAttempted: Boolean = false
+
     private val audioManager = context.applicationContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
     private var listenFocusRequest: AudioFocusRequest? = null
     private var hasLegacyListenFocus: Boolean = false
@@ -68,8 +84,12 @@ class VoiceCommandController(
         _uiState.update { it.copy(feedbackCard = null) }
     }
 
-    fun isAvailable(): Boolean =
-        SpeechRecognizer.isRecognitionAvailable(context) || isOnDeviceAvailable()
+    init {
+        warmUpOfflinePacksSilently()
+    }
+
+    /** Always true because embedded Sherpa Whisper Base INT8 is bundled in APK. */
+    fun isAvailable(): Boolean = true
 
     fun isOnDeviceAvailable(): Boolean =
         Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
@@ -79,37 +99,193 @@ class VoiceCommandController(
         mainHandler.post {
             activeLanguage = language
             hasRetriedOfflineThisTurn = false
+            hasFallenBackToSherpaThisTurn = false
+            cancelDismissTimer()
+
             val online = isNetworkOnline()
-            startRecognitionInternal(language = language, forceOffline = !online)
+            if (!supportChecked || (online && !silentDownloadAttempted)) {
+                warmUpOfflinePacksSilently()
+            }
+
+            when {
+                online && SpeechRecognizer.isRecognitionAvailable(context) -> {
+                    startRecognitionInternal(language = language, forceOffline = false)
+                }
+                !online && isOnDeviceAvailable() && isGoogleOnDeviceReady() -> {
+                    startRecognitionInternal(language = language, forceOffline = true)
+                }
+                else -> {
+                    startSherpaOfflineStt(language)
+                }
+            }
         }
     }
 
+    /**
+     * Silently checks Android 13+ on-device pack status for both `id-ID` and `en-US`,
+     * and triggers background download when online without showing any UI prompt.
+     */
+    fun warmUpOfflinePacksSilently() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU || !isOnDeviceAvailable()) {
+            supportChecked = true
+            return
+        }
+        val online = isNetworkOnline()
+        if (supportChecked && (!online || silentDownloadAttempted)) return
+
+        supportChecked = true
+        if (online) silentDownloadAttempted = true
+
+        runCatching { warmupRecognizer?.destroy() }
+        val checker = runCatching {
+            SpeechRecognizer.createOnDeviceSpeechRecognizer(context.applicationContext)
+        }.getOrNull() ?: return
+        warmupRecognizer = checker
+
+        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+        runCatching {
+            checker.checkRecognitionSupport(
+                intent,
+                context.mainExecutor,
+                object : RecognitionSupportCallback {
+                    override fun onSupportResult(support: RecognitionSupport) {
+                        val installed = support.installedOnDeviceLanguages.map { it.lowercase(Locale.US) }
+                        val pending = support.pendingOnDeviceLanguages.map { it.lowercase(Locale.US) }
+                        val supported = support.supportedOnDeviceLanguages.map { it.lowercase(Locale.US) }
+
+                        googleOnDeviceIdReady = installed.any { it.startsWith("id") }
+                        googleOnDeviceEnReady = installed.any { it.startsWith("en") }
+
+                        VoiceDebugLog.log(
+                            context,
+                            "RioSenseVoice",
+                            "Google on-device ready: id=$googleOnDeviceIdReady en=$googleOnDeviceEnReady"
+                        )
+
+                        if (!online) {
+                            finishWarmupChecker()
+                            return
+                        }
+
+                        val missingTargets = buildList {
+                            // Always prepare id-ID first, then en-US so offline stays bilingual
+                            for (prefix in listOf("id", "en")) {
+                                val has = installed.any { it.startsWith(prefix) } || pending.any { it.startsWith(prefix) }
+                                if (!has) {
+                                    supported.firstOrNull { it.startsWith(prefix) }?.let { add(it) }
+                                }
+                            }
+                        }
+
+                        if (missingTargets.isEmpty()) {
+                            finishWarmupChecker()
+                        } else {
+                            downloadLocalesSilently(checker, ArrayDeque(missingTargets))
+                        }
+                    }
+
+                    override fun onError(error: Int) {
+                        finishWarmupChecker()
+                    }
+                }
+            )
+        }.onFailure {
+            finishWarmupChecker()
+        }
+    }
+
+    private fun downloadLocalesSilently(checker: SpeechRecognizer, queue: ArrayDeque<String>) {
+        if (queue.isEmpty()) {
+            refreshReadyFlagsAndFinish(checker)
+            return
+        }
+        val locale = queue.removeFirst()
+        val dlIntent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, locale)
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            runCatching {
+                checker.triggerModelDownload(
+                    dlIntent,
+                    context.mainExecutor,
+                    object : ModelDownloadListener {
+                        override fun onProgress(completedPercent: Int) = Unit
+
+                        override fun onSuccess() {
+                            if (locale.lowercase(Locale.US).startsWith("id")) googleOnDeviceIdReady = true
+                            if (locale.lowercase(Locale.US).startsWith("en")) googleOnDeviceEnReady = true
+                            downloadLocalesSilently(checker, queue)
+                        }
+
+                        override fun onScheduled() {
+                            downloadLocalesSilently(checker, queue)
+                        }
+
+                        override fun onError(error: Int) {
+                            downloadLocalesSilently(checker, queue)
+                        }
+                    }
+                )
+            }.onFailure {
+                downloadLocalesSilently(checker, queue)
+            }
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            runCatching { checker.triggerModelDownload(dlIntent) }
+            downloadLocalesSilently(checker, queue)
+        } else {
+            finishWarmupChecker()
+        }
+    }
+
+    private fun refreshReadyFlagsAndFinish(checker: SpeechRecognizer) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+            finishWarmupChecker()
+            return
+        }
+        runCatching {
+            checker.checkRecognitionSupport(
+                Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH),
+                context.mainExecutor,
+                object : RecognitionSupportCallback {
+                    override fun onSupportResult(support: RecognitionSupport) {
+                        val installed = support.installedOnDeviceLanguages.map { it.lowercase(Locale.US) }
+                        googleOnDeviceIdReady = installed.any { it.startsWith("id") }
+                        googleOnDeviceEnReady = installed.any { it.startsWith("en") }
+                        finishWarmupChecker()
+                    }
+
+                    override fun onError(error: Int) {
+                        finishWarmupChecker()
+                    }
+                }
+            )
+        }.onFailure {
+            finishWarmupChecker()
+        }
+    }
+
+    private fun finishWarmupChecker() {
+        runCatching { warmupRecognizer?.destroy() }
+        warmupRecognizer = null
+    }
+
+    private fun isGoogleOnDeviceReady(): Boolean = googleOnDeviceIdReady
+
     private fun startRecognitionInternal(language: AppLanguage, forceOffline: Boolean) {
-        val isId = language == AppLanguage.ID
+        sherpaOfflineStt.cancel()
         val useOnDevice = forceOffline && isOnDeviceAvailable()
         currentSessionOffline = forceOffline
 
         if (!useOnDevice && !SpeechRecognizer.isRecognitionAvailable(context)) {
-            showFeedback(
-                VoiceFeedbackCard(
-                    title = if (isId) "Voice Tidak Tersedia" else "Voice Unavailable",
-                    subtitle = if (isId) {
-                        "Layanan Speech Recognition tidak ditemukan di perangkat ini."
-                    } else {
-                        "No Speech Recognition service is installed on this device."
-                    },
-                    isError = true
-                )
-            )
+            startSherpaOfflineStt(language)
             return
         }
 
-        cancelDismissTimer()
+        val tierName = if (useOnDevice) "GOOGLE_OFFLINE" else "GOOGLE_ONLINE"
+        VoiceDebugLog.log(context, "RioSenseVoice", "start STT tier=$tierName uiLang=$language")
         ensureRecognizer(preferOnDevice = useOnDevice)
 
-        // Always enable bilingual ID + EN auto-detection independent of UI display language.
-        // Base locale uses "id-ID" (which also handles English loanwords on Android < 14),
-        // while Android 14+ natively auto-switches between full "id-ID" and "en-US" in real time.
+        // Always keep id-ID primary with en-US bilingual switching regardless of UI language
         val allowedBilingual = arrayListOf("id-ID", "en-US")
 
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
@@ -155,13 +331,100 @@ class VoiceCommandController(
             speechRecognizer?.startListening(intent)
         }.onFailure {
             abandonListenAudioFocus()
-            _uiState.update { it.copy(isListening = false) }
+            if (!hasFallenBackToSherpaThisTurn) {
+                hasFallenBackToSherpaThisTurn = true
+                startSherpaOfflineStt(language)
+            } else {
+                _uiState.update { state -> state.copy(isListening = false) }
+            }
         }
+    }
+
+    private fun startSherpaOfflineStt(language: AppLanguage) {
+        releaseRecognizer()
+        currentSessionOffline = true
+        val isId = language == AppLanguage.ID
+        VoiceDebugLog.log(context, "RioSenseVoice", "start STT tier=SHERPA_WHISPER_BASE uiLang=$language")
+
+        requestListenAudioFocus()
+        _uiState.update {
+            it.copy(
+                isListening = true,
+                partialTranscript = "",
+                audioLevel = 0f,
+                feedbackCard = null
+            )
+        }
+
+        sherpaOfflineStt.startCapture(
+            language = language,
+            onLoading = {
+                _uiState.update {
+                    it.copy(
+                        isListening = true,
+                        partialTranscript = if (isId) "Menyiapkan suara offline..." else "Preparing offline voice..."
+                    )
+                }
+            },
+            onListening = {
+                _uiState.update { it.copy(isListening = true, partialTranscript = "") }
+            },
+            onAudioLevel = { level ->
+                _uiState.update { it.copy(audioLevel = level) }
+            },
+            onProcessing = {
+                abandonListenAudioFocus()
+                _uiState.update {
+                    it.copy(
+                        isListening = false,
+                        audioLevel = 0f,
+                        partialTranscript = if (isId) "Memproses..." else "Processing..."
+                    )
+                }
+            },
+            onResult = { transcript ->
+                abandonListenAudioFocus()
+                _uiState.update {
+                    it.copy(isListening = false, partialTranscript = transcript, audioLevel = 0f)
+                }
+                onTranscriptReady(transcript, true)
+            },
+            onNoSpeech = {
+                abandonListenAudioFocus()
+                showFeedback(
+                    VoiceFeedbackCard(
+                        title = if (isId) "Perintah Suara" else "Voice Command",
+                        subtitle = if (isId) {
+                            "Suara tidak terdeteksi. Ketuk Mic untuk mencoba lagi."
+                        } else {
+                            "No speech detected. Tap Mic to try again."
+                        },
+                        isError = true
+                    ),
+                    autoDismissMs = 2800L
+                )
+            },
+            onError = { msg ->
+                abandonListenAudioFocus()
+                showFeedback(
+                    VoiceFeedbackCard(
+                        title = if (isId) "Perintah Suara" else "Voice Command",
+                        subtitle = msg,
+                        isError = true
+                    ),
+                    autoDismissMs = 3600L
+                )
+            }
+        )
     }
 
     fun stopListening() {
         mainHandler.post {
             abandonListenAudioFocus()
+            if (sherpaOfflineStt.isActive) {
+                sherpaOfflineStt.stopAndDecode()
+                return@post
+            }
             runCatching { speechRecognizer?.stopListening() }
             _uiState.update { it.copy(isListening = false) }
         }
@@ -174,6 +437,7 @@ class VoiceCommandController(
                 it.copy(
                     isListening = false,
                     partialTranscript = "",
+                    audioLevel = 0f,
                     feedbackCard = card
                 )
             }
@@ -206,7 +470,9 @@ class VoiceCommandController(
         mainHandler.post {
             cancelDismissTimer()
             abandonListenAudioFocus()
+            finishWarmupChecker()
             releaseRecognizer()
+            sherpaOfflineStt.destroy()
         }
     }
 
@@ -289,10 +555,12 @@ class VoiceCommandController(
                 }
 
                 override fun onBeginningOfSpeech() = Unit
+
                 override fun onRmsChanged(rmsdB: Float) {
                     val normalized = ((rmsdB + 1.2f) / 9.2f).coerceIn(0f, 1f)
                     _uiState.update { it.copy(audioLevel = normalized) }
                 }
+
                 override fun onBufferReceived(buffer: ByteArray?) = Unit
 
                 override fun onEndOfSpeech() {
@@ -303,72 +571,92 @@ class VoiceCommandController(
                 override fun onError(error: Int) {
                     abandonListenAudioFocus()
                     val isId = activeLanguage == AppLanguage.ID
+                    VoiceDebugLog.log(
+                        context,
+                        "RioSenseVoice",
+                        "Google Speech onError code=$error offline=$currentSessionOffline"
+                    )
 
-                    // Seamless auto-fallback: if online recognition fails due to sudden network loss,
-                    // automatically retry once on-device without interrupting the user.
+                    if (error == SpeechRecognizer.ERROR_NO_MATCH ||
+                        error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT
+                    ) {
+                        _uiState.update { it.copy(isListening = false, partialTranscript = "") }
+                        showFeedback(
+                            VoiceFeedbackCard(
+                                title = if (isId) "Perintah Suara" else "Voice Command",
+                                subtitle = if (isId) {
+                                    "Suara tidak terdeteksi. Ketuk Mic untuk mencoba lagi."
+                                } else {
+                                    "No speech detected. Tap Mic to try again."
+                                },
+                                isError = true
+                            ),
+                            autoDismissMs = 2800L
+                        )
+                        return
+                    }
+
+                    if (error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) {
+                        _uiState.update { it.copy(isListening = false, partialTranscript = "") }
+                        showFeedback(
+                            VoiceFeedbackCard(
+                                title = if (isId) "Izin Mikrofon Diperlukan" else "Microphone Permission Required",
+                                subtitle = if (isId) {
+                                    "Aktifkan izin mikrofon untuk menggunakan perintah suara."
+                                } else {
+                                    "Enable microphone permission to use voice commands."
+                                },
+                                isError = true
+                            ),
+                            autoDismissMs = 3600L
+                        )
+                        return
+                    }
+
                     val isNetworkDrop = error == SpeechRecognizer.ERROR_NETWORK ||
                         error == SpeechRecognizer.ERROR_NETWORK_TIMEOUT ||
                         error == SpeechRecognizer.ERROR_SERVER
-                    if (isNetworkDrop && !currentSessionOffline && !hasRetriedOfflineThisTurn && isOnDeviceAvailable()) {
+                    if (isNetworkDrop &&
+                        !currentSessionOffline &&
+                        !hasRetriedOfflineThisTurn &&
+                        isOnDeviceAvailable() &&
+                        isGoogleOnDeviceReady()
+                    ) {
                         hasRetriedOfflineThisTurn = true
                         startRecognitionInternal(language = activeLanguage, forceOffline = true)
                         return
                     }
 
-                    _uiState.update { it.copy(isListening = false, partialTranscript = "") }
-                    when (error) {
-                        SpeechRecognizer.ERROR_NO_MATCH,
-                        SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> {
-                            showFeedback(
-                                VoiceFeedbackCard(
-                                    title = if (isId) "Perintah Suara" else "Voice Command",
-                                    subtitle = if (isId) {
-                                        "Suara tidak terdeteksi. Ketuk Mic untuk mencoba lagi."
-                                    } else {
-                                        "No speech detected. Tap Mic to try again."
-                                    },
-                                    isError = true
-                                ),
-                                autoDismissMs = 2800L
-                            )
-                        }
-                        SpeechRecognizer.ERROR_NETWORK,
-                        SpeechRecognizer.ERROR_NETWORK_TIMEOUT,
-                        SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE,
-                        SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED -> {
-                            showFeedback(
-                                VoiceFeedbackCard(
-                                    title = if (isId) "Paket Bahasa Offline Belum Terpasang" else "Offline Speech Pack Missing",
-                                    subtitle = if (isId) {
-                                        "Buka Controls → Pengaturan lalu ketuk 'Unduh Paket Offline (ID & EN)' saat terhubung internet."
-                                    } else {
-                                        "Open Controls → Settings and tap 'Download Offline Pack (ID & EN)' while online."
-                                    },
-                                    isError = true
-                                ),
-                                autoDismissMs = 6000L
-                            )
-                        }
-                        else -> {
-                            showFeedback(
-                                VoiceFeedbackCard(
-                                    title = if (isId) "Perintah Suara" else "Voice Command",
-                                    subtitle = if (isId) {
-                                        "Gagal memulai pengenalan suara (kode $error). Coba lagi."
-                                    } else {
-                                        "Speech recognition error (code $error). Please try again."
-                                    },
-                                    isError = true
-                                ),
-                                autoDismissMs = 3600L
-                            )
-                        }
+                    if (!hasFallenBackToSherpaThisTurn) {
+                        hasFallenBackToSherpaThisTurn = true
+                        startSherpaOfflineStt(activeLanguage)
+                        return
                     }
+
+                    _uiState.update { it.copy(isListening = false, partialTranscript = "") }
+                    showFeedback(
+                        VoiceFeedbackCard(
+                            title = if (isId) "Perintah Suara" else "Voice Command",
+                            subtitle = if (isId) {
+                                "Gagal memulai pengenalan suara (kode $error). Coba lagi."
+                            } else {
+                                "Speech recognition error (code $error). Please try again."
+                            },
+                            isError = true
+                        ),
+                        autoDismissMs = 3600L
+                    )
                 }
 
                 override fun onResults(results: Bundle?) {
+                    abandonListenAudioFocus()
                     val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                     val best = matches?.firstOrNull()?.trim().orEmpty()
+                    VoiceDebugLog.log(
+                        context,
+                        "RioSenseVoice",
+                        "Google Speech onResults=\"$best\" offline=$currentSessionOffline"
+                    )
                     _uiState.update { it.copy(isListening = false, partialTranscript = best) }
                     if (best.isNotEmpty()) {
                         onTranscriptReady(best, currentSessionOffline)

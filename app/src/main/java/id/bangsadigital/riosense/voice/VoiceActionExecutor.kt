@@ -4,6 +4,8 @@ import android.app.SearchManager
 import android.content.Context
 import android.content.Intent
 import android.media.AudioManager
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Build
 import android.os.SystemClock
@@ -50,6 +52,12 @@ class VoiceActionExecutor(
 
         return when (command) {
             is VoiceCommand.NavigateMaps -> {
+                if (!isDeviceOnline()) {
+                    return offlineRequiredCard(
+                        isId = isId,
+                        featureLabel = if (isId) "Navigasi & pencarian lokasi" else "Navigation & location search"
+                    )
+                }
                 val ok = launchGoogleMaps(
                     query = command.query,
                     isSearchOnly = command.isSearchOnly,
@@ -94,6 +102,12 @@ class VoiceActionExecutor(
             }
 
             is VoiceCommand.PlayMusic -> {
+                if (!isDeviceOnline()) {
+                    return offlineRequiredCard(
+                        isId = isId,
+                        featureLabel = if (isId) "Pencarian musik online" else "Online music search"
+                    )
+                }
                 val launchedApp = launchMusicWithFallback(
                     query = command.query,
                     isPlaylist = command.isPlaylist,
@@ -122,6 +136,9 @@ class VoiceActionExecutor(
             }
 
             is VoiceCommand.PlayVideo -> {
+                if (!isDeviceOnline()) {
+                    return offlineRequiredCard(isId = isId, featureLabel = "YouTube")
+                }
                 val ok = launchYouTubeVideoSearch(command.query)
                 VoiceFeedbackCard(
                     title = "YouTube",
@@ -1191,6 +1208,28 @@ class VoiceActionExecutor(
         val actualPct = kotlin.math.round(((actual - minVol).toFloat() / span) * 100f).toInt().coerceIn(0, 100)
         return actualPct to isFixed
     }
+
+    private fun isDeviceOnline(): Boolean {
+        return runCatching {
+            val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+                ?: return false
+            val network = cm.activeNetwork ?: return false
+            val caps = cm.getNetworkCapabilities(network) ?: return false
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+                caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+        }.getOrDefault(false)
+    }
+
+    private fun offlineRequiredCard(isId: Boolean, featureLabel: String): VoiceFeedbackCard =
+        VoiceFeedbackCard(
+            title = if (isId) "Perangkat Sedang Offline" else "Device Is Offline",
+            subtitle = if (isId) {
+                "$featureLabel membutuhkan koneksi internet."
+            } else {
+                "$featureLabel requires an internet connection."
+            },
+            isError = true
+        )
 }
 
 /** Human position of a tire code: FL -> "depan kiri" / "Front left". */

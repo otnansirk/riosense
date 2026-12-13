@@ -2,6 +2,7 @@ package id.bangsadigital.riosense
 
 import android.Manifest
 import android.app.PictureInPictureParams
+import id.bangsadigital.riosense.voice.VoiceDebugLog
 import id.bangsadigital.riosense.voice.WakeWordSignals
 import id.bangsadigital.riosense.voice.WakeWordService
 import id.bangsadigital.riosense.audio.VoiceReplyPolicy
@@ -839,9 +840,11 @@ class MainActivity : ComponentActivity() {
             semanticNluEngine.markActive(lifecycleScope)
             val parsed = VoiceCommandParser.parseHybrid(transcript, semanticNluEngine)
             val command = parsed.command
-            if (BuildConfig.DEBUG) {
-                android.util.Log.d("RioSenseVoice", "heard=\"$transcript\" -> $command (ai=${parsed.matchedByAi}, conf=${parsed.confidence})")
-            }
+            VoiceDebugLog.log(
+                applicationContext,
+                "RioSenseVoice",
+                "heard=\"$transcript\" -> $command (offline=$usedOfflineStt ai=${parsed.matchedByAi} conf=${"%.2f".format(parsed.confidence)})"
+            )
             val lang = vehicleRepository.appLanguage.value
             val now = System.currentTimeMillis()
 

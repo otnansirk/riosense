@@ -40,11 +40,39 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import java.io.File
+
+/**
+ * Debug-only persistent voice log (`filesDir/voice_debug.log`, auto-capped to 16 KB)
+ * so KWS and offline STT diagnostics remain inspectable on OEM ROMs that filter logcat.
+ */
+internal object VoiceDebugLog {
+    private const val FILE_NAME = "voice_debug.log"
+    private const val MAX_BYTES = 16_384L
+    private const val TRIM_KEEP_BYTES = 8_192
+
+    fun log(context: Context, tag: String, msg: String) {
+        if (!BuildConfig.DEBUG) return
+        android.util.Log.w(tag, msg)
+        runCatching {
+            val file = File(context.applicationContext.filesDir, FILE_NAME)
+            synchronized(this) {
+                if (file.exists() && file.length() > MAX_BYTES) {
+                    val bytes = file.readBytes()
+                    val start = (bytes.size - TRIM_KEEP_BYTES).coerceAtLeast(0)
+                    file.writeBytes(bytes.copyOfRange(start, bytes.size))
+                }
+                val ts = android.text.format.DateFormat.format("HH:mm:ss", System.currentTimeMillis())
+                file.appendText("$ts [$tag] $msg\n")
+            }
+        }
+    }
+}
 
 enum class WakeWordSensitivity(val keywordsScore: Float, val keywordsThreshold: Float) {
-    STRICT(keywordsScore = 1.5f, keywordsThreshold = 0.22f),
-    BALANCED(keywordsScore = 2.0f, keywordsThreshold = 0.14f),
-    SENSITIVE(keywordsScore = 2.5f, keywordsThreshold = 0.09f)
+    STRICT(keywordsScore = 1.6f, keywordsThreshold = 0.22f),
+    BALANCED(keywordsScore = 2.1f, keywordsThreshold = 0.13f),
+    SENSITIVE(keywordsScore = 2.4f, keywordsThreshold = 0.10f)
 }
 
 /**
@@ -287,7 +315,7 @@ class WakeWordService : Service() {
     }
 
     private fun log(msg: String) {
-        if (BuildConfig.DEBUG) android.util.Log.w("RioSenseWakeWord", msg)
+        VoiceDebugLog.log(this, "RioSenseWakeWord", msg)
     }
 
     private fun createSpotter(sensitivity: WakeWordSensitivity): KeywordSpotter {
@@ -329,7 +357,7 @@ class WakeWordService : Service() {
         var readErrors = 0
         var lastReason: String? = "init"
         var silentChunks = 0
-        var preferMicFallback = false
+        var preferVoiceRecFallback = false
         var triedSourceFallback = false
         var cooldownUntilMs = 0L
         var lastHeartbeatMs = SystemClock.elapsedRealtime()
@@ -358,6 +386,7 @@ class WakeWordService : Service() {
                 createSpotter(sens)
             }.onFailure { err ->
                 android.util.Log.e("RioSenseWakeWord", "Failed to load Sherpa-ONNX KWS", err)
+                log("Failed to load Sherpa-ONNX KWS: ${err.message}")
             }.getOrNull()
 
             if (loaded == null) {
@@ -398,7 +427,7 @@ class WakeWordService : Service() {
                 }
 
                 if (recorderSession == null) {
-                    val opened = openRecorder(preferMicFallback = preferMicFallback)
+                    val opened = openRecorder(preferVoiceRecFallback = preferVoiceRecFallback)
                     if (opened == null) {
                         log("mic open failed")
                         WakeWordSignals.setLiveStatus("micError")
@@ -450,8 +479,8 @@ class WakeWordService : Service() {
                     if (++silentChunks >= 30) {
                         silentChunks = 0
                         triedSourceFallback = true
-                        preferMicFallback = !preferMicFallback
-                        log("live silent input detected, toggling mic fallback=$preferMicFallback")
+                        preferVoiceRecFallback = !preferVoiceRecFallback
+                        log("live silent input detected, toggling voiceRec fallback=$preferVoiceRecFallback")
                         releaseRecorder(recorderSession)
                         recorderSession = null
                         continue
@@ -544,22 +573,22 @@ class WakeWordService : Service() {
         }
     }
 
-    private fun openRecorder(preferMicFallback: Boolean): RecorderSession? = runCatching {
+    private fun openRecorder(preferVoiceRecFallback: Boolean): RecorderSession? = runCatching {
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             return@runCatching null
         }
         val minBuf = AudioRecord.getMinBufferSize(SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
-        // Prefer VOICE_RECOGNITION without VOICE_COMMUNICATION so HU music/BT keeps stereo playback
-        val sources = if (preferMicFallback) {
+        // Prefer MIC first for full sensitivity on HU / MediaTek HALs; never use VOICE_COMMUNICATION
+        val sources = if (preferVoiceRecFallback) {
             listOf(
-                MediaRecorder.AudioSource.MIC,
                 MediaRecorder.AudioSource.VOICE_RECOGNITION,
+                MediaRecorder.AudioSource.MIC,
                 MediaRecorder.AudioSource.DEFAULT
             )
         } else {
             listOf(
-                MediaRecorder.AudioSource.VOICE_RECOGNITION,
                 MediaRecorder.AudioSource.MIC,
+                MediaRecorder.AudioSource.VOICE_RECOGNITION,
                 MediaRecorder.AudioSource.DEFAULT
             )
         }
@@ -595,7 +624,7 @@ class WakeWordService : Service() {
             if (AutomaticGainControl.isAvailable()) AutomaticGainControl.create(sessionId)?.apply { enabled = true } else null
         }.getOrNull()
         log(
-            "mic opened source=$chosenSource fallback=$preferMicFallback session=$sessionId " +
+            "mic opened source=$chosenSource fallback=$preferVoiceRecFallback session=$sessionId " +
                 "aec=${aec?.enabled == true} ns=${ns?.enabled == true} agc=${agc?.enabled == true}"
         )
         activeRec.startRecording()
