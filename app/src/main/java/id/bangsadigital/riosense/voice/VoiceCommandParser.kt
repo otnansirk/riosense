@@ -72,6 +72,12 @@ object VoiceCommandParser {
             return ParsedVoiceResult(command = tier1, matchedByAi = false, confidence = 1.0f, inferenceMs = 0L)
         }
 
+        // Single-word fragments (e.g. clipped STT "Sekarang") must not be guessed by Semantic AI
+        val wordCount = cleanedForNlu.split(' ').count { it.isNotBlank() }
+        if (wordCount < 2) {
+            return ParsedVoiceResult(command = VoiceCommand.Unknown(rawInput), matchedByAi = false, confidence = 0f, inferenceMs = 0L)
+        }
+
         val match = semanticEngine?.classify(cleanedForNlu)
             ?: return ParsedVoiceResult(command = VoiceCommand.Unknown(rawInput), matchedByAi = false, confidence = 0f, inferenceMs = 0L)
 
@@ -167,7 +173,7 @@ object VoiceCommandParser {
         parseRelativeVolume(text)?.let { return it }
         if (containsAny(
                 text,
-                "volume naik", "naikkan volume", "naikin volume", "naikkan suara", "naikin suara", "suara naik",
+                "volume naik", "naikkan volume", "naikan volume", "naikin volume", "naikkan suara", "naikan suara", "naikin suara", "suara naik",
                 "besarkan volume", "besarin volume", "besarkan suara", "besarin suara",
                 "tambah volume", "tambahin volume", "volume tambah", "tambah suara", "tambahin suara",
                 "keraskan suara", "kerasin suara", "keraskan volume", "kerasin volume",
@@ -364,13 +370,37 @@ object VoiceCommandParser {
                 else VoiceCommand.OpenMaps
             }
             "OPEN_MAPS" -> VoiceCommand.OpenMaps
-            "STATUS_TIRES" -> VoiceCommand.QueryStatus(StatusTopic.TIRES)
-            "STATUS_COOLANT" -> VoiceCommand.QueryStatus(StatusTopic.COOLANT)
-            "STATUS_BATTERY" -> VoiceCommand.QueryStatus(StatusTopic.BATTERY)
-            "STATUS_SERVICE" -> VoiceCommand.QueryStatus(StatusTopic.SERVICE)
-            "STATUS_ERRORS" -> VoiceCommand.QueryStatus(StatusTopic.ERRORS)
+            "STATUS_TIRES" -> if (containsAny(rawLower, "ban", "roda", "tpms", "tire", "tyre", "psi", "angin", "tekanan", "kempes")) {
+                VoiceCommand.QueryStatus(StatusTopic.TIRES)
+            } else {
+                VoiceCommand.Unknown(rawInput)
+            }
+            "STATUS_COOLANT" -> if (containsAny(rawLower, "suhu", "panas", "dingin", "coolant", "temperatur", "temp", "radiator", "overheat", "mesin", "engine")) {
+                VoiceCommand.QueryStatus(StatusTopic.COOLANT)
+            } else {
+                VoiceCommand.Unknown(rawInput)
+            }
+            "STATUS_BATTERY" -> if (containsAny(rawLower, "aki", "accu", "baterai", "batre", "battery", "volt", "voltase", "daya", "cas", "charge")) {
+                VoiceCommand.QueryStatus(StatusTopic.BATTERY)
+            } else {
+                VoiceCommand.Unknown(rawInput)
+            }
+            "STATUS_SERVICE" -> if (containsAny(rawLower, "servis", "service", "oli", "oil", "ganti", "perawatan", "maintenance", "bengkel", "jadwal")) {
+                VoiceCommand.QueryStatus(StatusTopic.SERVICE)
+            } else {
+                VoiceCommand.Unknown(rawInput)
+            }
+            "STATUS_ERRORS" -> if (containsAny(rawLower, "error", "eror", "dtc", "fault", "rusak", "kerusakan", "masalah", "warning", "peringatan", "kode")) {
+                VoiceCommand.QueryStatus(StatusTopic.ERRORS)
+            } else {
+                VoiceCommand.Unknown(rawInput)
+            }
             // The AI model only knows a generic "overview" intent: narrow it to the part actually mentioned
-            "STATUS_OVERVIEW" -> VoiceCommand.QueryStatus(specificStatusTopic(rawLower) ?: StatusTopic.OVERVIEW)
+            "STATUS_OVERVIEW" -> if (containsAny(rawLower, "mobil", "kendaraan", "car", "vehicle", "kia", "rio", "status", "kondisi", "keadaan", "cek", "check", "periksa", "obd", "mesin", "engine", "pintu", "door", "speed", "kecepatan", "odometer", "rpm", "semua", "all")) {
+                VoiceCommand.QueryStatus(specificStatusTopic(rawLower) ?: StatusTopic.OVERVIEW)
+            } else {
+                VoiceCommand.Unknown(rawInput)
+            }
             "OPEN_SERVICE" -> VoiceCommand.OpenControls(ControlsTab.SERVICE)
             "OPEN_SETTINGS" -> VoiceCommand.OpenControls(ControlsTab.SETTINGS)
             "OPEN_ERROR_LOG" -> VoiceCommand.OpenControls(ControlsTab.ERROR_LOG)
@@ -415,6 +445,13 @@ object VoiceCommandParser {
             .replace(Regex("\\bmobil\\s*nya\\b"), "mobil")
             .replace(Regex("\\bcuaca\\s*nya\\b"), "cuaca")
             .replace(Regex("\\bjam\\s*nya\\b"), "jam")
+            .replace(Regex("\\b(volum|folume|polume)\\b"), "volume")
+            .replace(Regex("\\b(volumnya|folumenya)\\b"), "volume")
+            .replace(Regex("\\bspotifai\\b"), "spotify")
+            .replace(Regex("\\byutub\\b"), "youtube")
+            .replace(Regex("\\bserfis\\b"), "servis")
+            .replace(Regex("\\bseting\\b"), "setting")
+            .replace(Regex("\\beror\\b"), "error")
     }
 
     /**
@@ -424,6 +461,15 @@ object VoiceCommandParser {
      */
     internal fun normalizeSpokenNumbers(input: String): String {
         var s = input
+
+        // Separate joined Indonesian "ke + angka" words emitted by streaming ASR (e.g. "kelima puluh")
+        s = s.replace(Regex("\\bke\\s*seratus\\b"), "ke seratus")
+        s = s.replace(Regex("\\bke\\s*sepuluh\\b"), "ke sepuluh")
+        s = s.replace(Regex("\\bke\\s*sebelas\\b"), "ke sebelas")
+        s = s.replace(
+            Regex("\\bke(satu|dua|tiga|empat|lima|enam|tujuh|delapan|sembilan)\\s+(puluh|belas)\\b"),
+            "ke $1 $2"
+        )
 
         // Exact 100
         s = s.replace(Regex("\\b(seratus|satu ratus|one hundred|a hundred|hundred)\\b"), "100")
@@ -488,7 +534,7 @@ object VoiceCommandParser {
         val hasVolumeNoun = mentionsSound(text) || w.any { it == "sound" || it == "audio" }
         if (!hasVolumeNoun) return null
         val upVerbs = setOf(
-            "naik", "naikkan", "naikin", "besar", "besarkan", "besarin", "tambah", "tambahkan", "tambahin",
+            "naik", "naikkan", "naikan", "naikin", "besar", "besarkan", "besarin", "tambah", "tambahkan", "tambahin",
             "keras", "keraskan", "kerasin", "kencang", "kencangkan", "kencengin", "gede", "gedekan", "gedein",
             "tinggi", "tinggikan", "tinggiin", "raise", "increase", "higher", "louder", "up", "boost"
         )
@@ -510,13 +556,21 @@ object VoiceCommandParser {
         if (containsAny(text, "setengah", "half")) return 50
         if (containsAny(text, "nol", "zero")) return 0
 
+        // Scoped single-digit "ke + angka" normalization only inside volume commands (never breaks "lagu kedua")
+        val keUnitDigits = mapOf(
+            "nol" to 0, "satu" to 1, "dua" to 2, "tiga" to 3, "empat" to 4,
+            "lima" to 5, "enam" to 6, "tujuh" to 7, "delapan" to 8, "sembilan" to 9
+        )
+        val volText = Regex("\\bke\\s*(nol|satu|dua|tiga|empat|lima|enam|tujuh|delapan|sembilan)\\b")
+            .replace(text) { m -> "ke ${keUnitDigits[m.groupValues[1]] ?: m.groupValues[1]}" }
+
         if (requireVolumeKeyword) {
-            val match = Regex("(?:volume|suara|suaranya|sound|audio)[^0-9]{0,24}(\\d{1,3})\\s*(?:%|persen|percent)?").find(text)
-                ?: Regex("(\\d{1,3})\\s*(?:%|persen|percent)[^a-z0-9]{0,8}(?:volume|suara|suaranya|sound|audio)").find(text)
+            val match = Regex("(?:volume|suara|suaranya|sound|audio)[^0-9]{0,24}(\\d{1,3})\\s*(?:%|persen|percent)?").find(volText)
+                ?: Regex("(\\d{1,3})\\s*(?:%|persen|percent)[^a-z0-9]{0,8}(?:volume|suara|suaranya|sound|audio)").find(volText)
             val value = match?.groupValues?.getOrNull(1)?.toIntOrNull() ?: return null
             return value.coerceIn(0, 100)
         } else {
-            val anyNum = Regex("\\b(\\d{1,3})\\b").find(text)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: return null
+            val anyNum = Regex("\\b(\\d{1,3})\\b").find(volText)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: return null
             return anyNum.coerceIn(0, 100)
         }
     }
@@ -820,10 +874,12 @@ object VoiceCommandParser {
         val clean = text.replace(Regex("[?!.,'\"]"), " ").replace(Regex("\\s+"), " ").trim()
         val isIdTime = containsAny(
             clean,
-            "jam berapa", "pukul berapa", "jam brp", "sekarang jam", "jam sekarang",
+            "jam berapa", "jam brapa", "jam berpa", "pukul berapa", "pukul brapa",
+            "jam brp", "sekarang jam", "jam sekarang",
             "jam saat ini", "waktu sekarang", "waktu saat ini", "cek jam", "lihat jam",
             "info jam", "tunjukkan jam", "kasih tahu jam"
-        ) || Regex("\\b(?:jam|pukul)\\s+(?:berapa|brp)\\b").containsMatchIn(clean)
+        ) || Regex("\\b(?:jam|pukul)\\s+(?:berapa|brp|brapa|berpa|apa|empat|4)\\b").containsMatchIn(clean) ||
+            Regex("\\b(?:jam|pukul)\\b.{0,12}\\b(?:sekarang|skrg|saat ini|nih|ya|dong)\\b").containsMatchIn(clean)
         if (isIdTime) return VoiceCommand.QueryTime(replyLanguage = AppLanguage.ID)
 
         val isEnTime = containsAny(

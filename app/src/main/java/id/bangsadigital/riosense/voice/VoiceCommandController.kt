@@ -17,7 +17,6 @@ import android.speech.RecognitionSupport
 import android.speech.RecognitionSupportCallback
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
-import id.bangsadigital.riosense.BuildConfig
 import id.bangsadigital.riosense.ui.i18n.AppLanguage
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -51,7 +50,7 @@ data class VoiceUiState(
  *    language packs in the background on Android 13+.
  * 2. **Tier 2 — Offline + Google On-Device Pack ready:** uses Android On-Device SpeechRecognizer.
  * 3. **Tier 3 — Universal Embedded Fallback:** automatically uses [SherpaOfflineSttEngine]
- *    (embedded Whisper Tiny INT8) whenever Google Speech is unavailable (e.g. Nakamichi HU),
+ *    (embedded Streaming Zipformer2-ID INT8) whenever Google Speech is unavailable (e.g. Nakamichi HU),
  *    when offline without a downloaded pack, or when Android speech errors out.
  */
 class VoiceCommandController(
@@ -88,7 +87,7 @@ class VoiceCommandController(
         warmUpOfflinePacksSilently()
     }
 
-    /** Always true because embedded Sherpa Whisper Base INT8 is bundled in APK. */
+    /** Always true because embedded Sherpa Zipformer2-ID INT8 is bundled in APK. */
     fun isAvailable(): Boolean = true
 
     fun isOnDeviceAvailable(): Boolean =
@@ -344,7 +343,7 @@ class VoiceCommandController(
         releaseRecognizer()
         currentSessionOffline = true
         val isId = language == AppLanguage.ID
-        VoiceDebugLog.log(context, "RioSenseVoice", "start STT tier=SHERPA_WHISPER_BASE uiLang=$language")
+        VoiceDebugLog.log(context, "RioSenseVoice", "start STT tier=SHERPA_ZIPFORMER_ID uiLang=$language")
 
         requestListenAudioFocus()
         _uiState.update {
@@ -368,6 +367,9 @@ class VoiceCommandController(
             },
             onListening = {
                 _uiState.update { it.copy(isListening = true, partialTranscript = "") }
+            },
+            onPartialResult = { partial ->
+                _uiState.update { it.copy(isListening = true, partialTranscript = partial) }
             },
             onAudioLevel = { level ->
                 _uiState.update { it.copy(audioLevel = level) }

@@ -22,6 +22,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import id.bangsadigital.riosense.R
+import id.bangsadigital.riosense.model.TopBarBrandLogo
 import id.bangsadigital.riosense.ui.theme.ObsidianColors
 import kotlinx.coroutines.delay
 
@@ -48,12 +49,15 @@ object SplashPolicy {
 }
 
 /**
- * RioSense logo splash, replayed each time [showToken] changes to a new non-zero value.
+ * Brand logo splash, replayed each time [showToken] changes to a new non-zero value.
  * It is an overlay — the dashboard is already live underneath, so nothing waits for it — and the image
  * leaves composition afterwards (its bitmap is released).
  */
 @Composable
-fun BrandSplashOverlay(showToken: Long) {
+fun BrandSplashOverlay(
+    showToken: Long,
+    brandLogo: TopBarBrandLogo = TopBarBrandLogo.RIOSENSE
+) {
     var visible by remember { mutableStateOf(showToken > 0L) }
     LaunchedEffect(showToken) {
         if (showToken > 0L) {
@@ -80,11 +84,16 @@ fun BrandSplashOverlay(showToken: Long) {
                 visibleState = logoState,
                 enter = fadeIn(tween(380)) + scaleIn(initialScale = 0.94f, animationSpec = tween(520))
             ) {
+                val (resId, label, widthFraction) = when (brandLogo) {
+                    TopBarBrandLogo.RIOSENSE -> Triple(R.drawable.riosense_splash, "RioSense", 0.38f)
+                    TopBarBrandLogo.KIA_CLASSIC -> Triple(R.drawable.ic_kia_classic, "Kia", 0.26f)
+                    TopBarBrandLogo.KIA_MODERN -> Triple(R.drawable.ic_kia_modern, "Kia", 0.36f)
+                }
                 Image(
-                    painter = painterResource(id = R.drawable.riosense_splash),
-                    contentDescription = "RioSense",
+                    painter = painterResource(id = resId),
+                    contentDescription = label,
                     contentScale = ContentScale.Fit,
-                    modifier = Modifier.fillMaxWidth(0.38f)
+                    modifier = Modifier.fillMaxWidth(widthFraction)
                 )
             }
         }

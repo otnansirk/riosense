@@ -645,7 +645,10 @@ class MainActivity : ComponentActivity() {
                             onEnterPipMode = { enterFloatingPipWindow() },
                             isInPip = isInPip
                         )
-                        BrandSplashOverlay(showToken = splashToken)
+                        BrandSplashOverlay(
+                            showToken = splashToken,
+                            brandLogo = telemetry.topBarBrandLogo
+                        )
                     }
                 }
             }
