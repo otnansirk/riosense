@@ -10,8 +10,11 @@ import id.bangsadigital.riosense.audio.VoiceReplyEngine
 import id.bangsadigital.riosense.ui.components.BrandSplashOverlay
 import id.bangsadigital.riosense.ui.components.SplashPolicy
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.Box
+import android.content.BroadcastReceiver
+import android.content.IntentFilter
 import android.content.res.Configuration
 import android.content.ComponentCallbacks2
 import android.content.Context
@@ -23,6 +26,7 @@ import android.media.SoundPool
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.UserManager
 import android.provider.Settings
 import android.util.Rational
 import android.view.View
@@ -34,6 +38,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -45,6 +50,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import id.bangsadigital.riosense.audio.VoiceReminderEngine
 import id.bangsadigital.riosense.data.AppUpdateManager
@@ -69,6 +75,7 @@ import id.bangsadigital.riosense.ui.RioSenseDashboardScreen
 import id.bangsadigital.riosense.ui.components.ControlsTab
 import id.bangsadigital.riosense.ui.i18n.AppLanguage
 import id.bangsadigital.riosense.ui.i18n.LocalAppLanguage
+import id.bangsadigital.riosense.ui.theme.ObsidianColors
 import id.bangsadigital.riosense.ui.theme.RioSenseObsidianTheme
 import id.bangsadigital.riosense.ui.theme.rememberHeadUnitScaledDensity
 import id.bangsadigital.riosense.usb.UsbHardwareManager
@@ -102,6 +109,13 @@ class MainActivity : ComponentActivity() {
     private lateinit var appWidgetController: RioSenseAppWidgetController
     private lateinit var usbHardwareManager: UsbHardwareManager
 
+    private var isUserUnlockedState by mutableStateOf(false)
+    private var dashboardInitialized = false
+    private var initialSavedStateWasNull = true
+    private var pendingLaunchIntent: Intent? = null
+    private var unlockReceiverRegistered = false
+    private var screenStateReceiverRegistered = false
+
     private var voiceNavState by mutableStateOf<VoiceDashboardNavigation?>(null)
     private var requestedLauncherPage by mutableStateOf<Pair<Int, Long>?>(null)
     private var hasOverlayPermission by mutableStateOf(false)
@@ -113,6 +127,27 @@ class MainActivity : ComponentActivity() {
     private var screenOffAtMs = 0L
     private var lastAwakeAtMs = 0L
     private var pendingAccOnGreetingJob: Job? = null
+
+    private val userUnlockReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action == Intent.ACTION_USER_UNLOCKED && isDeviceUserUnlocked()) {
+                unregisterUserUnlockReceiver()
+                initializeFullDashboard()
+            }
+        }
+    }
+
+    private fun isDeviceUserUnlocked(): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return true
+        return getSystemService(UserManager::class.java)?.isUserUnlocked != false
+    }
+
+    private fun unregisterUserUnlockReceiver() {
+        if (unlockReceiverRegistered) {
+            runCatching { unregisterReceiver(userUnlockReceiver) }
+            unlockReceiverRegistered = false
+        }
+    }
 
     private fun scheduleAccOnGreeting(delayMs: Long) {
         pendingAccOnGreetingJob?.cancel()
@@ -277,6 +312,7 @@ class MainActivity : ComponentActivity() {
     private val micPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
+        if (!dashboardInitialized) return@registerForActivityResult
         val lang = vehicleRepository.appLanguage.value
         if (granted) {
             beginVoiceListening()
@@ -298,10 +334,49 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         applyImmersiveSystemBars()
+        // Keep the Head Unit screen awake while the ignition/app is active
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         lastAwakeAtMs = android.os.SystemClock.elapsedRealtime()
+        initialSavedStateWasNull = savedInstanceState == null
+        pendingLaunchIntent = intent
+
+        if (isDeviceUserUnlocked()) {
+            initializeFullDashboard(notifyLifecycle = false)
+        } else {
+            ContextCompat.registerReceiver(
+                this,
+                userUnlockReceiver,
+                IntentFilter(Intent.ACTION_USER_UNLOCKED),
+                ContextCompat.RECEIVER_EXPORTED
+            )
+            unlockReceiverRegistered = true
+            if (isDeviceUserUnlocked()) {
+                unregisterUserUnlockReceiver()
+                initializeFullDashboard(notifyLifecycle = false)
+            }
+        }
+
+        setContent {
+            if (!isUserUnlockedState) {
+                // During Direct Boot (pre-unlock), render a plain Obsidian surface with zero CE storage access
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(ObsidianColors.DeepObsidian)
+                )
+            } else {
+                DashboardContent()
+            }
+        }
+    }
+
+    private fun initializeFullDashboard(notifyLifecycle: Boolean = true) {
+        if (dashboardInitialized) return
+        dashboardInitialized = true
+
         SplashPolicy.init(applicationContext)
         // Cold start: skip right after a full HU boot (the HU's own boot logo was just shown -> no double logo)
-        if (savedInstanceState == null && SplashPolicy.enabled.value &&
+        if (initialSavedStateWasNull && SplashPolicy.enabled.value &&
             android.os.SystemClock.elapsedRealtime() > SplashPolicy.JUST_BOOTED_MS
         ) {
             splashToken = System.currentTimeMillis()
@@ -318,10 +393,11 @@ class MainActivity : ComponentActivity() {
             },
             ContextCompat.RECEIVER_EXPORTED
         )
+        screenStateReceiverRegistered = true
 
         // Initialize repository with persistent local storage (SharedPreferences)
         vehicleRepository = VehicleRepository(applicationContext)
-        if (savedInstanceState == null) {
+        if (initialSavedStateWasNull) {
             // Wait ~3.5s so HU audio amplifier unmutes & USB OBD-II can connect first if plugged in
             scheduleAccOnGreeting(3_500L)
         }
@@ -508,12 +584,11 @@ class MainActivity : ComponentActivity() {
         usbHardwareManager = UsbHardwareManager(applicationContext, vehicleRepository)
         usbHardwareManager.start()
 
-        // Keep the Head Unit screen awake while the ignition/app is active
-        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         hasOverlayPermission = Settings.canDrawOverlays(this)
         hasLocationPermission = checkLocationPermission()
         hasFineLocationPermission = checkFineLocationPermission()
-        handleLauncherPageIntent(intent)
+        handleLauncherPageIntent(pendingLaunchIntent ?: intent)
+        pendingLaunchIntent = null
 
         lifecycleScope.launch(Dispatchers.IO) {
             delay(5_000L)
@@ -524,7 +599,19 @@ class MainActivity : ComponentActivity() {
             AppUpdateManager.checkForUpdates(applicationContext, force = false)
         }
 
-        setContent {
+        isUserUnlockedState = true
+        if (notifyLifecycle) {
+            if (lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+                onUnlockedStarted()
+            }
+            if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+                onUnlockedResumed()
+            }
+        }
+    }
+
+    @Composable
+    private fun DashboardContent() {
             val telemetry by vehicleRepository.telemetry.collectAsState()
             val appLanguage by vehicleRepository.appLanguage.collectAsState()
             val launcherSettings by vehicleRepository.launcherSettings.collectAsState()
@@ -667,12 +754,19 @@ class MainActivity : ComponentActivity() {
                     }
                 }
             }
-        }
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        if (!dashboardInitialized) {
+            pendingLaunchIntent = intent
+            if (isDeviceUserUnlocked()) {
+                unregisterUserUnlockReceiver()
+                initializeFullDashboard()
+            }
+            return
+        }
         if (intent.action == UsbManager.ACTION_USB_DEVICE_ATTACHED) {
             usbHardwareManager.scanConnectedDevices()
         }
@@ -682,6 +776,16 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         if (!isInPip) applyImmersiveSystemBars()
+        if (!dashboardInitialized && isDeviceUserUnlocked()) {
+            unregisterUserUnlockReceiver()
+            initializeFullDashboard(notifyLifecycle = false)
+            onUnlockedStarted()
+        }
+        if (!dashboardInitialized) return
+        onUnlockedResumed()
+    }
+
+    private fun onUnlockedResumed() {
         // A mic foreground service may only be started while RioSense is in front
         WakeWordService.start(applicationContext)
         val prevLoc = hasLocationPermission
@@ -750,6 +854,15 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
+        if (!dashboardInitialized && isDeviceUserUnlocked()) {
+            unregisterUserUnlockReceiver()
+            initializeFullDashboard(notifyLifecycle = false)
+        }
+        if (!dashboardInitialized) return
+        onUnlockedStarted()
+    }
+
+    private fun onUnlockedStarted() {
         ExternalProjectionGuard.onRioSenseVisible()
         RioSenseVisibility.set(true)
         val t = vehicleRepository.telemetry.value
@@ -763,6 +876,7 @@ class MainActivity : ComponentActivity() {
     override fun onStop() {
         super.onStop()
         RioSenseVisibility.set(false)
+        if (!dashboardInitialized) return
         appWidgetController.stopListening()
         if (!voiceCommandController.uiState.value.isListening) {
             semanticNluEngine.unloadAsync(lifecycleScope, reason = "activity stopped")
@@ -774,6 +888,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
+        if (!dashboardInitialized) return
         RioSenseCacheManager.trimInMemoryCaches(level)
         // First signs of memory pressure while RioSense is in front -> optimize before the user feels lag
         if (level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_MODERATE ||
@@ -791,31 +906,37 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        unregisterUserUnlockReceiver()
         ScreenBlackoutController.turnOn()
-        runCatching { unregisterReceiver(screenStateReceiver) }
+        if (screenStateReceiverRegistered) {
+            runCatching { unregisterReceiver(screenStateReceiver) }
+            screenStateReceiverRegistered = false
+        }
         IslandSignals.onToggleVoice = null
         IslandSignals.onStopVoice = null
         IslandSignals.onDismissVoice = null
         TripTrackingService.onTaskRemovedCallback = null
-        vehicleRepository.finalizeActiveTripOnExit()
-        tripGpsTracker.stopTracking()
-        TripTrackingService.stop(applicationContext)
-        usbHardwareManager.stop()
-        voiceCommandController.destroy()
-        semanticNluEngine.close()
-        voiceReminderEngine.shutdown()
-        voiceReplyEngine.release()
+        if (::vehicleRepository.isInitialized) vehicleRepository.finalizeActiveTripOnExit()
+        if (::tripGpsTracker.isInitialized) tripGpsTracker.stopTracking()
+        if (dashboardInitialized) TripTrackingService.stop(applicationContext)
+        if (::usbHardwareManager.isInitialized) usbHardwareManager.stop()
+        if (::voiceCommandController.isInitialized) voiceCommandController.destroy()
+        if (::semanticNluEngine.isInitialized) semanticNluEngine.close()
+        if (::voiceReminderEngine.isInitialized) voiceReminderEngine.shutdown()
+        if (::voiceReplyEngine.isInitialized) voiceReplyEngine.release()
         super.onDestroy()
     }
 
     private val wakeWordMicPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
+        if (!dashboardInitialized) return@registerForActivityResult
         if (granted) WakeWordService.start(applicationContext)
         else WakeWordSignals.setEnabled(applicationContext, false)
     }
 
     private fun handleMicToggle() {
+        if (!dashboardInitialized) return
         if (voiceCommandController.uiState.value.isListening) {
             voiceCommandController.stopListening()
             return
@@ -929,6 +1050,6 @@ class MainActivity : ComponentActivity() {
         // The small PiP window isn't "RioSense on screen": keep the global Dynamic Island visible over Maps
         RioSenseVisibility.set(!isInPictureInPictureMode)
         // Leaving PiP (expanded or closed) ends the minimized state
-        if (!isInPictureInPictureMode) vehicleRepository.setMinimized(false)
+        if (!isInPictureInPictureMode && ::vehicleRepository.isInitialized) vehicleRepository.setMinimized(false)
     }
 }

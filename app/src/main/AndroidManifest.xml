@@ -89,6 +89,7 @@
         <activity
             android:name=".MainActivity"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode|mcc|mnc|fontScale"
+            android:directBootAware="true"
             android:exported="true"
             android:launchMode="singleTask"
             android:resizeableActivity="true"
@@ -113,9 +114,10 @@
         <!-- Receiver Auto-Up saat Mesin / Head Unit Orca Menyala (Boot & QuickBoot Sleep Wakeup) -->
         <receiver
             android:name=".receiver.BootUpReceiver"
+            android:directBootAware="true"
             android:enabled="true"
             android:exported="true">
-            <intent-filter>
+            <intent-filter android:priority="999">
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
                 <action android:name="android.intent.action.LOCKED_BOOT_COMPLETED" />
                 <action android:name="android.intent.action.QUICKBOOT_POWERON" />

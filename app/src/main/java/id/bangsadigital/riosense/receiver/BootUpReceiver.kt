@@ -3,6 +3,8 @@ package id.bangsadigital.riosense.receiver
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.os.Build
+import android.os.UserManager
 import id.bangsadigital.riosense.MainActivity
 import id.bangsadigital.riosense.data.RioSensePreferences
 import id.bangsadigital.riosense.launcher.GlobalDockOverlayService
@@ -27,10 +29,17 @@ class BootUpReceiver : BroadcastReceiver() {
                 }
                 context.startActivity(launchIntent)
             }
-            runCatching {
-                val settings = RioSensePreferences(context).loadLauncherSettings()
-                GlobalDockOverlayService.sync(context, settings)
+            if (isUserUnlocked(context)) {
+                runCatching {
+                    val settings = RioSensePreferences(context).loadLauncherSettings()
+                    GlobalDockOverlayService.sync(context, settings)
+                }
             }
         }
+    }
+
+    private fun isUserUnlocked(context: Context): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return true
+        return context.getSystemService(UserManager::class.java)?.isUserUnlocked != false
     }
 }

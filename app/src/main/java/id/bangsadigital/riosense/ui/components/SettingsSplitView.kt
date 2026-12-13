@@ -688,7 +688,7 @@ private fun DisplaySettingsPane(
                 }
             }
             SettingsHairlineDivider()
-            SettingsRowShell(label = if (isIdLang) "Logo saat menyala" else "Logo on wake") {
+            SettingsRowShell(label = if (isIdLang) "Logo splash saat menyala" else "Startup splash logo") {
                 ObsidianToggle(
                     checked = splashOn,
                     onCheckedChange = { SplashPolicy.setEnabled(context, it) }
