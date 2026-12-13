@@ -1,0 +1,1591 @@
+package id.bangsadigital.riosense.ui.components
+
+import android.graphics.Bitmap
+import android.graphics.Canvas as AndroidCanvas
+import android.graphics.Color as AndroidColor
+import android.graphics.Paint
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import id.bangsadigital.riosense.data.LiveMapNavState
+import id.bangsadigital.riosense.data.LiveMapNavigationEngine
+import id.bangsadigital.riosense.data.NavLatLng
+import id.bangsadigital.riosense.data.NavManeuverType
+import id.bangsadigital.riosense.data.NavRoutePreview
+import id.bangsadigital.riosense.data.NavSearchPlace
+import id.bangsadigital.riosense.ui.theme.ObsidianColors
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import org.maplibre.android.MapLibre
+import org.maplibre.android.camera.CameraPosition
+import org.maplibre.android.camera.CameraUpdateFactory
+import org.maplibre.android.geometry.LatLng
+import org.maplibre.android.geometry.LatLngBounds
+import org.maplibre.android.maps.MapLibreMap
+import org.maplibre.android.maps.MapLibreMapOptions
+import org.maplibre.android.maps.MapView
+import org.maplibre.android.maps.Style
+import org.maplibre.android.style.expressions.Expression
+import org.maplibre.android.style.layers.LineLayer
+import org.maplibre.android.style.layers.Property
+import org.maplibre.android.style.layers.PropertyFactory
+import org.maplibre.android.style.layers.SymbolLayer
+import org.maplibre.android.style.sources.GeoJsonSource
+import org.maplibre.geojson.Feature
+import org.maplibre.geojson.FeatureCollection
+import org.maplibre.geojson.Point
+
+private const val PREVIEW_ROUTE_SOURCE_ID = "riosense-preview-route-source"
+private const val PREVIEW_ROUTE_CASING_LAYER_ID = "riosense-preview-route-casing-layer"
+private const val PREVIEW_ROUTE_LINE_LAYER_ID = "riosense-preview-route-line-layer"
+private const val PREVIEW_ORIGIN_SOURCE_ID = "riosense-preview-origin-source"
+private const val PREVIEW_ORIGIN_LAYER_ID = "riosense-preview-origin-layer"
+private const val PREVIEW_IDLE_SOURCE_ID = "riosense-preview-idle-source"
+private const val PREVIEW_IDLE_LAYER_ID = "riosense-preview-idle-layer"
+private const val PREVIEW_SELECTED_SOURCE_ID = "riosense-preview-selected-source"
+private const val PREVIEW_SELECTED_LAYER_ID = "riosense-preview-selected-layer"
+
+private const val PREVIEW_ICON_ORIGIN = "riosense-preview-origin-icon"
+private const val PREVIEW_ICON_IDLE = "riosense-preview-idle-icon"
+private const val PREVIEW_ICON_SELECTED = "riosense-preview-selected-icon"
+
+private fun createOriginCarPinBitmap(): Bitmap {
+    val size = 44
+    val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+    val canvas = AndroidCanvas(bmp)
+    val cx = size * 0.5f
+    val cy = size * 0.5f
+    val radius = size * 0.34f
+
+    val haloPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = AndroidColor.argb(120, 0, 0, 0)
+        style = Paint.Style.FILL
+    }
+    canvas.drawCircle(cx, cy + 1f, radius + 3f, haloPaint)
+
+    val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = AndroidColor.argb(245, 22, 27, 38)
+        style = Paint.Style.FILL
+    }
+    canvas.drawCircle(cx, cy, radius, fillPaint)
+
+    val rimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = AndroidColor.parseColor("#CBD5E1")
+        style = Paint.Style.STROKE
+        strokeWidth = 2.4f
+    }
+    canvas.drawCircle(cx, cy, radius - 1.2f, rimPaint)
+
+    val innerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = AndroidColor.parseColor("#E6ECF5")
+        style = Paint.Style.FILL
+    }
+    canvas.drawCircle(cx, cy, radius * 0.36f, innerPaint)
+    return bmp
+}
+
+private fun createCandidatePinBitmap(): Bitmap {
+    val size = 46
+    val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+    val canvas = AndroidCanvas(bmp)
+    val cx = size * 0.5f
+    val cy = size * 0.5f
+    val radius = size * 0.35f
+
+    val haloPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = AndroidColor.argb(120, 0, 0, 0)
+        style = Paint.Style.FILL
+    }
+    canvas.drawCircle(cx, cy + 1f, radius + 2.5f, haloPaint)
+
+    val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = AndroidColor.argb(232, 16, 20, 29)
+        style = Paint.Style.FILL
+    }
+    canvas.drawCircle(cx, cy, radius, fillPaint)
+
+    val rimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = AndroidColor.parseColor("#5C6578")
+        style = Paint.Style.STROKE
+        strokeWidth = 1.9f
+    }
+    canvas.drawCircle(cx, cy, radius - 1f, rimPaint)
+
+    val corePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = AndroidColor.parseColor("#B8C3D4")
+        style = Paint.Style.FILL
+    }
+    canvas.drawCircle(cx, cy, radius * 0.30f, corePaint)
+    return bmp
+}
+
+private fun buildCandidatePinsGeoJson(
+    results: List<NavSearchPlace>,
+    selectedPlace: NavSearchPlace?
+): FeatureCollection {
+    if (results.isEmpty()) return FeatureCollection.fromFeatures(emptyArray())
+    val features = results.mapIndexedNotNull { index, place ->
+        val isSelected = selectedPlace != null &&
+            place.name == selectedPlace.name &&
+            place.lat == selectedPlace.lat &&
+            place.lng == selectedPlace.lng
+        if (isSelected) return@mapIndexedNotNull null
+        Feature.fromGeometry(Point.fromLngLat(place.lng, place.lat)).apply {
+            addStringProperty("index", index.toString())
+            addStringProperty("label", place.name.take(20))
+        }
+    }
+    return FeatureCollection.fromFeatures(features)
+}
+
+/**
+ * Borderless monochrome Obsidian Live Map navigation HUD & bottom search trigger.
+ * Placed cleanly above the center stage so taps work without interfering with car gestures.
+ */
+@Composable
+fun BoxScope.LiveMapNavigationHudOverlay(
+    navState: LiveMapNavState,
+    isIdLang: Boolean,
+    isSimulatorMode: Boolean,
+    isSimPlaying: Boolean,
+    onOpenSearch: () -> Unit,
+    onStopNavigation: () -> Unit,
+    onToggleSimDrive: () -> Unit,
+    onOpenExternalMaps: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    when {
+        navState.isLoading -> {
+            Box(
+                modifier = modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 50.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(ObsidianColors.ObsidianPanel.copy(alpha = 0.90f))
+                    .padding(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 8.dp)
+            ) {
+                Text(
+                    text = if (isIdLang) {
+                        "Menghitung rute ke ${navState.destinationName}..."
+                    } else {
+                        "Calculating route to ${navState.destinationName}..."
+                    },
+                    color = ObsidianColors.PureSilver,
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+
+        navState.active -> {
+            val activeStep = navState.steps.getOrNull(navState.currentStepIndex)
+            val maneuver = if (navState.arrived) NavManeuverType.ARRIVE else (activeStep?.maneuver ?: NavManeuverType.STRAIGHT)
+            val primaryDistText = if (navState.arrived) {
+                if (isIdLang) "Sampai" else "Arrived"
+            } else {
+                LiveMapNavigationEngine.formatDistance(navState.nextTurnDistanceMeters, isIdLang)
+            }
+            val instructionText = when {
+                navState.offRouteRerouting -> if (isIdLang) "Mencari ulang rute..." else "Rerouting..."
+                navState.arrived -> if (isIdLang) "Anda telah tiba di tujuan" else "You have arrived"
+                activeStep != null -> if (isIdLang) activeStep.instructionId else activeStep.instructionEn
+                else -> navState.destinationName
+            }
+            val summaryText = if (navState.arrived) {
+                navState.destinationName
+            } else {
+                val eta = LiveMapNavigationEngine.formatEta(navState.remainingDurationSec, isIdLang)
+                val remDist = LiveMapNavigationEngine.formatDistance(navState.remainingDistanceMeters, isIdLang)
+                "$eta · $remDist · ${navState.destinationName}"
+            }
+
+            Row(
+                modifier = modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 46.dp, start = 16.dp, end = 16.dp)
+                    .fillMaxWidth(0.49f)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(ObsidianColors.ObsidianPanel.copy(alpha = 0.92f))
+                    .padding(start = 10.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(RoundedCornerShape(9.dp))
+                        .background(ObsidianColors.DarkGreyButton),
+                    contentAlignment = Alignment.Center
+                ) {
+                    NavManeuverVectorIcon(
+                        maneuver = maneuver,
+                        tint = ObsidianColors.PureSilver,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(1.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(7.dp)
+                    ) {
+                        Text(
+                            text = primaryDistText,
+                            color = ObsidianColors.PureSilver,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1
+                        )
+                        Text(
+                            text = instructionText,
+                            color = ObsidianColors.ChampagneAccent,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                    }
+                    Text(
+                        text = summaryText,
+                        color = ObsidianColors.MutedSilver,
+                        fontSize = 9.8.sp,
+                        fontWeight = FontWeight.Normal,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                if (isSimulatorMode && !navState.arrived) {
+                    HudIconActionBox(onClick = onToggleSimDrive) {
+                        SimPlayPauseVectorIcon(
+                            isPlaying = isSimPlaying,
+                            tint = ObsidianColors.PureSilver,
+                            modifier = Modifier.size(12.dp)
+                        )
+                    }
+                }
+
+                HudIconActionBox(onClick = onOpenExternalMaps) {
+                    ExternalMapsVectorIcon(
+                        tint = ObsidianColors.ChampagneAccent,
+                        modifier = Modifier.size(13.dp)
+                    )
+                }
+
+                HudIconActionBox(onClick = onStopNavigation) {
+                    CloseCrossVectorIcon(
+                        tint = ObsidianColors.MutedSilver,
+                        modifier = Modifier.size(11.dp)
+                    )
+                }
+            }
+        }
+
+        else -> {
+            Row(
+                modifier = modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 10.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(ObsidianColors.ObsidianPanel.copy(alpha = 0.88f))
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = onOpenSearch
+                    )
+                    .padding(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(7.dp)
+            ) {
+                MagnifierVectorIcon(
+                    tint = ObsidianColors.ChampagneAccent,
+                    modifier = Modifier.size(13.dp)
+                )
+                Text(
+                    text = if (isIdLang) "Cari tujuan" else "Search destination",
+                    color = ObsidianColors.PureSilver,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Medium
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Large Google Maps-style Split-Pane Obsidian Destination Search Modal:
+ * - Left pane: Search bar, Avoid Tolls switch, quick categories, selectable result list.
+ * - Right pane: Interactive pinch/pan/zoom MapLibre preview showing all markers, selected pin,
+ *   live OSRM preview route, `+`/`−`/`◎` controls, and prominent "Berangkat" / "Let's Go" CTA.
+ */
+@Composable
+fun BoxScope.LiveMapSearchOverlay(
+    visible: Boolean,
+    originLat: Double,
+    originLng: Double,
+    isIdLang: Boolean,
+    isRouting: Boolean,
+    routeError: String?,
+    onStartFromPreview: (NavRoutePreview) -> Unit,
+    onStartFromPlaceFallback: (NavSearchPlace, avoidTolls: Boolean) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val scope = rememberCoroutineScope()
+    val keyboardController = LocalSoftwareKeyboardController.current
+    var query by remember { mutableStateOf("") }
+    var isSearching by remember { mutableStateOf(false) }
+    var results by remember { mutableStateOf<List<NavSearchPlace>>(emptyList()) }
+    var searchHint by remember { mutableStateOf<String?>(null) }
+    var avoidTolls by remember { mutableStateOf(false) }
+    var selectedPlace by remember { mutableStateOf<NavSearchPlace?>(null) }
+    var previewRoute by remember { mutableStateOf<NavRoutePreview?>(null) }
+    var isLoadingPreview by remember { mutableStateOf(false) }
+    var previewError by remember { mutableStateOf<String?>(null) }
+    var fitRouteMode by remember { mutableStateOf(false) }
+    var cameraFocusToken by remember { mutableIntStateOf(0) }
+    val focusRequester = remember { FocusRequester() }
+
+    fun executeSearch(q: String) {
+        val clean = q.trim()
+        if (clean.isEmpty()) return
+        keyboardController?.hide()
+        scope.launch {
+            isSearching = true
+            searchHint = null
+            previewError = null
+            val found = LiveMapNavigationEngine.searchPlaces(
+                query = clean,
+                nearLat = originLat,
+                nearLng = originLng,
+                limit = 8
+            )
+            results = found
+            isSearching = false
+            val first = found.firstOrNull()
+            selectedPlace = first
+            fitRouteMode = false
+            if (first != null) {
+                cameraFocusToken++
+            } else {
+                previewRoute = null
+                searchHint = if (isIdLang) {
+                    "Lokasi tidak ditemukan. Coba kata kunci lebih spesifik."
+                } else {
+                    "No matching places found. Try a more specific name."
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(visible) {
+        if (visible) {
+            delay(80L)
+            runCatching { focusRequester.requestFocus() }
+        } else {
+            query = ""
+            results = emptyList()
+            selectedPlace = null
+            previewRoute = null
+            isLoadingPreview = false
+            previewError = null
+            searchHint = null
+            isSearching = false
+            fitRouteMode = false
+        }
+    }
+
+    // Fetch preview route whenever selectedPlace or avoidTolls changes while modal is open
+    LaunchedEffect(visible, selectedPlace, avoidTolls, originLat, originLng) {
+        if (!visible) return@LaunchedEffect
+        val target = selectedPlace
+        if (target == null) {
+            previewRoute = null
+            isLoadingPreview = false
+            previewError = null
+            return@LaunchedEffect
+        }
+        isLoadingPreview = true
+        previewError = null
+        val preview = LiveMapNavigationEngine.previewRoute(
+            originLat = originLat,
+            originLng = originLng,
+            place = target,
+            avoidTolls = avoidTolls
+        )
+        previewRoute = preview
+        isLoadingPreview = false
+        if (preview == null) {
+            previewError = if (isIdLang) "Pratinjau rute tidak tersedia" else "Route preview unavailable"
+        }
+    }
+
+    if (visible) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.68f))
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = onDismiss
+                )
+        )
+    }
+
+    AnimatedVisibility(
+        visible = visible,
+        enter = fadeIn(tween(170)),
+        exit = fadeOut(tween(130)),
+        modifier = Modifier
+            .align(Alignment.Center)
+            .padding(start = 18.dp, end = 18.dp, top = 16.dp, bottom = 16.dp)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth(0.92f)
+                .fillMaxHeight(0.86f)
+                .widthIn(max = 940.dp)
+                .heightIn(max = 580.dp)
+                .shadow(
+                    elevation = 32.dp,
+                    shape = RoundedCornerShape(18.dp),
+                    ambientColor = Color.Black,
+                    spotColor = Color.Black
+                )
+                .clip(RoundedCornerShape(18.dp))
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(Color(0xFA141821), Color(0xFA0C0F16))
+                    )
+                )
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = {}
+                )
+                .padding(14.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            // LEFT PANE: Search input, Avoid Tolls, Quick categories, and Selectable Results List
+            Column(
+                modifier = Modifier
+                    .weight(0.41f)
+                    .fillMaxHeight(),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = if (isIdLang) "Cari Tujuan" else "Find Destination",
+                        color = ObsidianColors.PureSilver,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        text = if (isIdLang) "Hindari Tol" else "Avoid Tolls",
+                        color = if (avoidTolls) ObsidianColors.DeepObsidian else ObsidianColors.MutedSilver,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(
+                                if (avoidTolls) ObsidianColors.ChampagneAccent else ObsidianColors.DarkGreyButton
+                            )
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null
+                            ) { avoidTolls = !avoidTolls }
+                            .padding(start = 9.dp, end = 9.dp, top = 5.dp, bottom = 5.dp)
+                    )
+                }
+
+                // Search bar + button
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(7.dp)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(ObsidianColors.DarkGreyButton)
+                            .padding(start = 11.dp, end = 10.dp, top = 9.dp, bottom = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        MagnifierVectorIcon(
+                            tint = ObsidianColors.ChampagneAccent,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Box(modifier = Modifier.weight(1f)) {
+                            if (query.isEmpty()) {
+                                Text(
+                                    text = if (isIdLang) "Ketik tujuan atau alamat..." else "Search address or place...",
+                                    color = ObsidianColors.DimSilver,
+                                    fontSize = 12.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            BasicTextField(
+                                value = query,
+                                onValueChange = { query = it },
+                                singleLine = true,
+                                textStyle = TextStyle(
+                                    color = ObsidianColors.PureSilver,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Medium
+                                ),
+                                cursorBrush = SolidColor(ObsidianColors.ChampagneAccent),
+                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                                keyboardActions = KeyboardActions(onSearch = { executeSearch(query) }),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .focusRequester(focusRequester)
+                            )
+                        }
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(ObsidianColors.ChampagneAccent)
+                            .clickable { executeSearch(query) }
+                            .padding(start = 13.dp, end = 13.dp, top = 9.dp, bottom = 9.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = if (isSearching) "..." else if (isIdLang) "Cari" else "Go",
+                            color = ObsidianColors.DeepObsidian,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+
+                // Quick monochrome category presets
+                val quickPresets = remember(isIdLang) {
+                    if (isIdLang) {
+                        listOf("SPBU", "Indomaret", "Masjid", "Rest Area", "Bengkel")
+                    } else {
+                        listOf("Gas Station", "Minimarket", "Mosque", "Rest Area", "Workshop")
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    quickPresets.forEach { presetLabel ->
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(ObsidianColors.DarkGreyButton)
+                                .clickable {
+                                    query = presetLabel
+                                    executeSearch(presetLabel)
+                                }
+                                .padding(start = 4.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = presetLabel,
+                                color = ObsidianColors.PureSilver,
+                                fontSize = 9.8.sp,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+
+                val leftHint = when {
+                    !routeError.isNullOrBlank() -> routeError
+                    !searchHint.isNullOrBlank() -> searchHint
+                    results.isEmpty() && !isSearching -> if (isIdLang) {
+                        "Cari tempat lalu ketuk hasil untuk mengecek titiknya di peta."
+                    } else {
+                        "Search and tap a result to inspect its exact spot on the map."
+                    }
+                    else -> null
+                }
+                if (leftHint != null) {
+                    Text(
+                        text = leftHint,
+                        color = if (!routeError.isNullOrBlank()) ObsidianColors.AmberCaution else ObsidianColors.MutedSilver,
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.Normal
+                    )
+                }
+
+                // Results list: tapping highlights the place and centers the preview map on the right
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f),
+                    contentPadding = PaddingValues(vertical = 2.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    items(results) { place ->
+                        val isSelected = selectedPlace != null &&
+                            place.name == selectedPlace!!.name &&
+                            place.lat == selectedPlace!!.lat &&
+                            place.lng == selectedPlace!!.lng
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(
+                                    if (isSelected) {
+                                        ObsidianColors.ChampagneAccent.copy(alpha = 0.16f)
+                                    } else {
+                                        ObsidianColors.DarkGreyButton.copy(alpha = 0.72f)
+                                    }
+                                )
+                                .clickable {
+                                    selectedPlace = place
+                                    fitRouteMode = false
+                                    cameraFocusToken++
+                                }
+                                .padding(start = 11.dp, end = 11.dp, top = 9.dp, bottom = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Text(
+                                    text = place.name,
+                                    color = if (isSelected) ObsidianColors.ChampagneAccent else ObsidianColors.PureSilver,
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                if (place.subtitle.isNotBlank()) {
+                                    Text(
+                                        text = place.subtitle,
+                                        color = ObsidianColors.MutedSilver,
+                                        fontSize = 9.8.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                            if (place.distanceMeters != null) {
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = LiveMapNavigationEngine.formatDistance(place.distanceMeters, isIdLang),
+                                    color = ObsidianColors.ChampagneAccent,
+                                    fontSize = 10.5.sp,
+                                    fontWeight = FontWeight.Medium
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // RIGHT PANE: Interactive pinch/pan/zoom MapLibre preview + controls + "Berangkat" / "Let's Go" CTA
+            Box(
+                modifier = Modifier
+                    .weight(0.59f)
+                    .fillMaxHeight()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(Color(0xFF06070A))
+            ) {
+                if (visible) {
+                    PreviewInteractiveMapCanvas(
+                        originLat = originLat,
+                        originLng = originLng,
+                        results = results,
+                        selectedPlace = selectedPlace,
+                        previewRoute = previewRoute,
+                        fitRouteMode = fitRouteMode,
+                        cameraFocusToken = cameraFocusToken,
+                        onSelectPlaceFromPin = { picked ->
+                            selectedPlace = picked
+                            fitRouteMode = false
+                            cameraFocusToken++
+                        },
+                        onDismiss = onDismiss,
+                        onToggleFitMode = {
+                            if (previewRoute != null && selectedPlace != null) {
+                                fitRouteMode = !fitRouteMode
+                                cameraFocusToken++
+                            } else {
+                                cameraFocusToken++
+                            }
+                        },
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+
+                // Bottom selected-place confirmation bar with "Berangkat" / "Let's Go" CTA
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .padding(10.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(ObsidianColors.ObsidianPanel.copy(alpha = 0.94f))
+                        .padding(start = 13.dp, end = 10.dp, top = 10.dp, bottom = 10.dp)
+                ) {
+                    val activePlace = selectedPlace
+                    if (activePlace == null) {
+                        Text(
+                            text = if (isIdLang) {
+                                "Pilih lokasi di kiri untuk memeriksa titik & jalur di peta"
+                            } else {
+                                "Select a place on the left to inspect its exact location on the map"
+                            },
+                            color = ObsidianColors.MutedSilver,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Normal,
+                            modifier = Modifier.align(Alignment.CenterStart)
+                        )
+                    } else {
+                        val routeSummary = when {
+                            isLoadingPreview -> if (isIdLang) "Menghitung rute..." else "Calculating route..."
+                            previewRoute != null -> {
+                                val dist = LiveMapNavigationEngine.formatDistance(previewRoute!!.totalDistanceMeters, isIdLang)
+                                val eta = LiveMapNavigationEngine.formatEta(previewRoute!!.totalDurationSec, isIdLang)
+                                "$dist · $eta"
+                            }
+                            !previewError.isNullOrBlank() -> previewError!!
+                            activePlace.distanceMeters != null -> LiveMapNavigationEngine.formatDistance(activePlace.distanceMeters, isIdLang)
+                            else -> ""
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Text(
+                                    text = activePlace.name,
+                                    color = ObsidianColors.PureSilver,
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                val detailLine = listOfNotNull(
+                                    routeSummary.takeIf { it.isNotBlank() },
+                                    activePlace.subtitle.takeIf { it.isNotBlank() }
+                                ).joinToString(" · ")
+                                if (detailLine.isNotBlank()) {
+                                    Text(
+                                        text = detailLine,
+                                        color = if (previewRoute != null) ObsidianColors.ChampagneAccent else ObsidianColors.MutedSilver,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+
+                            val readyPreview = previewRoute
+                            Row(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(ObsidianColors.ChampagneAccent)
+                                    .clickable(enabled = !isRouting) {
+                                        if (readyPreview != null && readyPreview.place == activePlace && readyPreview.avoidTolls == avoidTolls) {
+                                            onStartFromPreview(readyPreview)
+                                        } else {
+                                            onStartFromPlaceFallback(activePlace, avoidTolls)
+                                        }
+                                    }
+                                    .padding(start = 14.dp, end = 14.dp, top = 9.dp, bottom = 9.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                NavGoArrowVectorIcon(
+                                    tint = ObsidianColors.DeepObsidian,
+                                    modifier = Modifier.size(13.dp)
+                                )
+                                Text(
+                                    text = if (isRouting) {
+                                        "..."
+                                    } else if (isIdLang) {
+                                        "Berangkat"
+                                    } else {
+                                        "Let's Go"
+                                    },
+                                    color = ObsidianColors.DeepObsidian,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun BoxScope.PreviewInteractiveMapCanvas(
+    originLat: Double,
+    originLng: Double,
+    results: List<NavSearchPlace>,
+    selectedPlace: NavSearchPlace?,
+    previewRoute: NavRoutePreview?,
+    fitRouteMode: Boolean,
+    cameraFocusToken: Int,
+    onSelectPlaceFromPin: (NavSearchPlace) -> Unit,
+    onDismiss: () -> Unit,
+    onToggleFitMode: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val latestResults by rememberUpdatedState(results)
+    val latestOnSelectPin by rememberUpdatedState(onSelectPlaceFromPin)
+
+    remember(context) {
+        runCatching { MapLibre.getInstance(context.applicationContext) }
+    }
+
+    var mapLibreRef by remember { mutableStateOf<MapLibreMap?>(null) }
+    var styleReady by remember { mutableStateOf(false) }
+
+    val mapView = remember {
+        val options = MapLibreMapOptions.createFromAttributes(context, null)
+            .textureMode(true)
+        MapView(context, options).apply {
+            setBackgroundColor(AndroidColor.parseColor("#06070A"))
+            runCatching { onCreate(null) }
+        }
+    }
+
+    DisposableEffect(lifecycleOwner, mapView) {
+        var started = false
+        var resumed = false
+
+        fun sync(fg: Boolean) {
+            if (fg) {
+                if (!started) {
+                    runCatching { mapView.onStart() }
+                    started = true
+                }
+                if (!resumed) {
+                    runCatching { mapView.onResume() }
+                    resumed = true
+                }
+            } else {
+                if (resumed) {
+                    runCatching { mapView.onPause() }
+                    resumed = false
+                }
+                if (started) {
+                    runCatching { mapView.onStop() }
+                    started = false
+                }
+            }
+        }
+
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_START,
+                Lifecycle.Event.ON_RESUME -> sync(true)
+                Lifecycle.Event.ON_PAUSE -> {
+                    if (resumed) {
+                        runCatching { mapView.onPause() }
+                        resumed = false
+                    }
+                }
+                Lifecycle.Event.ON_STOP -> sync(false)
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        sync(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED))
+
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            sync(false)
+            runCatching { mapView.onDestroy() }
+            mapLibreRef = null
+            styleReady = false
+        }
+    }
+
+    LaunchedEffect(mapView) {
+        mapView.getMapAsync { map ->
+            mapLibreRef = map
+            map.uiSettings.apply {
+                isZoomGesturesEnabled = true
+                isScrollGesturesEnabled = true
+                isRotateGesturesEnabled = true
+                isDoubleTapGesturesEnabled = true
+                isQuickZoomGesturesEnabled = true
+                isTiltGesturesEnabled = false
+                isCompassEnabled = false
+                isLogoEnabled = false
+                isAttributionEnabled = false
+            }
+            map.moveCamera(
+                CameraUpdateFactory.newCameraPosition(
+                    CameraPosition.Builder()
+                        .target(LatLng(originLat, originLng))
+                        .zoom(14.5)
+                        .tilt(0.0)
+                        .bearing(0.0)
+                        .build()
+                )
+            )
+            map.addOnMapClickListener { latLng ->
+                val screenPt = map.projection.toScreenLocation(latLng)
+                val hits = map.queryRenderedFeatures(screenPt, PREVIEW_IDLE_LAYER_ID)
+                val idx = hits.firstOrNull()?.getStringProperty("index")?.toIntOrNull()
+                if (idx != null) {
+                    latestResults.getOrNull(idx)?.let { place ->
+                        latestOnSelectPin(place)
+                        return@addOnMapClickListener true
+                    }
+                }
+                false
+            }
+            map.setStyle(Style.Builder().fromJson(LIVE_MAP_OBSIDIAN_STYLE_JSON)) { style ->
+                style.addImage(PREVIEW_ICON_ORIGIN, createOriginCarPinBitmap())
+                style.addImage(PREVIEW_ICON_IDLE, createCandidatePinBitmap())
+                style.addImage(PREVIEW_ICON_SELECTED, createDestPinBitmap())
+
+                if (style.getSource(PREVIEW_ROUTE_SOURCE_ID) == null) {
+                    style.addSource(GeoJsonSource(PREVIEW_ROUTE_SOURCE_ID))
+                }
+                if (style.getLayer(PREVIEW_ROUTE_CASING_LAYER_ID) == null) {
+                    val casing = LineLayer(PREVIEW_ROUTE_CASING_LAYER_ID, PREVIEW_ROUTE_SOURCE_ID).withProperties(
+                        PropertyFactory.lineColor("#243A5E"),
+                        PropertyFactory.lineOpacity(0.55f),
+                        PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
+                        PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND),
+                        PropertyFactory.lineWidth(
+                            Expression.interpolate(
+                                Expression.exponential(1.5f),
+                                Expression.zoom(),
+                                Expression.stop(10, 6f),
+                                Expression.stop(15, 13f),
+                                Expression.stop(18, 22f)
+                            )
+                        )
+                    )
+                    if (style.getLayer("road-label") != null) {
+                        style.addLayerBelow(casing, "road-label")
+                    } else {
+                        style.addLayer(casing)
+                    }
+                }
+                if (style.getLayer(PREVIEW_ROUTE_LINE_LAYER_ID) == null) {
+                    val line = LineLayer(PREVIEW_ROUTE_LINE_LAYER_ID, PREVIEW_ROUTE_SOURCE_ID).withProperties(
+                        PropertyFactory.lineColor("#7FA8D9"),
+                        PropertyFactory.lineOpacity(0.95f),
+                        PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
+                        PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND),
+                        PropertyFactory.lineWidth(
+                            Expression.interpolate(
+                                Expression.exponential(1.5f),
+                                Expression.zoom(),
+                                Expression.stop(10, 3.2f),
+                                Expression.stop(15, 7.5f),
+                                Expression.stop(18, 13f)
+                            )
+                        )
+                    )
+                    if (style.getLayer("road-label") != null) {
+                        style.addLayerBelow(line, "road-label")
+                    } else {
+                        style.addLayerAbove(line, PREVIEW_ROUTE_CASING_LAYER_ID)
+                    }
+                }
+
+                if (style.getSource(PREVIEW_ORIGIN_SOURCE_ID) == null) {
+                    style.addSource(GeoJsonSource(PREVIEW_ORIGIN_SOURCE_ID))
+                }
+                if (style.getLayer(PREVIEW_ORIGIN_LAYER_ID) == null) {
+                    style.addLayer(
+                        SymbolLayer(PREVIEW_ORIGIN_LAYER_ID, PREVIEW_ORIGIN_SOURCE_ID).withProperties(
+                            PropertyFactory.iconImage(PREVIEW_ICON_ORIGIN),
+                            PropertyFactory.iconSize(0.76f),
+                            PropertyFactory.iconAllowOverlap(true),
+                            PropertyFactory.iconIgnorePlacement(true)
+                        )
+                    )
+                }
+
+                if (style.getSource(PREVIEW_IDLE_SOURCE_ID) == null) {
+                    style.addSource(GeoJsonSource(PREVIEW_IDLE_SOURCE_ID))
+                }
+                if (style.getLayer(PREVIEW_IDLE_LAYER_ID) == null) {
+                    style.addLayer(
+                        SymbolLayer(PREVIEW_IDLE_LAYER_ID, PREVIEW_IDLE_SOURCE_ID).withProperties(
+                            PropertyFactory.iconImage(PREVIEW_ICON_IDLE),
+                            PropertyFactory.iconSize(0.78f),
+                            PropertyFactory.iconAllowOverlap(true),
+                            PropertyFactory.iconIgnorePlacement(false),
+                            PropertyFactory.textField(Expression.get("label")),
+                            PropertyFactory.textFont(arrayOf("Noto Sans Regular")),
+                            PropertyFactory.textSize(9.5f),
+                            PropertyFactory.textColor("#94A3B8"),
+                            PropertyFactory.textHaloColor("#06070A"),
+                            PropertyFactory.textHaloWidth(1.4f),
+                            PropertyFactory.textOffset(arrayOf(0f, 1.45f)),
+                            PropertyFactory.textAnchor(Property.TEXT_ANCHOR_TOP),
+                            PropertyFactory.textOptional(true)
+                        )
+                    )
+                }
+
+                if (style.getSource(PREVIEW_SELECTED_SOURCE_ID) == null) {
+                    style.addSource(GeoJsonSource(PREVIEW_SELECTED_SOURCE_ID))
+                }
+                if (style.getLayer(PREVIEW_SELECTED_LAYER_ID) == null) {
+                    style.addLayerAbove(
+                        SymbolLayer(PREVIEW_SELECTED_LAYER_ID, PREVIEW_SELECTED_SOURCE_ID).withProperties(
+                            PropertyFactory.iconImage(PREVIEW_ICON_SELECTED),
+                            PropertyFactory.iconSize(0.92f),
+                            PropertyFactory.iconAllowOverlap(true),
+                            PropertyFactory.iconIgnorePlacement(true),
+                            PropertyFactory.textField(Expression.get("label")),
+                            PropertyFactory.textFont(arrayOf("Noto Sans Regular")),
+                            PropertyFactory.textSize(11f),
+                            PropertyFactory.textColor("#E6ECF5"),
+                            PropertyFactory.textHaloColor("#06070A"),
+                            PropertyFactory.textHaloWidth(1.6f),
+                            PropertyFactory.textOffset(arrayOf(0f, 1.7f)),
+                            PropertyFactory.textAnchor(Property.TEXT_ANCHOR_TOP),
+                            PropertyFactory.textOptional(false)
+                        ),
+                        PREVIEW_IDLE_LAYER_ID
+                    )
+                }
+                styleReady = true
+            }
+        }
+    }
+
+    // Sync markers & preview route GeoJSON whenever results, selection, or route preview update
+    LaunchedEffect(
+        mapLibreRef,
+        styleReady,
+        originLat,
+        originLng,
+        results,
+        selectedPlace,
+        previewRoute
+    ) {
+        val style = mapLibreRef?.style ?: return@LaunchedEffect
+        if (!styleReady) return@LaunchedEffect
+
+        val originFeature = Feature.fromGeometry(Point.fromLngLat(originLng, originLat))
+        style.getSourceAs<GeoJsonSource>(PREVIEW_ORIGIN_SOURCE_ID)
+            ?.setGeoJson(FeatureCollection.fromFeatures(arrayOf(originFeature)))
+
+        style.getSourceAs<GeoJsonSource>(PREVIEW_IDLE_SOURCE_ID)
+            ?.setGeoJson(buildCandidatePinsGeoJson(results, selectedPlace))
+
+        val sel = selectedPlace
+        style.getSourceAs<GeoJsonSource>(PREVIEW_SELECTED_SOURCE_ID)
+            ?.setGeoJson(
+                if (sel != null) {
+                    LiveMapNavigationEngine.buildDestGeoJson(sel.lat, sel.lng, sel.name)
+                } else {
+                    FeatureCollection.fromFeatures(emptyArray())
+                }
+            )
+
+        val routePts = previewRoute?.routePoints ?: emptyList()
+        style.getSourceAs<GeoJsonSource>(PREVIEW_ROUTE_SOURCE_ID)
+            ?.setGeoJson(LiveMapNavigationEngine.buildRouteGeoJson(routePts))
+    }
+
+    // Smooth camera focus when selecting a result or toggling Fit Route / Pin Zoom
+    LaunchedEffect(mapLibreRef, styleReady, cameraFocusToken, fitRouteMode) {
+        val map = mapLibreRef ?: return@LaunchedEffect
+        if (!styleReady) return@LaunchedEffect
+
+        val sel = selectedPlace
+        val route = previewRoute
+        if (fitRouteMode && route != null && route.routePoints.size >= 2) {
+            val boundsBuilder = LatLngBounds.Builder()
+            boundsBuilder.include(LatLng(originLat, originLng))
+            route.routePoints.forEach { pt -> boundsBuilder.include(LatLng(pt.lat, pt.lng)) }
+            val bounds = runCatching { boundsBuilder.build() }.getOrNull()
+            if (bounds != null) {
+                map.animateCamera(CameraUpdateFactory.newLatLngBounds(bounds, 72, 72, 72, 130), 460)
+            }
+        } else if (sel != null) {
+            map.animateCamera(
+                CameraUpdateFactory.newCameraPosition(
+                    CameraPosition.Builder()
+                        .target(LatLng(sel.lat, sel.lng))
+                        .zoom(16.0)
+                        .tilt(0.0)
+                        .bearing(0.0)
+                        .build()
+                ),
+                420
+            )
+        } else {
+            map.animateCamera(
+                CameraUpdateFactory.newCameraPosition(
+                    CameraPosition.Builder()
+                        .target(LatLng(originLat, originLng))
+                        .zoom(14.5)
+                        .tilt(0.0)
+                        .bearing(0.0)
+                        .build()
+                ),
+                360
+            )
+        }
+    }
+
+    AndroidView(
+        factory = { mapView },
+        modifier = modifier
+    )
+
+    // Floating monochrome controls at Top-Right of preview map: Close ×, Zoom +, Zoom −, Fit/Center ◎
+    Column(
+        modifier = Modifier
+            .align(Alignment.TopEnd)
+            .padding(10.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+        horizontalAlignment = Alignment.End
+    ) {
+        MapOverlayControlButton(onClick = onDismiss) {
+            CloseCrossVectorIcon(
+                tint = ObsidianColors.PureSilver,
+                modifier = Modifier.size(12.dp)
+            )
+        }
+        Spacer(modifier = Modifier.height(4.dp))
+        MapOverlayControlButton(
+            onClick = {
+                mapLibreRef?.animateCamera(CameraUpdateFactory.zoomIn(), 220)
+            }
+        ) {
+            PlusVectorIcon(
+                tint = ObsidianColors.PureSilver,
+                modifier = Modifier.size(12.dp)
+            )
+        }
+        MapOverlayControlButton(
+            onClick = {
+                mapLibreRef?.animateCamera(CameraUpdateFactory.zoomOut(), 220)
+            }
+        ) {
+            MinusVectorIcon(
+                tint = ObsidianColors.PureSilver,
+                modifier = Modifier.size(12.dp)
+            )
+        }
+        MapOverlayControlButton(onClick = onToggleFitMode) {
+            TargetCenterVectorIcon(
+                tint = if (fitRouteMode) ObsidianColors.ChampagneAccent else ObsidianColors.PureSilver,
+                modifier = Modifier.size(13.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun MapOverlayControlButton(
+    onClick: () -> Unit,
+    content: @Composable () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .size(32.dp)
+            .clip(RoundedCornerShape(9.dp))
+            .background(ObsidianColors.ObsidianPanel.copy(alpha = 0.90f))
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        content()
+    }
+}
+
+@Composable
+private fun HudIconActionBox(
+    onClick: () -> Unit,
+    content: @Composable () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .size(28.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .background(ObsidianColors.DarkGreyButton)
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        content()
+    }
+}
+
+@Composable
+private fun MagnifierVectorIcon(
+    tint: Color,
+    modifier: Modifier = Modifier
+) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val stroke = 1.4.dp.toPx()
+        drawCircle(
+            color = tint,
+            radius = w * 0.29f,
+            center = Offset(w * 0.42f, h * 0.42f),
+            style = Stroke(width = stroke)
+        )
+        drawLine(
+            color = tint,
+            start = Offset(w * 0.63f, h * 0.63f),
+            end = Offset(w * 0.88f, h * 0.88f),
+            strokeWidth = stroke,
+            cap = StrokeCap.Round
+        )
+    }
+}
+
+@Composable
+private fun CloseCrossVectorIcon(
+    tint: Color,
+    modifier: Modifier = Modifier
+) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val stroke = 1.6.dp.toPx()
+        drawLine(tint, Offset(w * 0.16f, h * 0.16f), Offset(w * 0.84f, h * 0.84f), stroke, StrokeCap.Round)
+        drawLine(tint, Offset(w * 0.84f, h * 0.16f), Offset(w * 0.16f, h * 0.84f), stroke, StrokeCap.Round)
+    }
+}
+
+@Composable
+private fun PlusVectorIcon(
+    tint: Color,
+    modifier: Modifier = Modifier
+) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val stroke = 1.6.dp.toPx()
+        drawLine(tint, Offset(w * 0.18f, h * 0.50f), Offset(w * 0.82f, h * 0.50f), stroke, StrokeCap.Round)
+        drawLine(tint, Offset(w * 0.50f, h * 0.18f), Offset(w * 0.50f, h * 0.82f), stroke, StrokeCap.Round)
+    }
+}
+
+@Composable
+private fun MinusVectorIcon(
+    tint: Color,
+    modifier: Modifier = Modifier
+) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val stroke = 1.6.dp.toPx()
+        drawLine(tint, Offset(w * 0.18f, h * 0.50f), Offset(w * 0.82f, h * 0.50f), stroke, StrokeCap.Round)
+    }
+}
+
+@Composable
+private fun TargetCenterVectorIcon(
+    tint: Color,
+    modifier: Modifier = Modifier
+) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val stroke = 1.35.dp.toPx()
+        drawCircle(
+            color = tint,
+            radius = w * 0.28f,
+            center = Offset(w * 0.50f, h * 0.50f),
+            style = Stroke(width = stroke)
+        )
+        drawCircle(
+            color = tint,
+            radius = w * 0.09f,
+            center = Offset(w * 0.50f, h * 0.50f)
+        )
+        drawLine(tint, Offset(w * 0.50f, h * 0.08f), Offset(w * 0.50f, h * 0.22f), stroke, StrokeCap.Round)
+        drawLine(tint, Offset(w * 0.50f, h * 0.78f), Offset(w * 0.50f, h * 0.92f), stroke, StrokeCap.Round)
+        drawLine(tint, Offset(w * 0.08f, h * 0.50f), Offset(w * 0.22f, h * 0.50f), stroke, StrokeCap.Round)
+        drawLine(tint, Offset(w * 0.78f, h * 0.50f), Offset(w * 0.92f, h * 0.50f), stroke, StrokeCap.Round)
+    }
+}
+
+@Composable
+private fun NavGoArrowVectorIcon(
+    tint: Color,
+    modifier: Modifier = Modifier
+) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val arrow = Path().apply {
+            moveTo(w * 0.88f, h * 0.14f)
+            lineTo(w * 0.14f, h * 0.46f)
+            lineTo(w * 0.48f, h * 0.54f)
+            lineTo(w * 0.56f, h * 0.88f)
+            close()
+        }
+        drawPath(arrow, tint)
+    }
+}
+
+@Composable
+private fun SimPlayPauseVectorIcon(
+    isPlaying: Boolean,
+    tint: Color,
+    modifier: Modifier = Modifier
+) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        if (isPlaying) {
+            drawRect(tint, topLeft = Offset(w * 0.20f, h * 0.16f), size = Size(w * 0.22f, h * 0.68f))
+            drawRect(tint, topLeft = Offset(w * 0.58f, h * 0.16f), size = Size(w * 0.22f, h * 0.68f))
+        } else {
+            val tri = Path().apply {
+                moveTo(w * 0.24f, h * 0.14f)
+                lineTo(w * 0.84f, h * 0.50f)
+                lineTo(w * 0.24f, h * 0.86f)
+                close()
+            }
+            drawPath(tri, tint)
+        }
+    }
+}
+
+@Composable
+private fun ExternalMapsVectorIcon(
+    tint: Color,
+    modifier: Modifier = Modifier
+) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val stroke = 1.35.dp.toPx()
+        val boxPath = Path().apply {
+            moveTo(w * 0.54f, h * 0.18f)
+            lineTo(w * 0.20f, h * 0.18f)
+            lineTo(w * 0.20f, h * 0.82f)
+            lineTo(w * 0.82f, h * 0.82f)
+            lineTo(w * 0.82f, h * 0.48f)
+        }
+        drawPath(boxPath, tint, style = Stroke(stroke, cap = StrokeCap.Round, join = StrokeJoin.Round))
+        drawLine(tint, Offset(w * 0.50f, h * 0.50f), Offset(w * 0.86f, h * 0.14f), stroke, StrokeCap.Round)
+        val tip = Path().apply {
+            moveTo(w * 0.64f, h * 0.14f)
+            lineTo(w * 0.86f, h * 0.14f)
+            lineTo(w * 0.86f, h * 0.36f)
+        }
+        drawPath(tip, tint, style = Stroke(stroke, cap = StrokeCap.Round, join = StrokeJoin.Round))
+    }
+}
+
+@Composable
+private fun NavManeuverVectorIcon(
+    maneuver: NavManeuverType,
+    tint: Color,
+    modifier: Modifier = Modifier
+) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val stroke = 2.0.dp.toPx()
+        val style = Stroke(width = stroke, cap = StrokeCap.Round, join = StrokeJoin.Round)
+
+        when (maneuver) {
+            NavManeuverType.STRAIGHT, NavManeuverType.DEPART -> {
+                drawLine(tint, Offset(w * 0.50f, h * 0.84f), Offset(w * 0.50f, h * 0.18f), stroke, StrokeCap.Round)
+                val head = Path().apply {
+                    moveTo(w * 0.28f, h * 0.38f)
+                    lineTo(w * 0.50f, h * 0.16f)
+                    lineTo(w * 0.72f, h * 0.38f)
+                }
+                drawPath(head, tint, style = style)
+            }
+            NavManeuverType.LEFT, NavManeuverType.SHARP_LEFT -> {
+                val path = Path().apply {
+                    moveTo(w * 0.66f, h * 0.84f)
+                    lineTo(w * 0.66f, h * 0.38f)
+                    lineTo(w * 0.24f, h * 0.38f)
+                }
+                drawPath(path, tint, style = style)
+                val head = Path().apply {
+                    moveTo(w * 0.38f, h * 0.22f)
+                    lineTo(w * 0.20f, h * 0.38f)
+                    lineTo(w * 0.38f, h * 0.54f)
+                }
+                drawPath(head, tint, style = style)
+            }
+            NavManeuverType.RIGHT, NavManeuverType.SHARP_RIGHT -> {
+                val path = Path().apply {
+                    moveTo(w * 0.34f, h * 0.84f)
+                    lineTo(w * 0.34f, h * 0.38f)
+                    lineTo(w * 0.76f, h * 0.38f)
+                }
+                drawPath(path, tint, style = style)
+                val head = Path().apply {
+                    moveTo(w * 0.62f, h * 0.22f)
+                    lineTo(w * 0.80f, h * 0.38f)
+                    lineTo(w * 0.62f, h * 0.54f)
+                }
+                drawPath(head, tint, style = style)
+            }
+            NavManeuverType.SLIGHT_LEFT -> {
+                val path = Path().apply {
+                    moveTo(w * 0.60f, h * 0.84f)
+                    lineTo(w * 0.60f, h * 0.52f)
+                    lineTo(w * 0.30f, h * 0.22f)
+                }
+                drawPath(path, tint, style = style)
+                val head = Path().apply {
+                    moveTo(w * 0.28f, h * 0.42f)
+                    lineTo(w * 0.28f, h * 0.20f)
+                    lineTo(w * 0.50f, h * 0.20f)
+                }
+                drawPath(head, tint, style = style)
+            }
+            NavManeuverType.SLIGHT_RIGHT -> {
+                val path = Path().apply {
+                    moveTo(w * 0.40f, h * 0.84f)
+                    lineTo(w * 0.40f, h * 0.52f)
+                    lineTo(w * 0.70f, h * 0.22f)
+                }
+                drawPath(path, tint, style = style)
+                val head = Path().apply {
+                    moveTo(w * 0.50f, h * 0.20f)
+                    lineTo(w * 0.72f, h * 0.20f)
+                    lineTo(w * 0.72f, h * 0.42f)
+                }
+                drawPath(head, tint, style = style)
+            }
+            NavManeuverType.UTURN -> {
+                val path = Path().apply {
+                    moveTo(w * 0.68f, h * 0.82f)
+                    lineTo(w * 0.68f, h * 0.38f)
+                    quadraticBezierTo(w * 0.68f, h * 0.18f, w * 0.50f, h * 0.18f)
+                    quadraticBezierTo(w * 0.32f, h * 0.18f, w * 0.32f, h * 0.38f)
+                    lineTo(w * 0.32f, h * 0.66f)
+                }
+                drawPath(path, tint, style = style)
+                val head = Path().apply {
+                    moveTo(w * 0.18f, h * 0.52f)
+                    lineTo(w * 0.32f, h * 0.68f)
+                    lineTo(w * 0.46f, h * 0.52f)
+                }
+                drawPath(head, tint, style = style)
+            }
+            NavManeuverType.ROUNDABOUT -> {
+                drawCircle(
+                    color = tint,
+                    radius = w * 0.22f,
+                    center = Offset(w * 0.50f, h * 0.48f),
+                    style = style
+                )
+                drawLine(tint, Offset(w * 0.50f, h * 0.70f), Offset(w * 0.50f, h * 0.88f), stroke, StrokeCap.Round)
+                drawLine(tint, Offset(w * 0.50f, h * 0.26f), Offset(w * 0.50f, h * 0.12f), stroke, StrokeCap.Round)
+            }
+            NavManeuverType.ARRIVE -> {
+                drawLine(tint, Offset(w * 0.30f, h * 0.16f), Offset(w * 0.30f, h * 0.84f), stroke, StrokeCap.Round)
+                val flag = Path().apply {
+                    moveTo(w * 0.30f, h * 0.18f)
+                    lineTo(w * 0.80f, h * 0.32f)
+                    lineTo(w * 0.30f, h * 0.48f)
+                    close()
+                }
+                drawPath(flag, tint, style = style)
+            }
+        }
+    }
+}

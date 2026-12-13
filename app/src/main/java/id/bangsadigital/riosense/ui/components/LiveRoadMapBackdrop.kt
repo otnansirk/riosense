@@ -62,6 +62,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import id.bangsadigital.riosense.data.AheadPoiAlert
 import id.bangsadigital.riosense.data.AheadPoiSlots
+import id.bangsadigital.riosense.data.LiveMapNavigationEngine
 import id.bangsadigital.riosense.data.LiveMapPoiEngine
 import id.bangsadigital.riosense.data.PoiRoadSide
 import id.bangsadigital.riosense.data.SimulatedMapDriveController
@@ -77,6 +78,7 @@ import org.maplibre.android.maps.MapLibreMapOptions
 import org.maplibre.android.maps.MapView
 import org.maplibre.android.maps.Style
 import org.maplibre.android.style.expressions.Expression
+import org.maplibre.android.style.layers.LineLayer
 import org.maplibre.android.style.layers.Property
 import org.maplibre.android.style.layers.PropertyFactory
 import org.maplibre.android.style.layers.SymbolLayer
@@ -93,6 +95,12 @@ private const val FALLBACK_BEARING = 0f
 
 private const val POI_SOURCE_ID = "riosense-poi-source"
 private const val POI_LAYER_ID = "riosense-poi-layer"
+private const val ROUTE_SOURCE_ID = "riosense-route-source"
+private const val ROUTE_CASING_LAYER_ID = "riosense-route-casing-layer"
+private const val ROUTE_LINE_LAYER_ID = "riosense-route-line-layer"
+private const val ROUTE_DEST_SOURCE_ID = "riosense-route-dest-source"
+private const val ROUTE_DEST_LAYER_ID = "riosense-route-dest-layer"
+private const val ROUTE_DEST_ICON_ID = "riosense-route-dest-icon"
 
 private fun createPoiPinBitmap(category: MapPoiCategory): Bitmap {
     val size = 56
@@ -197,7 +205,55 @@ private fun createPoiPinBitmap(category: MapPoiCategory): Bitmap {
     return bmp
 }
 
-private val TESLA_OBSIDIAN_STYLE_JSON = """
+internal fun createDestPinBitmap(): Bitmap {
+    val size = 60
+    val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+    val canvas = AndroidCanvas(bmp)
+    val cx = size * 0.5f
+    val cy = size * 0.5f
+    val radius = size * 0.41f
+    val steelRimColor = AndroidColor.parseColor("#7FA8D9")
+    val glyphSilverColor = AndroidColor.parseColor("#E6ECF5")
+
+    val haloPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = AndroidColor.argb(145, 0, 0, 0)
+        style = Paint.Style.FILL
+    }
+    canvas.drawCircle(cx, cy + 1.5f, radius + 3f, haloPaint)
+
+    val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = AndroidColor.argb(242, 13, 16, 23)
+        style = Paint.Style.FILL
+    }
+    canvas.drawCircle(cx, cy, radius, bgPaint)
+
+    val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = steelRimColor
+        style = Paint.Style.STROKE
+        strokeWidth = 2.2f
+    }
+    canvas.drawCircle(cx, cy, radius - 1.1f, borderPaint)
+
+    val glyphPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = glyphSilverColor
+        style = Paint.Style.STROKE
+        strokeWidth = 2.4f
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+    }
+    // Minimalist monochrome destination flag
+    canvas.drawLine(cx - 5.5f, cy - 10f, cx - 5.5f, cy + 10f, glyphPaint)
+    val flag = AndroidPath().apply {
+        moveTo(cx - 5.5f, cy - 9.5f)
+        lineTo(cx + 8.5f, cy - 5.5f)
+        lineTo(cx - 5.5f, cy - 0.5f)
+        close()
+    }
+    canvas.drawPath(flag, glyphPaint)
+    return bmp
+}
+
+internal val LIVE_MAP_OBSIDIAN_STYLE_JSON = """
 {
   "version": 8,
   "name": "RioSense Tesla Obsidian",
@@ -481,6 +537,7 @@ fun LiveRoadMapBackdrop(
     var styleReady by remember { mutableStateOf(false) }
     var hasSnappedInitialCamera by remember { mutableStateOf(false) }
     var aheadSlots by remember { mutableStateOf(AheadPoiSlots()) }
+    val navState by LiveMapNavigationEngine.state.collectAsState()
     val simRoute by SimulatedMapDriveController.state.collectAsState()
     val usingSimRoute = isSimulatorMode &&
         simRoute.activePresetId != null &&
@@ -619,9 +676,59 @@ fun LiveRoadMapBackdrop(
                 isAttributionEnabled = false
                 isQuickZoomGesturesEnabled = false
             }
-            map.setStyle(Style.Builder().fromJson(TESLA_OBSIDIAN_STYLE_JSON)) { style ->
+            map.setStyle(Style.Builder().fromJson(LIVE_MAP_OBSIDIAN_STYLE_JSON)) { style ->
                 MapPoiCategory.entries.forEach { category ->
                     style.addImage(LiveMapPoiEngine.iconIdFor(category), createPoiPinBitmap(category))
+                }
+                style.addImage(ROUTE_DEST_ICON_ID, createDestPinBitmap())
+                if (style.getSource(ROUTE_SOURCE_ID) == null) {
+                    style.addSource(GeoJsonSource(ROUTE_SOURCE_ID))
+                }
+                if (style.getLayer(ROUTE_CASING_LAYER_ID) == null) {
+                    val casingLayer = LineLayer(ROUTE_CASING_LAYER_ID, ROUTE_SOURCE_ID).withProperties(
+                        PropertyFactory.lineColor("#243A5E"),
+                        PropertyFactory.lineOpacity(0.55f),
+                        PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
+                        PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND),
+                        PropertyFactory.lineWidth(
+                            Expression.interpolate(
+                                Expression.exponential(1.5f),
+                                Expression.zoom(),
+                                Expression.stop(10, 8f),
+                                Expression.stop(16, 20f),
+                                Expression.stop(19, 34f),
+                                Expression.stop(21, 52f)
+                            )
+                        )
+                    )
+                    if (style.getLayer("road-label") != null) {
+                        style.addLayerBelow(casingLayer, "road-label")
+                    } else {
+                        style.addLayer(casingLayer)
+                    }
+                }
+                if (style.getLayer(ROUTE_LINE_LAYER_ID) == null) {
+                    val routeLayer = LineLayer(ROUTE_LINE_LAYER_ID, ROUTE_SOURCE_ID).withProperties(
+                        PropertyFactory.lineColor("#7FA8D9"),
+                        PropertyFactory.lineOpacity(0.95f),
+                        PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
+                        PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND),
+                        PropertyFactory.lineWidth(
+                            Expression.interpolate(
+                                Expression.exponential(1.5f),
+                                Expression.zoom(),
+                                Expression.stop(10, 4.5f),
+                                Expression.stop(16, 12f),
+                                Expression.stop(19, 20f),
+                                Expression.stop(21, 30f)
+                            )
+                        )
+                    )
+                    if (style.getLayer("road-label") != null) {
+                        style.addLayerBelow(routeLayer, "road-label")
+                    } else {
+                        style.addLayerAbove(routeLayer, ROUTE_CASING_LAYER_ID)
+                    }
                 }
                 if (style.getSource(POI_SOURCE_ID) == null) {
                     style.addSource(GeoJsonSource(POI_SOURCE_ID))
@@ -645,6 +752,28 @@ fun LiveRoadMapBackdrop(
                             PropertyFactory.textOptional(true)
                         )
                     )
+                }
+                if (style.getSource(ROUTE_DEST_SOURCE_ID) == null) {
+                    style.addSource(GeoJsonSource(ROUTE_DEST_SOURCE_ID))
+                }
+                if (style.getLayer(ROUTE_DEST_LAYER_ID) == null) {
+                    val destLayer = SymbolLayer(ROUTE_DEST_LAYER_ID, ROUTE_DEST_SOURCE_ID).withProperties(
+                        PropertyFactory.iconImage(ROUTE_DEST_ICON_ID),
+                        PropertyFactory.iconSize(0.84f),
+                        PropertyFactory.iconAllowOverlap(true),
+                        PropertyFactory.iconIgnorePlacement(true),
+                        PropertyFactory.iconPitchAlignment(Property.ICON_PITCH_ALIGNMENT_VIEWPORT),
+                        PropertyFactory.textField(Expression.get("label")),
+                        PropertyFactory.textFont(arrayOf("Noto Sans Regular")),
+                        PropertyFactory.textSize(10.5f),
+                        PropertyFactory.textColor("#E6ECF5"),
+                        PropertyFactory.textHaloColor("#06070A"),
+                        PropertyFactory.textHaloWidth(1.5f),
+                        PropertyFactory.textOffset(arrayOf(0f, 1.65f)),
+                        PropertyFactory.textAnchor(Property.TEXT_ANCHOR_TOP),
+                        PropertyFactory.textOptional(true)
+                    )
+                    style.addLayerAbove(destLayer, POI_LAYER_ID)
                 }
                 styleReady = true
             }
@@ -694,6 +823,43 @@ fun LiveRoadMapBackdrop(
                 else -> 850
             }
             map.easeCamera(update, durationMs)
+        }
+    }
+
+    // Track car progress along the active navigation route & sync illuminated GeoJSON ribbon + destination pin
+    LaunchedEffect(navState.active, navState.isLoading, effectiveLat, effectiveLng, speedKmh) {
+        if (navState.active && !navState.isLoading) {
+            LiveMapNavigationEngine.updateCarPosition(effectiveLat, effectiveLng, speedKmh)
+        }
+    }
+
+    LaunchedEffect(
+        mapLibreRef,
+        styleReady,
+        navState.active,
+        navState.remainingPoints,
+        navState.destinationLat,
+        navState.destinationLng,
+        navState.destinationName
+    ) {
+        val style = mapLibreRef?.style ?: return@LaunchedEffect
+        if (!styleReady) return@LaunchedEffect
+        if (navState.active) {
+            style.getSourceAs<GeoJsonSource>(ROUTE_SOURCE_ID)
+                ?.setGeoJson(LiveMapNavigationEngine.buildRouteGeoJson(navState.remainingPoints))
+            style.getSourceAs<GeoJsonSource>(ROUTE_DEST_SOURCE_ID)
+                ?.setGeoJson(
+                    LiveMapNavigationEngine.buildDestGeoJson(
+                        lat = navState.destinationLat,
+                        lng = navState.destinationLng,
+                        label = navState.destinationName
+                    )
+                )
+        } else {
+            style.getSourceAs<GeoJsonSource>(ROUTE_SOURCE_ID)
+                ?.setGeoJson(FeatureCollection.fromFeatures(emptyArray()))
+            style.getSourceAs<GeoJsonSource>(ROUTE_DEST_SOURCE_ID)
+                ?.setGeoJson(FeatureCollection.fromFeatures(emptyArray()))
         }
     }
 
@@ -808,7 +974,7 @@ fun LiveRoadMapBackdrop(
             )
         }
 
-        if (usingSimRoute) {
+        if (usingSimRoute && !navState.active) {
             val pct = (simRoute.progressFraction * 100f).toInt().coerceIn(0, 100)
             val statusLabel = when {
                 simRoute.arrivedAtDestination -> "Sampai di B"
@@ -819,7 +985,7 @@ fun LiveRoadMapBackdrop(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .padding(top = 56.dp)
-                    .clip(RoundedCornerShape(999.dp))
+                    .clip(RoundedCornerShape(10.dp))
                     .background(ObsidianColors.ObsidianPanel.copy(alpha = 0.84f))
                     .padding(horizontal = 10.dp, vertical = 4.dp)
             ) {
@@ -830,12 +996,12 @@ fun LiveRoadMapBackdrop(
                     fontWeight = FontWeight.Medium
                 )
             }
-        } else if (latitude == null && !isSimulatorMode) {
+        } else if (latitude == null && !isSimulatorMode && !navState.active) {
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
-                    .padding(bottom = 18.dp)
-                    .clip(RoundedCornerShape(999.dp))
+                    .padding(bottom = 42.dp)
+                    .clip(RoundedCornerShape(10.dp))
                     .background(ObsidianColors.ObsidianPanel.copy(alpha = 0.84f))
                     .padding(horizontal = 10.dp, vertical = 4.dp)
             ) {
@@ -859,7 +1025,15 @@ fun LiveRoadMapBackdrop(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .fillMaxWidth(0.50f)
-                    .padding(top = if (usingSimRoute) 86.dp else 62.dp, start = 4.dp, end = 4.dp),
+                    .padding(
+                        top = when {
+                            navState.active || navState.isLoading -> 114.dp
+                            usingSimRoute -> 86.dp
+                            else -> 62.dp
+                        },
+                        start = 4.dp,
+                        end = 4.dp
+                    ),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {

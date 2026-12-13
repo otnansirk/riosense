@@ -48,6 +48,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
 import id.bangsadigital.riosense.audio.VoiceReminderEngine
 import id.bangsadigital.riosense.data.AppUpdateManager
+import id.bangsadigital.riosense.data.LiveMapNavigationEngine
 import id.bangsadigital.riosense.data.RioSenseCacheManager
 import id.bangsadigital.riosense.data.TripGpsTracker
 import id.bangsadigital.riosense.data.TripTrackingService
@@ -466,6 +467,20 @@ class MainActivity : ComponentActivity() {
                 val hasMic = ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.RECORD_AUDIO) ==
                     PackageManager.PERMISSION_GRANTED
                 if (!hasMic) wakeWordMicPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+            }
+        }
+        // Speak upcoming Live Map turn-by-turn cues hands-free when idle from voice listening
+        lifecycleScope.launch {
+            LiveMapNavigationEngine.voiceCues.collect { cue ->
+                val state = vehicleRepository.telemetry.value
+                if (VoiceReplyPolicy.enabled.value &&
+                    !state.audioAlarmMuted &&
+                    !voiceCommandController.uiState.value.isListening
+                ) {
+                    val lang = vehicleRepository.appLanguage.value
+                    val text = if (lang == AppLanguage.ID) cue.textId else cue.textEn
+                    voiceReplyEngine.speak(text, lang)
+                }
             }
         }
         IslandSignals.onToggleVoice = { handleMicToggle() }

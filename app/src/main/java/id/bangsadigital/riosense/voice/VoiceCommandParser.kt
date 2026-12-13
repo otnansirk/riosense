@@ -15,6 +15,7 @@ sealed interface VoiceCommand {
         val waypoint: String? = null,
         val avoidTolls: Boolean = false
     ) : VoiceCommand
+    data object StopNavigation : VoiceCommand
     data object OpenMaps : VoiceCommand
     data class PlayMusic(
         val query: String,
@@ -213,7 +214,16 @@ object VoiceCommandParser {
         parseTimeCommand(rawLower)?.let { return it }
         parseWeatherCommand(rawLower)?.let { return it }
 
-        // 5. Google Maps navigation & location search
+        // 5. Google Maps / Live Map navigation & location search
+        if (containsAny(
+                text,
+                "batalkan navigasi", "hentikan navigasi", "stop navigasi", "matikan navigasi", "tutup navigasi",
+                "batalkan rute", "hentikan rute", "tutup rute", "hapus rute",
+                "cancel navigation", "stop navigation", "end navigation", "clear route"
+            )
+        ) {
+            return VoiceCommand.StopNavigation
+        }
         parseMapsCommand(rawLower)?.let { return it }
 
         // 5. Language switching

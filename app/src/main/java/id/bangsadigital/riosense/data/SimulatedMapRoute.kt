@@ -613,7 +613,7 @@ object SimulatedMapDriveController {
         val totalMeters: Float
     )
 
-    private val compiledById: Map<String, CompiledRoute> = presets.associate { preset ->
+    private fun compilePreset(preset: SimMapRoutePreset): CompiledRoute {
         val n = preset.points.size
         val cum = FloatArray(n)
         val bearings = FloatArray((n - 1).coerceAtLeast(1))
@@ -626,14 +626,25 @@ object SimulatedMapDriveController {
             cum[i + 1] = acc
             bearings[i] = if (segM > 0.3f) bearingDegrees(a.lat, a.lng, b.lat, b.lng) else if (i > 0) bearings[i - 1] else 0f
         }
-        preset.id to CompiledRoute(preset, cum, bearings, acc.coerceAtLeast(1f))
+        return CompiledRoute(preset, cum, bearings, acc.coerceAtLeast(1f))
     }
+
+    const val CUSTOM_ROUTE_ID = "live_nav_custom"
+
+    private val compiledById: Map<String, CompiledRoute> = presets.associate { it.id to compilePreset(it) }
+
+    @Volatile
+    private var customCompiledRoute: CompiledRoute? = null
+
+    private fun findCompiled(id: String?): CompiledRoute? =
+        if (id == CUSTOM_ROUTE_ID) customCompiledRoute else compiledById[id]
 
     private val _state = MutableStateFlow(SimMapDriveState())
     val state: StateFlow<SimMapDriveState> = _state.asStateFlow()
 
     fun selectPreset(presetId: String, autoPlay: Boolean = false) {
         val route = compiledById[presetId] ?: return
+        customCompiledRoute = null
         val first = route.preset.points.first()
         val initialBearing = route.segBearingsDeg.firstOrNull() ?: 0f
         _state.value = SimMapDriveState(
@@ -650,12 +661,49 @@ object SimulatedMapDriveController {
         )
     }
 
+    fun startCustomRoute(
+        title: String,
+        points: List<SimRoutePoint>,
+        defaultSpeedKmh: Int = 45,
+        autoPlay: Boolean = true
+    ) {
+        if (points.size < 2) return
+        val preset = SimMapRoutePreset(
+            id = CUSTOM_ROUTE_ID,
+            title = title,
+            subtitle = title,
+            distanceKm = 0f,
+            defaultSpeedKmh = defaultSpeedKmh,
+            points = points
+        )
+        val compiled = compilePreset(preset)
+        customCompiledRoute = compiled
+        val first = points.first()
+        val initialBearing = compiled.segBearingsDeg.firstOrNull() ?: 0f
+        _state.value = SimMapDriveState(
+            activePresetId = CUSTOM_ROUTE_ID,
+            activeTitle = title,
+            isPlaying = autoPlay,
+            arrivedAtDestination = false,
+            progressFraction = 0f,
+            traveledMeters = 0f,
+            totalMeters = compiled.totalMeters,
+            lat = first.lat,
+            lng = first.lng,
+            bearingDeg = initialBearing
+        )
+    }
+
     fun setPlaying(playing: Boolean) {
         val cur = _state.value
         val id = cur.activePresetId ?: return
-        val route = compiledById[id] ?: return
+        val route = findCompiled(id) ?: return
         if (playing && cur.arrivedAtDestination) {
-            selectPreset(id, autoPlay = true)
+            if (id == CUSTOM_ROUTE_ID) {
+                startCustomRoute(route.preset.title, route.preset.points, route.preset.defaultSpeedKmh, autoPlay = true)
+            } else {
+                selectPreset(id, autoPlay = true)
+            }
             return
         }
         _state.value = cur.copy(
@@ -667,17 +715,30 @@ object SimulatedMapDriveController {
 
     fun resetToStart() {
         val id = _state.value.activePresetId ?: return
-        selectPreset(id, autoPlay = false)
+        val route = findCompiled(id) ?: return
+        if (id == CUSTOM_ROUTE_ID) {
+            startCustomRoute(route.preset.title, route.preset.points, route.preset.defaultSpeedKmh, autoPlay = false)
+        } else {
+            selectPreset(id, autoPlay = false)
+        }
     }
 
     fun clear() {
+        customCompiledRoute = null
         _state.value = SimMapDriveState()
+    }
+
+    fun clearCustomIfActive() {
+        if (_state.value.activePresetId == CUSTOM_ROUTE_ID) {
+            customCompiledRoute = null
+            _state.value = SimMapDriveState()
+        }
     }
 
     fun advance(dtSec: Float, speedKmh: Int) {
         val cur = _state.value
         if (!cur.isPlaying || cur.activePresetId == null || dtSec <= 0f || speedKmh <= 0) return
-        val route = compiledById[cur.activePresetId] ?: return
+        val route = findCompiled(cur.activePresetId) ?: return
         val stepM = (speedKmh / 3.6f) * dtSec
         val nextDist = (cur.traveledMeters + stepM).coerceIn(0f, route.totalMeters)
         val arrived = nextDist >= route.totalMeters - 0.5f

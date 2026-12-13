@@ -107,7 +107,10 @@ import androidx.compose.ui.unit.sp
 import id.bangsadigital.riosense.BuildConfig
 import id.bangsadigital.riosense.R
 import id.bangsadigital.riosense.VoiceDashboardNavigation
+import android.net.Uri
 import id.bangsadigital.riosense.data.AppUpdateManager
+import id.bangsadigital.riosense.data.LiveMapNavigationEngine
+import id.bangsadigital.riosense.data.SimRoutePoint
 import id.bangsadigital.riosense.data.SimulatedMapDriveController
 import id.bangsadigital.riosense.data.VehicleRepository
 import id.bangsadigital.riosense.launcher.InstalledAppsRepository
@@ -180,6 +183,8 @@ import id.bangsadigital.riosense.ui.components.LauncherAppDrawerPage
 import id.bangsadigital.riosense.ui.components.LauncherWidgetsHeader
 import id.bangsadigital.riosense.ui.components.LeftSpeedAndSecurityPanel
 import id.bangsadigital.riosense.ui.components.LiquidMagneticPageIndicator
+import id.bangsadigital.riosense.ui.components.LiveMapNavigationHudOverlay
+import id.bangsadigital.riosense.ui.components.LiveMapSearchOverlay
 import id.bangsadigital.riosense.ui.components.LiveRoadMapBackdrop
 import id.bangsadigital.riosense.ui.components.LocalAppTourRegistry
 import id.bangsadigital.riosense.ui.components.PipMiniDashboard
@@ -234,6 +239,7 @@ fun RioSenseDashboardScreen(
     var showBackgroundPicker by remember { mutableStateOf(false) }
     var backgroundPickerTarget by remember { mutableStateOf(BackgroundTarget.APPS) }
     var showSpotlightSearch by remember { mutableStateOf(false) }
+    var showLiveMapSearch by remember { mutableStateOf(false) }
     var controlsInitialTab by remember { mutableStateOf<ControlsTab?>(null) }
     var autoEditOdometerTrigger by remember { mutableLongStateOf(0L) }
     var pendingEnableTripAfterLocation by remember { mutableStateOf(false) }
@@ -252,6 +258,7 @@ fun RioSenseDashboardScreen(
     var homeRoadDirection by remember { mutableStateOf<RoadMotionDirection?>(null) }
 
     val simMapDrive by SimulatedMapDriveController.state.collectAsState()
+    val liveMapNavState by LiveMapNavigationEngine.state.collectAsState()
     val latestSimSpeed by rememberUpdatedState(telemetry.speedKmh)
     LaunchedEffect(telemetry.simulatorMode) {
         if (!telemetry.simulatorMode) {
@@ -701,15 +708,19 @@ fun RioSenseDashboardScreen(
                     openFolderId = null
                     dismissQuickActionMenu()
                     showSpotlightSearch = false
+                    showLiveMapSearch = false
                     showSimulatorDrawer = false
                     showControlsDrawer = false
+                    if (pagerState.currentPage != homePageIndex) {
+                        pagerState.animateScrollToPage(homePageIndex)
+                    }
                 }
                 null -> Unit
             }
         }
 
         BackHandler(
-            enabled = activeTourStep != null || showWidgetPicker || isWidgetEditMode || openFolderId != null || quickActionApp != null || showSpotlightSearch || showBackgroundPicker || showSimulatorDrawer || showControlsDrawer || pagerState.currentPage != homePageIndex
+            enabled = activeTourStep != null || showWidgetPicker || isWidgetEditMode || openFolderId != null || quickActionApp != null || showSpotlightSearch || showLiveMapSearch || showBackgroundPicker || showSimulatorDrawer || showControlsDrawer || pagerState.currentPage != homePageIndex
         ) {
             when {
                 activeTourStep != null -> {
@@ -736,6 +747,7 @@ fun RioSenseDashboardScreen(
                     }
                 }
                 showSpotlightSearch -> showSpotlightSearch = false
+                showLiveMapSearch -> showLiveMapSearch = false
                 showBackgroundPicker -> showBackgroundPicker = false
                 showSimulatorDrawer -> showSimulatorDrawer = false
                 showControlsDrawer -> showControlsDrawer = false
@@ -1812,7 +1824,7 @@ fun RioSenseDashboardScreen(
             ) {
             HorizontalPager(
                 state = pagerState,
-                userScrollEnabled = activeTourStep == null && !isCarDragging && !isAppDragging && !isWidgetDragging && !widgetDragController.isResizing && openFolderId == null && quickActionApp == null && !showWidgetPicker && !showControlsDrawer && !showSimulatorDrawer && !showBackgroundPicker && !showSpotlightSearch,
+                userScrollEnabled = activeTourStep == null && !isCarDragging && !isAppDragging && !isWidgetDragging && !widgetDragController.isResizing && openFolderId == null && quickActionApp == null && !showWidgetPicker && !showControlsDrawer && !showSimulatorDrawer && !showBackgroundPicker && !showSpotlightSearch && !showLiveMapSearch,
                 modifier = Modifier.fillMaxSize()
             ) { page ->
             when {
@@ -1873,7 +1885,7 @@ fun RioSenseDashboardScreen(
                                 hasBearing = telemetry.hasLiveBearing,
                                 speedKmh = telemetry.displaySpeedKmh,
                                 isSimulatorMode = telemetry.simulatorMode,
-                                isPageVisible = pagerState.currentPage == homePageIndex,
+                                isPageVisible = pagerState.currentPage == homePageIndex && !showLiveMapSearch,
                                 isIdLang = LocalAppLanguage.current == AppLanguage.ID,
                                 enabledPoiCategories = telemetry.liveMapPoiCategories,
                                 modifier = Modifier.fillMaxSize()
@@ -1960,6 +1972,56 @@ fun RioSenseDashboardScreen(
                                     )
                                 }
                             }
+                        }
+                        if (telemetry.homeStageBackdropMode == HomeStageBackdropMode.LIVE_MAP) {
+                            LiveMapNavigationHudOverlay(
+                                navState = liveMapNavState,
+                                isIdLang = LocalAppLanguage.current == AppLanguage.ID,
+                                isSimulatorMode = telemetry.simulatorMode,
+                                isSimPlaying = simMapDrive.isPlaying,
+                                onOpenSearch = { showLiveMapSearch = true },
+                                onStopNavigation = { LiveMapNavigationEngine.stopNavigation() },
+                                onToggleSimDrive = {
+                                    if (simMapDrive.activePresetId == SimulatedMapDriveController.CUSTOM_ROUTE_ID) {
+                                        val nextPlaying = !simMapDrive.isPlaying
+                                        SimulatedMapDriveController.setPlaying(nextPlaying)
+                                        if (nextPlaying && telemetry.speedKmh <= 0) {
+                                            repository.setSpeedAndRpm(45, 1950)
+                                        }
+                                    } else if (liveMapNavState.routePoints.size >= 2) {
+                                        SimulatedMapDriveController.startCustomRoute(
+                                            title = liveMapNavState.destinationName,
+                                            points = liveMapNavState.routePoints.map { SimRoutePoint(it.lat, it.lng) },
+                                            defaultSpeedKmh = 45,
+                                            autoPlay = true
+                                        )
+                                        if (telemetry.speedKmh <= 0) {
+                                            repository.setSpeedAndRpm(45, 1950)
+                                        }
+                                    }
+                                },
+                                onOpenExternalMaps = {
+                                    val dLat = liveMapNavState.destinationLat
+                                    val dLng = liveMapNavState.destinationLng
+                                    if (dLat != null && dLng != null) {
+                                        val gmmUri = Uri.parse("google.navigation:q=$dLat,$dLng")
+                                        val mapsIntent = Intent(Intent.ACTION_VIEW, gmmUri).apply {
+                                            setPackage("com.google.android.apps.maps")
+                                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                        }
+                                        val started = runCatching {
+                                            context.startActivity(mapsIntent)
+                                            true
+                                        }.getOrDefault(false)
+                                        if (!started) {
+                                            val fallback = Intent(Intent.ACTION_VIEW, Uri.parse("geo:$dLat,$dLng?q=$dLat,$dLng")).apply {
+                                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                            }
+                                            runCatching { context.startActivity(fallback) }
+                                        }
+                                    }
+                                }
+                            )
                         }
                     }
                 }
@@ -2364,6 +2426,70 @@ fun RioSenseDashboardScreen(
                 }
             },
             onDismiss = { showSpotlightSearch = false }
+        )
+
+        val searchOriginLat = when {
+            telemetry.simulatorMode && simMapDrive.lat != null -> simMapDrive.lat!!
+            telemetry.liveLatitude != null -> telemetry.liveLatitude
+            telemetry.simulatorMode -> -7.7928
+            else -> -6.193125
+        }
+        val searchOriginLng = when {
+            telemetry.simulatorMode && simMapDrive.lng != null -> simMapDrive.lng!!
+            telemetry.liveLongitude != null -> telemetry.liveLongitude
+            telemetry.simulatorMode -> 110.3658
+            else -> 106.823214
+        }
+        LiveMapSearchOverlay(
+            visible = showLiveMapSearch,
+            originLat = searchOriginLat,
+            originLng = searchOriginLng,
+            isIdLang = isIdLang,
+            isRouting = liveMapNavState.isLoading,
+            routeError = liveMapNavState.errorMessage,
+            onStartFromPreview = { preview ->
+                val result = LiveMapNavigationEngine.activatePreview(preview)
+                if (result.active && result.routePoints.size >= 2) {
+                    if (telemetry.simulatorMode) {
+                        SimulatedMapDriveController.startCustomRoute(
+                            title = result.destinationName,
+                            points = result.routePoints.map { SimRoutePoint(it.lat, it.lng) },
+                            defaultSpeedKmh = 45,
+                            autoPlay = true
+                        )
+                        if (telemetry.speedKmh <= 0) {
+                            repository.setSpeedAndRpm(45, 1950)
+                        }
+                    }
+                    showLiveMapSearch = false
+                }
+            },
+            onStartFromPlaceFallback = { place, avoidTolls ->
+                scope.launch {
+                    val result = LiveMapNavigationEngine.startNavigationToPlace(
+                        originLat = searchOriginLat,
+                        originLng = searchOriginLng,
+                        place = place,
+                        avoidTolls = avoidTolls,
+                        isId = isIdLang
+                    )
+                    if (result.active && result.routePoints.size >= 2) {
+                        if (telemetry.simulatorMode) {
+                            SimulatedMapDriveController.startCustomRoute(
+                                title = result.destinationName,
+                                points = result.routePoints.map { SimRoutePoint(it.lat, it.lng) },
+                                defaultSpeedKmh = 45,
+                                autoPlay = true
+                            )
+                            if (telemetry.speedKmh <= 0) {
+                                repository.setSpeedAndRpm(45, 1950)
+                            }
+                        }
+                        showLiveMapSearch = false
+                    }
+                }
+            },
+            onDismiss = { showLiveMapSearch = false }
         )
 
         // Consistent single-line Obsidian floating notification card

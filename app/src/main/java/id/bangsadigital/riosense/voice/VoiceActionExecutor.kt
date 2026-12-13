@@ -11,10 +11,14 @@ import android.os.Build
 import android.os.SystemClock
 import android.provider.MediaStore
 import android.view.KeyEvent
+import id.bangsadigital.riosense.data.LiveMapNavigationEngine
+import id.bangsadigital.riosense.data.SimRoutePoint
+import id.bangsadigital.riosense.data.SimulatedMapDriveController
 import id.bangsadigital.riosense.data.VehicleRepository
 import id.bangsadigital.riosense.launcher.MediaSessionBridge
 import id.bangsadigital.riosense.launcher.ScreenBlackoutController
 import id.bangsadigital.riosense.launcher.WeatherRepository
+import id.bangsadigital.riosense.model.HomeStageBackdropMode
 import id.bangsadigital.riosense.ui.components.ControlsTab
 import id.bangsadigital.riosense.ui.i18n.AppLanguage
 import kotlinx.coroutines.delay
@@ -58,6 +62,64 @@ class VoiceActionExecutor(
                         featureLabel = if (isId) "Navigasi & pencarian lokasi" else "Navigation & location search"
                     )
                 }
+                if (telemetry.homeStageBackdropMode == HomeStageBackdropMode.LIVE_MAP) {
+                    val simState = SimulatedMapDriveController.state.value
+                    val originLat = when {
+                        telemetry.simulatorMode && simState.lat != null -> simState.lat
+                        telemetry.liveLatitude != null -> telemetry.liveLatitude
+                        telemetry.simulatorMode -> -7.7928
+                        else -> -6.193125
+                    }
+                    val originLng = when {
+                        telemetry.simulatorMode && simState.lng != null -> simState.lng
+                        telemetry.liveLongitude != null -> telemetry.liveLongitude
+                        telemetry.simulatorMode -> 110.3658
+                        else -> 106.823214
+                    }
+                    val nav = LiveMapNavigationEngine.searchAndStartNavigation(
+                        originLat = originLat,
+                        originLng = originLng,
+                        query = command.query,
+                        waypoint = command.waypoint,
+                        avoidTolls = command.avoidTolls,
+                        isId = isId
+                    )
+                    return if (nav.active && nav.routePoints.size >= 2) {
+                        if (telemetry.simulatorMode) {
+                            SimulatedMapDriveController.startCustomRoute(
+                                title = nav.destinationName,
+                                points = nav.routePoints.map { SimRoutePoint(it.lat, it.lng) },
+                                defaultSpeedKmh = 45,
+                                autoPlay = true
+                            )
+                            if (telemetry.speedKmh <= 0) {
+                                repository.setSpeedAndRpm(45, 1950)
+                            }
+                        }
+                        onCloseMenus()
+                        val etaStr = LiveMapNavigationEngine.formatEta(nav.remainingDurationSec, isId)
+                        val distStr = LiveMapNavigationEngine.formatDistance(nav.remainingDistanceMeters, isId)
+                        val firstStep = nav.steps.getOrNull(nav.currentStepIndex)
+                        val stepSummary = firstStep?.let {
+                            if (isId) it.instructionId else it.instructionEn
+                        }
+                        VoiceFeedbackCard(
+                            title = if (isId) "Navigasi Live Map" else "Live Map Navigation",
+                            subtitle = "${nav.destinationName} · $distStr ($etaStr)",
+                            detailLines = listOfNotNull(stepSummary)
+                        )
+                    } else {
+                        VoiceFeedbackCard(
+                            title = if (isId) "Navigasi Live Map" else "Live Map Navigation",
+                            subtitle = nav.errorMessage ?: if (isId) {
+                                "Lokasi tidak ditemukan atau rute gagal dimuat."
+                            } else {
+                                "Destination not found or failed to load route."
+                            },
+                            isError = true
+                        )
+                    }
+                }
                 val ok = launchGoogleMaps(
                     query = command.query,
                     isSearchOnly = command.isSearchOnly,
@@ -86,6 +148,19 @@ class VoiceActionExecutor(
                         isError = true
                     )
                 }
+            }
+
+            VoiceCommand.StopNavigation -> {
+                val hadRoute = LiveMapNavigationEngine.state.value.active
+                LiveMapNavigationEngine.stopNavigation()
+                VoiceFeedbackCard(
+                    title = if (isId) "Navigasi Live Map" else "Live Map Navigation",
+                    subtitle = if (hadRoute) {
+                        if (isId) "Navigasi dihentikan." else "Navigation stopped."
+                    } else {
+                        if (isId) "Tidak ada rute aktif saat ini." else "No active route right now."
+                    }
+                )
             }
 
             VoiceCommand.OpenMaps -> {
