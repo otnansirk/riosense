@@ -12,3 +12,6 @@ Follow this distinction strictly whenever the user asks to tag or release RioSen
 
 2. **When the user explicitly asks only for "tag / tagging":**
    - Only create and push the git tag to `origin` without creating a GitHub Release or uploading the APK binary.
+
+3. **English Only for All Releases:**
+   - Always write GitHub Release titles, release descriptions/notes, and release bump commit messages strictly in clean, concise **English** (never Indonesian) so the repository and GitHub Releases stay clean and consistent.
