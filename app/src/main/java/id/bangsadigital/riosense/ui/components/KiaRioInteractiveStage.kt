@@ -108,18 +108,19 @@ private const val AUTO_BACK_SPEED_THRESHOLD_KMH = 10
 private const val AUTO_STOPPED_SPEED_MAX_KMH = 1
 private const val AUTO_RETURN_FRONT_AFTER_STOP_MS = 5 * 60_000L
 private const val LIVE_MAP_BIRD_VIEW_ASSET = "car_sequences/live_map/bird_view_back.png"
+private const val USE_REALTIME_3D_CAR = false
 
 enum class RoadMotionDirection {
     FRONT,
     BACK
 }
 
-private enum class CarViewMode(val label: String, val targetFrame: Float?) {
-    AUTO_ROTATE("360° Auto", null),
-    FRONT("Front", 62f),
-    FRONT_45("45° Front", 72f),
-    BACK("Back", 164f),
-    BACK_45("45° Back", 176f)
+private enum class CarViewMode(val label: String, val targetFrame: Float?, val targetYaw3dDeg: Float?) {
+    AUTO_ROTATE("360° Auto", null, null),
+    FRONT("Front", 62f, 0f),
+    FRONT_45("45° Front", 72f, 38f),
+    BACK("Back", 164f, 180f),
+    BACK_45("45° Back", 176f, 218f)
 }
 
 private object CarViewSessionState {
@@ -128,6 +129,8 @@ private object CarViewSessionState {
     var autoDrivingBackActive by mutableStateOf(false)
     var stoppedSinceElapsedMs: Long = 0L
     var lastTurntableFrame: Float = CarViewMode.FRONT_45.targetFrame ?: 72f
+    var lastYaw3dDeg: Float = CarViewMode.FRONT_45.targetYaw3dDeg ?: 38f
+    var lastPitch3dDeg: Float = 14f
 }
 
 /** TPMS readout vertical insets as a fraction of the car stage height (tuned after door buttons were removed). */
@@ -228,7 +231,13 @@ fun KiaRioInteractiveStage(
 
     // 360° orbit state (0f .. 180f, each 1.0f = 2° smooth step), defaulting to 45° Front View (frame 72)
     val turntableAnim = remember { Animatable(CarViewSessionState.lastTurntableFrame) }
-    SideEffect { CarViewSessionState.lastTurntableFrame = turntableAnim.value }
+    val yaw3dAnim = remember { Animatable(CarViewSessionState.lastYaw3dDeg) }
+    val pitch3dAnim = remember { Animatable(CarViewSessionState.lastPitch3dDeg) }
+    SideEffect {
+        CarViewSessionState.lastTurntableFrame = turntableAnim.value
+        CarViewSessionState.lastYaw3dDeg = yaw3dAnim.value
+        CarViewSessionState.lastPitch3dDeg = pitch3dAnim.value
+    }
     val activeTurntableIdx = ((turntableAnim.value.roundToInt() % TURNTABLE_COUNT) + TURNTABLE_COUNT) % TURNTABLE_COUNT
 
     // Mode-aware background prefetcher:
@@ -254,7 +263,7 @@ fun KiaRioInteractiveStage(
     }
 
     LaunchedEffect(isLiveMapMode, activeTurntableIdx, selectedViewMode, isUserDraggingTurntable, isStageForeground) {
-        if (isLiveMapMode || !isStageForeground) return@LaunchedEffect
+        if (USE_REALTIME_3D_CAR || isLiveMapMode || !isStageForeground) return@LaunchedEffect
         withContext(Dispatchers.IO) {
             when {
                 selectedViewMode == CarViewMode.AUTO_ROTATE -> {
@@ -384,6 +393,29 @@ fun KiaRioInteractiveStage(
         turntableAnim.snapTo(targetFrame)
     }
 
+    suspend fun animate3dTo(targetYaw: Float, targetPitch: Float = 14f) {
+        val currentMod = ((yaw3dAnim.value % 360f) + 360f) % 360f
+        var delta = targetYaw - currentMod
+        if (delta > 180f) delta -= 360f
+        if (delta < -180f) delta += 360f
+        yaw3dAnim.snapTo(currentMod)
+        coroutineScope {
+            launch {
+                yaw3dAnim.animateTo(
+                    targetValue = currentMod + delta,
+                    animationSpec = tween(durationMillis = 440, easing = FastOutSlowInEasing)
+                )
+                yaw3dAnim.snapTo(((targetYaw % 360f) + 360f) % 360f)
+            }
+            launch {
+                pitch3dAnim.animateTo(
+                    targetValue = targetPitch,
+                    animationSpec = tween(durationMillis = 440, easing = FastOutSlowInEasing)
+                )
+            }
+        }
+    }
+
     val d = telemetry.doors
     val rightOpenNow = d.frontRightOpen || d.rearRightOpen
     val leftOpenNow = d.frontLeftOpen || d.rearLeftOpen
@@ -406,12 +438,23 @@ fun KiaRioInteractiveStage(
 
     LaunchedEffect(isLiveMapMode, selectedViewMode, anyDoorOpen, isStageForeground) {
         if (!isLiveMapMode && selectedViewMode == CarViewMode.AUTO_ROTATE && !anyDoorOpen && isStageForeground) {
-            var lastNanos = withFrameNanos { it }
-            while (!isLiveMapMode && selectedViewMode == CarViewMode.AUTO_ROTATE && !anyDoorOpen && isStageForeground) {
-                val now = withFrameNanos { it }
-                val dtSec = ((now - lastNanos) / 1_000_000_000f).coerceAtMost(0.05f)
-                lastNanos = now
-                turntableAnim.snapTo((turntableAnim.value + dtSec * 16f) % TURNTABLE_COUNT)
+            if (USE_REALTIME_3D_CAR) {
+                pitch3dAnim.animateTo(14f, tween(320, easing = FastOutSlowInEasing))
+                var lastNanos = withFrameNanos { it }
+                while (!isLiveMapMode && selectedViewMode == CarViewMode.AUTO_ROTATE && !anyDoorOpen && isStageForeground) {
+                    val now = withFrameNanos { it }
+                    val dtSec = ((now - lastNanos) / 1_000_000_000f).coerceAtMost(0.05f)
+                    lastNanos = now
+                    yaw3dAnim.snapTo((yaw3dAnim.value + dtSec * 26f) % 360f)
+                }
+            } else {
+                var lastNanos = withFrameNanos { it }
+                while (!isLiveMapMode && selectedViewMode == CarViewMode.AUTO_ROTATE && !anyDoorOpen && isStageForeground) {
+                    val now = withFrameNanos { it }
+                    val dtSec = ((now - lastNanos) / 1_000_000_000f).coerceAtMost(0.05f)
+                    lastNanos = now
+                    turntableAnim.snapTo((turntableAnim.value + dtSec * 16f) % TURNTABLE_COUNT)
+                }
             }
         }
     }
@@ -434,6 +477,8 @@ fun KiaRioInteractiveStage(
         }
         val backFrame = CarViewMode.BACK.targetFrame ?: 164f
         val front45Frame = CarViewMode.FRONT_45.targetFrame ?: 72f
+        val backYaw3d = CarViewMode.BACK.targetYaw3dDeg ?: 180f
+        val front45Yaw3d = CarViewMode.FRONT_45.targetYaw3dDeg ?: 38f
         when {
             isFastEnoughForAutoBack -> {
                 CarViewSessionState.stoppedSinceElapsedMs = 0L
@@ -441,9 +486,16 @@ fun KiaRioInteractiveStage(
                     CarViewSessionState.autoDrivingBackActive = true
                 }
                 if (!anyDoorOpen && isStageForeground) {
-                    val currentMod = ((turntableAnim.value % TURNTABLE_COUNT) + TURNTABLE_COUNT) % TURNTABLE_COUNT
-                    if (kotlin.math.abs(currentMod - backFrame) > 0.5f) {
-                        animateTurntableTo(backFrame)
+                    if (USE_REALTIME_3D_CAR) {
+                        val curYaw = ((yaw3dAnim.value % 360f) + 360f) % 360f
+                        if (kotlin.math.abs(curYaw - backYaw3d) > 0.5f) {
+                            animate3dTo(backYaw3d)
+                        }
+                    } else {
+                        val currentMod = ((turntableAnim.value % TURNTABLE_COUNT) + TURNTABLE_COUNT) % TURNTABLE_COUNT
+                        if (kotlin.math.abs(currentMod - backFrame) > 0.5f) {
+                            animateTurntableTo(backFrame)
+                        }
                     }
                 }
             }
@@ -451,9 +503,16 @@ fun KiaRioInteractiveStage(
                 if (!isStoppedNow) {
                     CarViewSessionState.stoppedSinceElapsedMs = 0L
                     if (!anyDoorOpen && isStageForeground) {
-                        val currentMod = ((turntableAnim.value % TURNTABLE_COUNT) + TURNTABLE_COUNT) % TURNTABLE_COUNT
-                        if (kotlin.math.abs(currentMod - backFrame) > 0.5f) {
-                            animateTurntableTo(backFrame)
+                        if (USE_REALTIME_3D_CAR) {
+                            val curYaw = ((yaw3dAnim.value % 360f) + 360f) % 360f
+                            if (kotlin.math.abs(curYaw - backYaw3d) > 0.5f) {
+                                animate3dTo(backYaw3d)
+                            }
+                        } else {
+                            val currentMod = ((turntableAnim.value % TURNTABLE_COUNT) + TURNTABLE_COUNT) % TURNTABLE_COUNT
+                            if (kotlin.math.abs(currentMod - backFrame) > 0.5f) {
+                                animateTurntableTo(backFrame)
+                            }
                         }
                     }
                 } else {
@@ -468,9 +527,16 @@ fun KiaRioInteractiveStage(
                     CarViewSessionState.stoppedSinceElapsedMs = 0L
                     CarViewSessionState.autoDrivingBackActive = false
                     if (!anyDoorOpen && isStageForeground) {
-                        val currentMod = ((turntableAnim.value % TURNTABLE_COUNT) + TURNTABLE_COUNT) % TURNTABLE_COUNT
-                        if (kotlin.math.abs(currentMod - front45Frame) > 0.5f) {
-                            animateTurntableTo(front45Frame)
+                        if (USE_REALTIME_3D_CAR) {
+                            val curYaw = ((yaw3dAnim.value % 360f) + 360f) % 360f
+                            if (kotlin.math.abs(curYaw - front45Yaw3d) > 0.5f) {
+                                animate3dTo(front45Yaw3d)
+                            }
+                        } else {
+                            val currentMod = ((turntableAnim.value % TURNTABLE_COUNT) + TURNTABLE_COUNT) % TURNTABLE_COUNT
+                            if (kotlin.math.abs(currentMod - front45Frame) > 0.5f) {
+                                animateTurntableTo(front45Frame)
+                            }
                         }
                     }
                 }
@@ -561,16 +627,25 @@ fun KiaRioInteractiveStage(
             if (!isUserDraggingTurntable && (isLiveMapMode || selectedViewMode != CarViewMode.AUTO_ROTATE)) {
                 // Once all doors are closed, smoothly return to the locked Back view (Live Map),
                 // manually selected view, or Auto view target without changing the bottom view-selector indicator
-                val returnFrame = if (isLiveMapMode) {
-                    CarViewMode.BACK.targetFrame ?: 164f
+                if (USE_REALTIME_3D_CAR && !isLiveMapMode) {
+                    val returnYaw3d = selectedViewMode?.targetYaw3dDeg ?: if (isAutoViewMode && autoDrivingBackActive) {
+                        CarViewMode.BACK.targetYaw3dDeg ?: 180f
+                    } else {
+                        CarViewMode.FRONT_45.targetYaw3dDeg ?: 38f
+                    }
+                    animate3dTo(returnYaw3d)
                 } else {
-                    selectedViewMode?.targetFrame ?: if (isAutoViewMode && autoDrivingBackActive) {
+                    val returnFrame = if (isLiveMapMode) {
                         CarViewMode.BACK.targetFrame ?: 164f
                     } else {
-                        CarViewMode.FRONT_45.targetFrame ?: 72f
+                        selectedViewMode?.targetFrame ?: if (isAutoViewMode && autoDrivingBackActive) {
+                            CarViewMode.BACK.targetFrame ?: 164f
+                        } else {
+                            CarViewMode.FRONT_45.targetFrame ?: 72f
+                        }
                     }
+                    animateTurntableTo(returnFrame)
                 }
-                animateTurntableTo(returnFrame)
             }
         }
     }
@@ -850,46 +925,56 @@ fun KiaRioInteractiveStage(
                 }
             }
 
-            // CASE 5: 360° Turntable Mode — Transparent PNG 2°/Frame (180 frames: 000..179)
+            // CASE 5: Real-Time 3D Filament Stage or 180 Transparent PNG Turntable
             else -> {
-                val frameIdx = ((turntableAnim.value.roundToInt() % TURNTABLE_COUNT) + TURNTABLE_COUNT) % TURNTABLE_COUNT
-                // Never decode on the UI thread: use the cached frame, else keep the last one and load in background
-                @Suppress("UNUSED_EXPRESSION") frameLoadTick
-                val cached = peekTurntableFrame(frameIdx)
-                if (cached == null) {
-                    LaunchedEffect(frameIdx) {
-                        withContext(Dispatchers.IO) { getOrLoadTurntableFrame(frameIdx) }
-                        frameLoadTick++
-                    }
-                }
-                val bmp = cached ?: lastShownFrame
-                if (cached != null && cached !== lastShownFrame) {
-                    SideEffect { lastShownFrame = cached }
-                }
-                if (bmp != null) {
-                    Image(
-                        bitmap = bmp,
-                        contentDescription = "Kia Rio 360 Turntable",
-                        contentScale = ContentScale.Fit,
-                        colorFilter = paintColorFilter,
-                        modifier = Modifier
-                            .fillMaxSize()
+                if (USE_REALTIME_3D_CAR) {
+                    KiaRio3DFilamentStage(
+                        yawDeg = yaw3dAnim.value,
+                        pitchDeg = pitch3dAnim.value,
+                        isForeground = isStageForeground,
+                        paintColor = telemetry.paintColor,
+                        modifier = Modifier.fillMaxSize()
                     )
-                }
-
-                // Option A: Precision exterior light overlay on Front (59..65) and Back (161..167) views
-                val isFrontView = frameIdx in 59..65
-                val isBackView = frameIdx in 161..167
-                if (isFrontView || isBackView) {
-                    Canvas(
-                        modifier = Modifier
-                            .fillMaxSize()
-                    ) {
-                        drawExteriorLightsOverlay(
-                            isFrontView = isFrontView,
-                            lights = lights,
-                            turnFlashAlpha = turnFlashAlpha
+                } else {
+                    val frameIdx = ((turntableAnim.value.roundToInt() % TURNTABLE_COUNT) + TURNTABLE_COUNT) % TURNTABLE_COUNT
+                    // Never decode on the UI thread: use the cached frame, else keep the last one and load in background
+                    @Suppress("UNUSED_EXPRESSION") frameLoadTick
+                    val cached = peekTurntableFrame(frameIdx)
+                    if (cached == null) {
+                        LaunchedEffect(frameIdx) {
+                            withContext(Dispatchers.IO) { getOrLoadTurntableFrame(frameIdx) }
+                            frameLoadTick++
+                        }
+                    }
+                    val bmp = cached ?: lastShownFrame
+                    if (cached != null && cached !== lastShownFrame) {
+                        SideEffect { lastShownFrame = cached }
+                    }
+                    if (bmp != null) {
+                        Image(
+                            bitmap = bmp,
+                            contentDescription = "Kia Rio 360 Turntable",
+                            contentScale = ContentScale.Fit,
+                            colorFilter = paintColorFilter,
+                            modifier = Modifier
+                                .fillMaxSize()
                         )
+                    }
+
+                    // Option A: Precision exterior light overlay on Front (59..65) and Back (161..167) views
+                    val isFrontView = frameIdx in 59..65
+                    val isBackView = frameIdx in 161..167
+                    if (isFrontView || isBackView) {
+                        Canvas(
+                            modifier = Modifier
+                                .fillMaxSize()
+                        ) {
+                            drawExteriorLightsOverlay(
+                                isFrontView = isFrontView,
+                                lights = lights,
+                                turnFlashAlpha = turnFlashAlpha
+                            )
+                        }
                     }
                 }
             }
@@ -988,8 +1073,13 @@ fun KiaRioInteractiveStage(
                         ) { change, dragAmount ->
                             change.consume()
                             scope.launch {
-                                // 180 frames (2 deg/frame): ~514px drag spans a full 360° orbit
-                                turntableAnim.snapTo(turntableAnim.value + dragAmount.x * 0.35f)
+                                if (USE_REALTIME_3D_CAR) {
+                                    yaw3dAnim.snapTo(yaw3dAnim.value - dragAmount.x * 0.42f)
+                                    pitch3dAnim.snapTo((pitch3dAnim.value + dragAmount.y * 0.18f).coerceIn(6f, 36f))
+                                } else {
+                                    // 180 frames (2 deg/frame): ~514px drag spans a full 360° orbit
+                                    turntableAnim.snapTo(turntableAnim.value + dragAmount.x * 0.35f)
+                                }
                             }
                         }
                     }
@@ -1007,8 +1097,17 @@ fun KiaRioInteractiveStage(
                                 } else {
                                     CarViewMode.FRONT_45.targetFrame ?: 72f
                                 }
+                                val targetYaw = if (movingFast) {
+                                    CarViewMode.BACK.targetYaw3dDeg ?: 180f
+                                } else {
+                                    CarViewMode.FRONT_45.targetYaw3dDeg ?: 38f
+                                }
                                 scope.launch {
-                                    animateTurntableTo(targetFrame)
+                                    if (USE_REALTIME_3D_CAR) {
+                                        animate3dTo(targetYaw, 14f)
+                                    } else {
+                                        animateTurntableTo(targetFrame)
+                                    }
                                 }
                             }
                         )
@@ -1030,12 +1129,17 @@ fun KiaRioInteractiveStage(
                     CarViewSessionState.autoDrivingBackActive = false
                     CarViewSessionState.stoppedSinceElapsedMs = 0L
                     val target = mode.targetFrame
+                    val targetYaw = mode.targetYaw3dDeg
                     if (target == null) {
                         isUserDraggingTurntable = rightOpenNow || leftOpenNow || trunkOpenNow
                     } else {
                         isUserDraggingTurntable = (mode != CarViewMode.BACK_45) && (rightOpenNow || leftOpenNow || trunkOpenNow)
                         scope.launch {
-                            animateTurntableTo(target)
+                            if (USE_REALTIME_3D_CAR && targetYaw != null) {
+                                animate3dTo(targetYaw, 14f)
+                            } else {
+                                animateTurntableTo(target)
+                            }
                         }
                     }
                 }

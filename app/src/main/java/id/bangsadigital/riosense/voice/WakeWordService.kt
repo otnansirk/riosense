@@ -70,9 +70,9 @@ internal object VoiceDebugLog {
 }
 
 enum class WakeWordSensitivity(val keywordsScore: Float, val keywordsThreshold: Float) {
-    STRICT(keywordsScore = 1.6f, keywordsThreshold = 0.22f),
-    BALANCED(keywordsScore = 2.1f, keywordsThreshold = 0.13f),
-    SENSITIVE(keywordsScore = 2.4f, keywordsThreshold = 0.10f)
+    STRICT(keywordsScore = 1.8f, keywordsThreshold = 0.20f),
+    BALANCED(keywordsScore = 2.3f, keywordsThreshold = 0.11f),
+    SENSITIVE(keywordsScore = 2.6f, keywordsThreshold = 0.08f)
 }
 
 /**
@@ -336,7 +336,7 @@ class WakeWordService : Service() {
                 provider = "cpu",
                 modelType = ""
             ),
-            maxActivePaths = 8,
+            maxActivePaths = 32,
             keywordsFile = KWS_KEYWORDS,
             keywordsScore = sensitivity.keywordsScore,
             keywordsThreshold = sensitivity.keywordsThreshold,

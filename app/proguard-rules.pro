@@ -18,3 +18,7 @@
 -keepclassmembers class * {
     @android.webkit.JavascriptInterface <methods>;
 }
+
+# Keep Google Filament 3D engine & gltfio JNI classes
+-keep class com.google.android.filament.** { *; }
+-dontwarn com.google.android.filament.**

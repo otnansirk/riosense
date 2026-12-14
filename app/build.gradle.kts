@@ -91,4 +91,9 @@ dependencies {
     // Interactive OpenStreetMap Vector Map Backdrop (OpenGL ES, zero Google Play Services)
     implementation("org.maplibre.gl:android-sdk-opengl:11.13.0")
 
+    // Real-Time 3D Car Renderer (Google Filament + gltfio)
+    implementation("com.google.android.filament:filament-android:1.56.0")
+    implementation("com.google.android.filament:gltfio-android:1.56.0")
+    implementation("com.google.android.filament:filament-utils-android:1.56.0")
+
 }
