@@ -169,6 +169,9 @@ import id.bangsadigital.riosense.ui.components.DynamicIsland
 import id.bangsadigital.riosense.ui.components.ObsidianTextAction
 import id.bangsadigital.riosense.ui.components.ObsidianToggle
 import id.bangsadigital.riosense.ui.components.ObsidianVolumeSlider
+import id.bangsadigital.riosense.ui.components.PermissionGuideDialog
+import id.bangsadigital.riosense.ui.components.SystemPermissionGuide
+import id.bangsadigital.riosense.ui.components.permissionActionColor
 import id.bangsadigital.riosense.ui.components.OdometerSetupCard
 import id.bangsadigital.riosense.ui.components.AppTourRegistry
 import id.bangsadigital.riosense.ui.components.AppTourStep
@@ -224,9 +227,11 @@ fun RioSenseDashboardScreen(
     hasOverlayPermission: Boolean = false,
     hasLocationPermission: Boolean = false,
     hasPreciseLocationPermission: Boolean = hasLocationPermission,
+    hasMicPermission: Boolean = false,
     onRequestOverlayPermission: () -> Unit = {},
     onRequestLocationPermission: () -> Unit = {},
     onRequestPreciseLocationPermission: () -> Unit = onRequestLocationPermission,
+    onRequestMicPermission: () -> Unit = {},
     onOpenHomeLauncherSettings: () -> Unit = {},
     onToggleVoiceListening: () -> Unit,
     onDismissVoiceFeedback: () -> Unit,
@@ -243,6 +248,7 @@ fun RioSenseDashboardScreen(
     var showSpotlightSearch by remember { mutableStateOf(false) }
     var showLiveMapSearch by remember { mutableStateOf(false) }
     var showVolumePopover by remember { mutableStateOf(false) }
+    var showMediaPermissionGuide by remember { mutableStateOf(false) }
     var volumePopoverTouchMs by remember { mutableLongStateOf(0L) }
     var controlsInitialTab by remember { mutableStateOf<ControlsTab?>(null) }
     var autoEditOdometerTrigger by remember { mutableLongStateOf(0L) }
@@ -1998,6 +2004,8 @@ fun RioSenseDashboardScreen(
                                 isIdLang = LocalAppLanguage.current == AppLanguage.ID,
                                 isSimulatorMode = telemetry.simulatorMode,
                                 isSimPlaying = simMapDrive.isPlaying,
+                                hasLocationPermission = hasLocationPermission,
+                                onRequestLocationPermission = onRequestPreciseLocationPermission,
                                 onOpenSearch = { showLiveMapSearch = true },
                                 onStopNavigation = { LiveMapNavigationEngine.stopNavigation() },
                                 onToggleSimDrive = {
@@ -2608,8 +2616,48 @@ fun RioSenseDashboardScreen(
                             }
                         )
                     }
+                    if (!hasMediaAccess) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(1.dp)
+                                .background(ObsidianColors.ObsidianHairline)
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = if (isIdVol) "Akses Media & Island" else "Media & Island Access",
+                                color = ObsidianColors.PureSilver,
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Medium
+                            )
+                            ObsidianTextAction(
+                                text = if (isIdVol) "Izinkan" else "Allow",
+                                color = permissionActionColor(false),
+                                onClick = {
+                                    showVolumePopover = false
+                                    showMediaPermissionGuide = true
+                                }
+                            )
+                        }
+                    }
                 }
             }
+        }
+
+        if (showMediaPermissionGuide) {
+            PermissionGuideDialog(
+                guide = SystemPermissionGuide.MEDIA_ACCESS,
+                isIdLang = LocalAppLanguage.current == AppLanguage.ID,
+                onConfirm = {
+                    showMediaPermissionGuide = false
+                    MediaSessionBridge.openNotificationListenerSettings(context)
+                },
+                onDismiss = { showMediaPermissionGuide = false }
+            )
         }
 
         // 3d. SMART AUTO-ORGANIZE: confirmation + undo toast
@@ -2833,9 +2881,9 @@ fun RioSenseDashboardScreen(
                     launcherSettings = launcherSettings,
                     hasOverlayPermission = hasOverlayPermission,
                     hasLocationPermission = hasPreciseLocationPermission,
+                    hasMicPermission = hasMicPermission,
                     onDockEnabledChange = { enabled ->
                         repository.setDockEnabled(enabled)
-                        if (enabled && !hasOverlayPermission) onRequestOverlayPermission()
                     },
                     onDockDisplayModeChange = { mode -> repository.setDockDisplayMode(mode) },
                     onDockPositionChange = { pos -> repository.setDockPosition(pos) },
@@ -2859,6 +2907,8 @@ fun RioSenseDashboardScreen(
                         showBackgroundPicker = true
                     },
                     onRequestOverlayPermission = onRequestOverlayPermission,
+                    onRequestLocationPermission = onRequestPreciseLocationPermission,
+                    onRequestMicPermission = onRequestMicPermission,
                     onOpenHomeLauncherSettings = onOpenHomeLauncherSettings,
                     initialTab = controlsInitialTab,
                     autoEditOdometerTrigger = autoEditOdometerTrigger,

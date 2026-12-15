@@ -217,8 +217,47 @@ fun BoxScope.LiveMapNavigationHudOverlay(
     onStopNavigation: () -> Unit,
     onToggleSimDrive: () -> Unit,
     onOpenExternalMaps: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    hasLocationPermission: Boolean = true,
+    onRequestLocationPermission: () -> Unit = {}
 ) {
+    if (!hasLocationPermission && !isSimulatorMode && !navState.isLoading && !navState.active) {
+        Row(
+            modifier = modifier
+                .align(Alignment.TopCenter)
+                .padding(top = 50.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(ObsidianColors.ObsidianPanel.copy(alpha = 0.92f))
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = onRequestLocationPermission
+                )
+                .padding(horizontal = 12.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            GpsTargetVectorIcon(
+                tint = ObsidianColors.ChampagneAccent,
+                modifier = Modifier.size(14.dp)
+            )
+            Text(
+                text = if (isIdLang) "Izin lokasi GPS belum aktif" else "GPS location permission off",
+                color = ObsidianColors.PureSilver,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1
+            )
+            Text(
+                text = if (isIdLang) "Izinkan" else "Allow",
+                color = ObsidianColors.ChampagneAccent,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1
+            )
+        }
+    }
+
     when {
         navState.isLoading -> {
             Box(
@@ -1587,5 +1626,34 @@ private fun NavManeuverVectorIcon(
                 drawPath(flag, tint, style = style)
             }
         }
+    }
+}
+
+@Composable
+private fun GpsTargetVectorIcon(
+    tint: Color,
+    modifier: Modifier = Modifier
+) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val cx = w * 0.5f
+        val cy = h * 0.5f
+        val stroke = 1.4.dp.toPx()
+        drawCircle(
+            color = tint,
+            radius = w * 0.28f,
+            center = Offset(cx, cy),
+            style = Stroke(width = stroke)
+        )
+        drawCircle(
+            color = tint,
+            radius = w * 0.08f,
+            center = Offset(cx, cy)
+        )
+        drawLine(tint, Offset(cx, h * 0.06f), Offset(cx, h * 0.22f), stroke, StrokeCap.Round)
+        drawLine(tint, Offset(cx, h * 0.78f), Offset(cx, h * 0.94f), stroke, StrokeCap.Round)
+        drawLine(tint, Offset(w * 0.06f, cy), Offset(w * 0.22f, cy), stroke, StrokeCap.Round)
+        drawLine(tint, Offset(w * 0.78f, cy), Offset(w * 0.94f, cy), stroke, StrokeCap.Round)
     }
 }

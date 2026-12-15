@@ -8,7 +8,9 @@ import id.bangsadigital.riosense.voice.WakeWordService
 import id.bangsadigital.riosense.audio.VoiceReplyPolicy
 import id.bangsadigital.riosense.audio.VoiceReplyEngine
 import id.bangsadigital.riosense.ui.components.BrandSplashOverlay
+import id.bangsadigital.riosense.ui.components.PermissionGuideDialog
 import id.bangsadigital.riosense.ui.components.SplashPolicy
+import id.bangsadigital.riosense.ui.components.SystemPermissionGuide
 import androidx.compose.ui.Modifier
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.fillMaxSize
@@ -26,6 +28,7 @@ import android.media.SoundPool
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
 import android.os.UserManager
 import android.provider.Settings
 import android.util.Rational
@@ -121,6 +124,14 @@ class MainActivity : ComponentActivity() {
     private var hasOverlayPermission by mutableStateOf(false)
     private var hasLocationPermission by mutableStateOf(false)
     private var hasFineLocationPermission by mutableStateOf(false)
+    private var hasMicPermission by mutableStateOf(false)
+    private var activePermissionGuide by mutableStateOf<SystemPermissionGuide?>(null)
+    private var locationPromptLaunchedAtMs = 0L
+    private var locationPromptHadRationale = false
+    private var locationPromptAllowGuide = false
+    private var locationPromptRequirePrecise = false
+    private var micPromptLaunchedAtMs = 0L
+    private var micPromptHadRationale = false
     private var isInPip by mutableStateOf(false)
     /** Bumped to play the logo splash (cold start not right after boot, or waking from sleep). */
     private var splashToken by mutableLongStateOf(0L)
@@ -262,6 +273,27 @@ class MainActivity : ComponentActivity() {
                 WeatherRepository.refreshIfStale(applicationContext, force = true)
             }
         }
+        val satisfied = if (locationPromptRequirePrecise) fineGranted else granted
+        if (!satisfied && locationPromptAllowGuide) {
+            val rationaleAfter =
+                ActivityCompat.shouldShowRequestPermissionRationale(this, Manifest.permission.ACCESS_FINE_LOCATION) ||
+                ActivityCompat.shouldShowRequestPermissionRationale(this, Manifest.permission.ACCESS_COARSE_LOCATION)
+            val elapsedMs = SystemClock.elapsedRealtime() - locationPromptLaunchedAtMs
+            if (!locationPromptHadRationale && !rationaleAfter && elapsedMs < 350L) {
+                activePermissionGuide = SystemPermissionGuide.LOCATION_BLOCKED
+            }
+        }
+    }
+
+    private fun openAppDetailsSettings() {
+        runCatching {
+            startActivity(
+                Intent(
+                    Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    Uri.parse("package:$packageName")
+                ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
+        }
     }
 
     private fun requestLocationPermission(
@@ -279,39 +311,60 @@ class MainActivity : ComponentActivity() {
             }
             return
         }
-        val permPrefs = getSharedPreferences("riosense_persistent_state", Context.MODE_PRIVATE)
-        val promptedKey = if (requirePrecise && anyNow && !fineNow) {
-            "fine_location_prompted_once"
-        } else {
-            "location_prompted_once"
-        }
-        val promptedBefore = permPrefs.getBoolean(promptedKey, false)
-        val canShowDialog = !promptedBefore ||
+        locationPromptLaunchedAtMs = SystemClock.elapsedRealtime()
+        locationPromptHadRationale =
             ActivityCompat.shouldShowRequestPermissionRationale(this, Manifest.permission.ACCESS_FINE_LOCATION) ||
             ActivityCompat.shouldShowRequestPermissionRationale(this, Manifest.permission.ACCESS_COARSE_LOCATION)
-        if (canShowDialog) {
-            permPrefs.edit().putBoolean(promptedKey, true).apply()
-            locationPermissionLauncher.launch(
-                arrayOf(
-                    Manifest.permission.ACCESS_FINE_LOCATION,
-                    Manifest.permission.ACCESS_COARSE_LOCATION
-                )
+        locationPromptAllowGuide = allowSettingsFallback
+        locationPromptRequirePrecise = requirePrecise
+        locationPermissionLauncher.launch(
+            arrayOf(
+                Manifest.permission.ACCESS_FINE_LOCATION,
+                Manifest.permission.ACCESS_COARSE_LOCATION
             )
-        } else if (allowSettingsFallback) {
-            runCatching {
-                startActivity(
-                    Intent(
-                        Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                        Uri.parse("package:$packageName")
-                    ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                )
+        )
+    }
+
+    private fun checkMicPermission(): Boolean =
+        ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) ==
+            PackageManager.PERMISSION_GRANTED
+
+    private val settingsMicPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        val micNow = granted || checkMicPermission()
+        hasMicPermission = micNow
+        if (micNow && WakeWordSignals.enabled.value) {
+            WakeWordService.start(applicationContext)
+        }
+        if (!micNow) {
+            val rationaleAfter = ActivityCompat.shouldShowRequestPermissionRationale(
+                this,
+                Manifest.permission.RECORD_AUDIO
+            )
+            val elapsedMs = SystemClock.elapsedRealtime() - micPromptLaunchedAtMs
+            if (!micPromptHadRationale && !rationaleAfter && elapsedMs < 350L) {
+                activePermissionGuide = SystemPermissionGuide.MIC_BLOCKED
             }
         }
+    }
+
+    private fun requestMicPermissionFromSettings() {
+        val micNow = checkMicPermission()
+        hasMicPermission = micNow
+        if (micNow) return
+        micPromptLaunchedAtMs = SystemClock.elapsedRealtime()
+        micPromptHadRationale = ActivityCompat.shouldShowRequestPermissionRationale(
+            this,
+            Manifest.permission.RECORD_AUDIO
+        )
+        settingsMicPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
     }
 
     private val micPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
+        hasMicPermission = granted || checkMicPermission()
         if (!dashboardInitialized) return@registerForActivityResult
         val lang = vehicleRepository.appLanguage.value
         if (granted) {
@@ -587,6 +640,7 @@ class MainActivity : ComponentActivity() {
         hasOverlayPermission = Settings.canDrawOverlays(this)
         hasLocationPermission = checkLocationPermission()
         hasFineLocationPermission = checkFineLocationPermission()
+        hasMicPermission = checkMicPermission()
         handleLauncherPageIntent(pendingLaunchIntent ?: intent)
         pendingLaunchIntent = null
 
@@ -727,6 +781,7 @@ class MainActivity : ComponentActivity() {
                             hasOverlayPermission = hasOverlayPermission,
                             hasLocationPermission = hasLocationPermission,
                             hasPreciseLocationPermission = hasFineLocationPermission,
+                            hasMicPermission = hasMicPermission,
                             onRequestOverlayPermission = {
                                 InstalledAppsRepository.openOverlayPermissionSettings(this@MainActivity)
                             },
@@ -735,6 +790,9 @@ class MainActivity : ComponentActivity() {
                             },
                             onRequestPreciseLocationPermission = {
                                 requestLocationPermission(allowSettingsFallback = true, requirePrecise = true)
+                            },
+                            onRequestMicPermission = {
+                                requestMicPermissionFromSettings()
                             },
                             onOpenHomeLauncherSettings = {
                                 InstalledAppsRepository.openHomeLauncherSettings(this@MainActivity)
@@ -751,6 +809,17 @@ class MainActivity : ComponentActivity() {
                             showToken = splashToken,
                             brandLogo = telemetry.topBarBrandLogo
                         )
+                        activePermissionGuide?.let { guide ->
+                            PermissionGuideDialog(
+                                guide = guide,
+                                isIdLang = appLanguage == AppLanguage.ID,
+                                onConfirm = {
+                                    activePermissionGuide = null
+                                    openAppDetailsSettings()
+                                },
+                                onDismiss = { activePermissionGuide = null }
+                            )
+                        }
                     }
                 }
             }
@@ -792,6 +861,7 @@ class MainActivity : ComponentActivity() {
         hasOverlayPermission = Settings.canDrawOverlays(this)
         hasLocationPermission = checkLocationPermission()
         hasFineLocationPermission = checkFineLocationPermission()
+        hasMicPermission = checkMicPermission()
         if (!prevLoc && hasLocationPermission) {
             lifecycleScope.launch {
                 WeatherRepository.refreshIfStale(applicationContext, force = true)
@@ -930,6 +1000,7 @@ class MainActivity : ComponentActivity() {
     private val wakeWordMicPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
+        hasMicPermission = granted || checkMicPermission()
         if (!dashboardInitialized) return@registerForActivityResult
         if (granted) WakeWordService.start(applicationContext)
         else WakeWordSignals.setEnabled(applicationContext, false)

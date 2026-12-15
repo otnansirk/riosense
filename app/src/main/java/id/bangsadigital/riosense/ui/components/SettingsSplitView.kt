@@ -1,5 +1,8 @@
 package id.bangsadigital.riosense.ui.components
 
+import android.content.Intent
+import android.net.Uri
+import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -80,6 +83,7 @@ import id.bangsadigital.riosense.launcher.IconPackManager
 import id.bangsadigital.riosense.launcher.IconStyle
 import id.bangsadigital.riosense.launcher.IconStyler
 import id.bangsadigital.riosense.launcher.InstalledAppsRepository
+import id.bangsadigital.riosense.launcher.MediaSessionBridge
 import id.bangsadigital.riosense.model.AppIconSize
 import id.bangsadigital.riosense.model.DockDisplayMode
 import id.bangsadigital.riosense.model.DockPosition
@@ -112,6 +116,8 @@ internal enum class SettingsCategory {
     DOCK_ISLAND,
     VOICE_AUDIO,
     VEHICLE_ALERTS,
+    PERMISSIONS,
+    HEAD_UNIT,
     SYSTEM_DIAGNOSTICS
 }
 
@@ -148,6 +154,7 @@ internal fun IPadSettingsContainer(
     launcherSettings: LauncherSettings,
     hasOverlayPermission: Boolean,
     hasLocationPermission: Boolean,
+    hasMicPermission: Boolean = false,
     onDockEnabledChange: (Boolean) -> Unit,
     onDockDisplayModeChange: (DockDisplayMode) -> Unit,
     onDockPositionChange: (DockPosition) -> Unit,
@@ -155,6 +162,8 @@ internal fun IPadSettingsContainer(
     onAppIconSizeChange: (AppIconSize) -> Unit,
     onOpenBackgroundPicker: () -> Unit,
     onRequestOverlayPermission: () -> Unit,
+    onRequestLocationPermission: () -> Unit = {},
+    onRequestMicPermission: () -> Unit = {},
     onOpenHomeLauncherSettings: () -> Unit,
     onSpeedLockThresholdChange: (Int) -> Unit,
     onTpmsLowPsiChange: (Float) -> Unit,
@@ -175,7 +184,20 @@ internal fun IPadSettingsContainer(
 
     var selectedCategory by remember { mutableStateOf(SettingsCategory.GENERAL) }
     var activeSubPage by remember { mutableStateOf<SettingsSubPage?>(null) }
+    var pendingGuide by remember { mutableStateOf<SystemPermissionGuide?>(null) }
+    var enableDockOnOverlayConfirm by remember { mutableStateOf(false) }
     val updateState by AppUpdateManager.state.collectAsState()
+    val hasMediaAccess = rememberHasMediaAccess()
+    val hasUsageAccess = rememberStatusOnResume { ForegroundAppTracker.hasUsageAccess(it) }
+    val isDefaultHome = rememberIsDefaultLauncher()
+    val missingPermissionsCount = listOf(
+        hasMediaAccess,
+        hasLocationPermission,
+        hasMicPermission,
+        hasOverlayPermission,
+        hasUsageAccess,
+        isDefaultHome
+    ).count { !it }
 
     fun navigateBackFromSubPage() {
         activeSubPage = null
@@ -216,6 +238,8 @@ internal fun IPadSettingsContainer(
         SettingsCategory.DOCK_ISLAND -> "Dock & Dynamic Island"
         SettingsCategory.VOICE_AUDIO -> if (isIdLang) "Suara & Audio" else "Voice & Audio"
         SettingsCategory.VEHICLE_ALERTS -> if (isIdLang) "Alarm Kendaraan" else "Vehicle Alerts"
+        SettingsCategory.PERMISSIONS -> if (isIdLang) "Izin & Akses" else "Permissions"
+        SettingsCategory.HEAD_UNIT -> "Head Unit"
         SettingsCategory.SYSTEM_DIAGNOSTICS -> if (isIdLang) "Sistem & Diagnostik" else "System & Diagnostics"
     }
 
@@ -287,8 +311,12 @@ internal fun IPadSettingsContainer(
                             .clip(RoundedCornerShape(10.dp))
                             .background(if (isSelected) SidebarSelectedBg else Color.Transparent)
                             .clickable {
-                                selectedCategory = cat
-                                activeSubPage = null
+                                if (cat == SettingsCategory.HEAD_UNIT) {
+                                    InstalledAppsRepository.openHeadUnitSettings(context)
+                                } else {
+                                    selectedCategory = cat
+                                    activeSubPage = null
+                                }
                             }
                             .padding(horizontal = 10.dp, vertical = 9.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -310,6 +338,14 @@ internal fun IPadSettingsContainer(
                                     .size(6.dp)
                                     .clip(CircleShape)
                                     .background(ObsidianColors.CobaltAccent)
+                            )
+                        }
+                        if (cat == SettingsCategory.PERMISSIONS && missingPermissionsCount > 0) {
+                            Text(
+                                text = "$missingPermissionsCount",
+                                color = ObsidianColors.AmberCaution,
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.SemiBold
                             )
                         }
                         if (cat == SettingsCategory.SYSTEM_DIAGNOSTICS && AppUpdateManager.hasUpdate(updateState)) {
@@ -423,7 +459,11 @@ internal fun IPadSettingsContainer(
                                 appIconSize = launcherSettings.appIconSize,
                                 onAppIconSizeChange = onAppIconSizeChange
                             )
-                            activeSubPage == SettingsSubPage.WAKE_WORD -> WakeWordSubPage(isIdLang = isIdLang)
+                            activeSubPage == SettingsSubPage.WAKE_WORD -> WakeWordSubPage(
+                                isIdLang = isIdLang,
+                                hasMicPermission = hasMicPermission,
+                                onRequestMicPermission = onRequestMicPermission
+                            )
                             activeSubPage == SettingsSubPage.TPMS_ALARMS -> TpmsAlarmsSubPage(
                                 telemetry = telemetry,
                                 onTpmsLowPsiChange = onTpmsLowPsiChange,
@@ -443,7 +483,7 @@ internal fun IPadSettingsContainer(
                                 tripRecordingEnabled = telemetry.tripRecordingEnabled,
                                 hasLocationPermission = hasLocationPermission,
                                 onTripRecordingEnabledChange = onTripRecordingEnabledChange,
-                                onOpenHomeLauncherSettings = onOpenHomeLauncherSettings,
+                                onShowPermissionGuide = { pendingGuide = it },
                                 onReplayAppTour = onReplayAppTour
                             )
                             selectedCategory == SettingsCategory.DISPLAY -> DisplaySettingsPane(
@@ -458,19 +498,31 @@ internal fun IPadSettingsContainer(
                                 onOpenBackgroundPicker = onOpenBackgroundPicker
                             )
                             selectedCategory == SettingsCategory.DOCK_ISLAND -> DockIslandSettingsPane(
+                                isIdLang = isIdLang,
                                 launcherSettings = launcherSettings,
                                 hasOverlayPermission = hasOverlayPermission,
+                                hasMediaAccess = hasMediaAccess,
+                                hasUsageAccess = hasUsageAccess,
                                 onDockEnabledChange = onDockEnabledChange,
+                                onRequestEnableDockWithGuide = {
+                                    enableDockOnOverlayConfirm = true
+                                    pendingGuide = SystemPermissionGuide.OVERLAY
+                                },
                                 onDockDisplayModeChange = onDockDisplayModeChange,
                                 onDockPositionChange = onDockPositionChange,
                                 onDockSizeChange = onDockSizeChange,
-                                onRequestOverlayPermission = onRequestOverlayPermission
+                                onShowPermissionGuide = {
+                                    enableDockOnOverlayConfirm = false
+                                    pendingGuide = it
+                                }
                             )
                             selectedCategory == SettingsCategory.VOICE_AUDIO -> VoiceAudioSettingsPane(
                                 telemetry = telemetry,
                                 isIdLang = isIdLang,
                                 hasOverlayPermission = hasOverlayPermission,
-                                onRequestOverlayPermission = onRequestOverlayPermission,
+                                hasMicPermission = hasMicPermission,
+                                onShowPermissionGuide = { pendingGuide = it },
+                                onRequestMicPermission = onRequestMicPermission,
                                 onWelcomeSoundModeChange = onWelcomeSoundModeChange,
                                 onEngineOffVoiceReminderChange = onEngineOffVoiceReminderChange,
                                 onVoiceButtonStyleChange = onVoiceButtonStyleChange,
@@ -485,6 +537,18 @@ internal fun IPadSettingsContainer(
                                 onOpenTpmsSubPage = { activeSubPage = SettingsSubPage.TPMS_ALARMS },
                                 onOpenBatterySubPage = { activeSubPage = SettingsSubPage.BATTERY_ALARMS }
                             )
+                            selectedCategory == SettingsCategory.PERMISSIONS -> PermissionsSettingsPane(
+                                isIdLang = isIdLang,
+                                hasMediaAccess = hasMediaAccess,
+                                hasLocationPermission = hasLocationPermission,
+                                hasMicPermission = hasMicPermission,
+                                hasOverlayPermission = hasOverlayPermission,
+                                hasUsageAccess = hasUsageAccess,
+                                isDefaultHome = isDefaultHome,
+                                onRequestLocationPermission = onRequestLocationPermission,
+                                onRequestMicPermission = onRequestMicPermission,
+                                onShowPermissionGuide = { pendingGuide = it }
+                            )
                             selectedCategory == SettingsCategory.SYSTEM_DIAGNOSTICS -> SystemDiagnosticsPane(
                                 healthSnapshot = healthSnapshot,
                                 updateState = updateState,
@@ -497,6 +561,46 @@ internal fun IPadSettingsContainer(
             }
         }
     }
+
+    pendingGuide?.let { guide ->
+        PermissionGuideDialog(
+            guide = guide,
+            isIdLang = isIdLang,
+            onConfirm = {
+                val shouldEnableDock = guide == SystemPermissionGuide.OVERLAY && enableDockOnOverlayConfirm
+                enableDockOnOverlayConfirm = false
+                pendingGuide = null
+                if (shouldEnableDock) {
+                    onDockEnabledChange(true)
+                }
+                when (guide) {
+                    SystemPermissionGuide.MEDIA_ACCESS ->
+                        MediaSessionBridge.openNotificationListenerSettings(context)
+                    SystemPermissionGuide.OVERLAY ->
+                        onRequestOverlayPermission()
+                    SystemPermissionGuide.USAGE_ACCESS ->
+                        ForegroundAppTracker.openUsageAccessSettings(context)
+                    SystemPermissionGuide.DEFAULT_LAUNCHER ->
+                        onOpenHomeLauncherSettings()
+                    SystemPermissionGuide.LOCATION_BLOCKED,
+                    SystemPermissionGuide.MIC_BLOCKED -> {
+                        runCatching {
+                            context.startActivity(
+                                Intent(
+                                    Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                    Uri.parse("package:${context.packageName}")
+                                ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            )
+                        }
+                    }
+                }
+            },
+            onDismiss = {
+                enableDockOnOverlayConfirm = false
+                pendingGuide = null
+            }
+        )
+    }
 }
 
 @Composable
@@ -506,11 +610,10 @@ private fun GeneralSettingsPane(
     tripRecordingEnabled: Boolean,
     hasLocationPermission: Boolean,
     onTripRecordingEnabledChange: (Boolean) -> Unit,
-    onOpenHomeLauncherSettings: () -> Unit,
+    onShowPermissionGuide: (SystemPermissionGuide) -> Unit,
     onReplayAppTour: () -> Unit
 ) {
     val s = appStrings()
-    val context = LocalContext.current
     val isIdLang = currentLanguage == AppLanguage.ID
     val isDefaultHome = rememberIsDefaultLauncher()
 
@@ -543,16 +646,7 @@ private fun GeneralSettingsPane(
                 ObsidianTextAction(
                     text = if (isDefaultHome) s.defaultLauncherChange else s.defaultLauncherAction,
                     color = permissionActionColor(isDefaultHome),
-                    onClick = onOpenHomeLauncherSettings
-                )
-            }
-            SettingsHairlineDivider()
-            SettingsRowShell(
-                label = if (isIdLang) "Pengaturan Head Unit" else "Head Unit Settings"
-            ) {
-                ObsidianTextAction(
-                    text = if (isIdLang) "Buka" else "Open",
-                    onClick = { InstalledAppsRepository.openHeadUnitSettings(context) }
+                    onClick = { onShowPermissionGuide(SystemPermissionGuide.DEFAULT_LAUNCHER) }
                 )
             }
             SettingsHairlineDivider()
@@ -873,17 +967,19 @@ private fun IconStyleSubPage(
 
 @Composable
 private fun DockIslandSettingsPane(
+    isIdLang: Boolean,
     launcherSettings: LauncherSettings,
     hasOverlayPermission: Boolean,
+    hasMediaAccess: Boolean,
+    hasUsageAccess: Boolean,
     onDockEnabledChange: (Boolean) -> Unit,
+    onRequestEnableDockWithGuide: () -> Unit,
     onDockDisplayModeChange: (DockDisplayMode) -> Unit,
     onDockPositionChange: (DockPosition) -> Unit,
     onDockSizeChange: (DockSize) -> Unit,
-    onRequestOverlayPermission: () -> Unit
+    onShowPermissionGuide: (SystemPermissionGuide) -> Unit
 ) {
     val s = appStrings()
-    val context = LocalContext.current
-    val hasUsageAccess = rememberStatusOnResume { ForegroundAppTracker.hasUsageAccess(it) }
 
     SettingsSectionGroup(title = "GLOBAL DOCK") {
         SettingsInsetCard(
@@ -892,7 +988,13 @@ private fun DockIslandSettingsPane(
             SettingsRowShell(label = s.globalDockLabel) {
                 ObsidianToggle(
                     checked = launcherSettings.dockEnabled && hasOverlayPermission,
-                    onCheckedChange = onDockEnabledChange
+                    onCheckedChange = { enabled ->
+                        if (enabled && !hasOverlayPermission) {
+                            onRequestEnableDockWithGuide()
+                        } else {
+                            onDockEnabledChange(enabled)
+                        }
+                    }
                 )
             }
 
@@ -954,25 +1056,25 @@ private fun DockIslandSettingsPane(
                         }
                     }
                 }
-                SettingsHairlineDivider()
-                SettingsRowShell(label = s.overlayPermissionLabel) {
-                    ObsidianTextAction(
-                        text = if (hasOverlayPermission) s.defaultLauncherChange else s.overlayPermissionAction,
-                        color = permissionActionColor(hasOverlayPermission),
-                        onClick = onRequestOverlayPermission
-                    )
-                }
             }
         }
     }
 
     SettingsSectionGroup(title = "DYNAMIC ISLAND") {
         SettingsInsetCard {
+            SettingsRowShell(label = if (isIdLang) "Akses Media & Musik" else "Media & Music Access") {
+                ObsidianTextAction(
+                    text = if (hasMediaAccess) s.defaultLauncherChange else s.overlayPermissionAction,
+                    color = permissionActionColor(hasMediaAccess),
+                    onClick = { onShowPermissionGuide(SystemPermissionGuide.MEDIA_ACCESS) }
+                )
+            }
+            SettingsHairlineDivider()
             SettingsRowShell(label = "Smart Island") {
                 ObsidianTextAction(
                     text = if (hasUsageAccess) s.defaultLauncherChange else s.overlayPermissionAction,
                     color = permissionActionColor(hasUsageAccess),
-                    onClick = { ForegroundAppTracker.openUsageAccessSettings(context) }
+                    onClick = { onShowPermissionGuide(SystemPermissionGuide.USAGE_ACCESS) }
                 )
             }
         }
@@ -984,7 +1086,9 @@ private fun VoiceAudioSettingsPane(
     telemetry: VehicleTelemetry,
     isIdLang: Boolean,
     hasOverlayPermission: Boolean,
-    onRequestOverlayPermission: () -> Unit,
+    hasMicPermission: Boolean,
+    onShowPermissionGuide: (SystemPermissionGuide) -> Unit,
+    onRequestMicPermission: () -> Unit,
     onWelcomeSoundModeChange: (WelcomeSoundMode) -> Unit,
     onEngineOffVoiceReminderChange: (Boolean) -> Unit,
     onVoiceButtonStyleChange: (VoiceButtonStyle) -> Unit,
@@ -1074,7 +1178,19 @@ private fun VoiceAudioSettingsPane(
                 ) {
                     ObsidianTextAction(
                         text = if (isIdLang) "Izinkan" else "Allow",
-                        onClick = onRequestOverlayPermission,
+                        onClick = { onShowPermissionGuide(SystemPermissionGuide.OVERLAY) },
+                        color = permissionActionColor(false)
+                    )
+                }
+            }
+            if (!hasMicPermission) {
+                SettingsHairlineDivider()
+                SettingsRowShell(
+                    label = if (isIdLang) "Izin Mikrofon belum aktif" else "Microphone permission off"
+                ) {
+                    ObsidianTextAction(
+                        text = if (isIdLang) "Izinkan" else "Allow",
+                        onClick = onRequestMicPermission,
                         color = permissionActionColor(false)
                     )
                 }
@@ -1084,7 +1200,11 @@ private fun VoiceAudioSettingsPane(
 }
 
 @Composable
-private fun WakeWordSubPage(isIdLang: Boolean) {
+private fun WakeWordSubPage(
+    isIdLang: Boolean,
+    hasMicPermission: Boolean,
+    onRequestMicPermission: () -> Unit
+) {
     val context = LocalContext.current
     val wakeWordOn by WakeWordSignals.enabled.collectAsState()
     val wakeSensitivity by WakeWordSignals.sensitivity.collectAsState()
@@ -1096,6 +1216,18 @@ private fun WakeWordSubPage(isIdLang: Boolean) {
                 checked = wakeWordOn,
                 onCheckedChange = { WakeWordSignals.setEnabled(context, it) }
             )
+        }
+        if (!hasMicPermission) {
+            SettingsHairlineDivider()
+            SettingsRowShell(
+                label = if (isIdLang) "Izin Mikrofon" else "Microphone Permission"
+            ) {
+                ObsidianTextAction(
+                    text = if (isIdLang) "Izinkan" else "Allow",
+                    onClick = onRequestMicPermission,
+                    color = permissionActionColor(false)
+                )
+            }
         }
     }
 
@@ -1699,7 +1831,8 @@ private fun SettingsRowShell(
 private fun SettingsNavRow(
     label: String,
     valueText: String,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    valueColor: Color = ObsidianColors.MutedSilver
 ) {
     Row(
         modifier = Modifier
@@ -1726,7 +1859,7 @@ private fun SettingsNavRow(
         ) {
             Text(
                 text = valueText,
-                color = ObsidianColors.MutedSilver,
+                color = valueColor,
                 fontSize = 10.5.sp,
                 fontWeight = FontWeight.Medium,
                 maxLines = 1
@@ -1739,6 +1872,183 @@ private fun SettingsNavRow(
     }
 }
 
+@Composable
+private fun PermissionsSettingsPane(
+    isIdLang: Boolean,
+    hasMediaAccess: Boolean,
+    hasLocationPermission: Boolean,
+    hasMicPermission: Boolean,
+    hasOverlayPermission: Boolean,
+    hasUsageAccess: Boolean,
+    isDefaultHome: Boolean,
+    onRequestLocationPermission: () -> Unit,
+    onRequestMicPermission: () -> Unit,
+    onShowPermissionGuide: (SystemPermissionGuide) -> Unit
+) {
+    val s = appStrings()
+    val context = LocalContext.current
+
+    fun actionText(granted: Boolean): String =
+        if (granted) s.defaultLauncherChange else s.overlayPermissionAction
+
+    SettingsSectionGroup(title = if (isIdLang) "FITUR UTAMA" else "CORE FEATURES") {
+        SettingsInsetCard {
+            PermissionItemRow(
+                title = if (isIdLang) "Akses Media & Musik" else "Media & Music Access",
+                subtitle = if (isIdLang) {
+                    "Agar Dynamic Island mendeteksi lagu dari Spotify, YTM, dan player lain"
+                } else {
+                    "Lets Dynamic Island detect playback from Spotify, YTM, and music apps"
+                },
+                granted = hasMediaAccess,
+                actionLabel = actionText(hasMediaAccess),
+                onClick = { onShowPermissionGuide(SystemPermissionGuide.MEDIA_ACCESS) }
+            )
+            SettingsHairlineDivider()
+            PermissionItemRow(
+                title = if (isIdLang) "Lokasi & GPS" else "Location & GPS",
+                subtitle = if (isIdLang) {
+                    "Untuk Live Map, navigasi rute, cuaca, dan perekaman trip"
+                } else {
+                    "For Live Map, turn-by-turn routes, weather, and trip recording"
+                },
+                granted = hasLocationPermission,
+                actionLabel = actionText(hasLocationPermission),
+                onClick = {
+                    if (!hasLocationPermission) {
+                        onRequestLocationPermission()
+                    } else {
+                        onShowPermissionGuide(SystemPermissionGuide.LOCATION_BLOCKED)
+                    }
+                }
+            )
+            SettingsHairlineDivider()
+            PermissionItemRow(
+                title = if (isIdLang) "Mikrofon" else "Microphone",
+                subtitle = if (isIdLang) {
+                    "Untuk Voice Command dan panggilan suara \"Halo Rio\""
+                } else {
+                    "For Voice Commands and hands-free \"Halo Rio\" wake word"
+                },
+                granted = hasMicPermission,
+                actionLabel = actionText(hasMicPermission),
+                onClick = {
+                    if (!hasMicPermission) {
+                        onRequestMicPermission()
+                    } else {
+                        onShowPermissionGuide(SystemPermissionGuide.MIC_BLOCKED)
+                    }
+                }
+            )
+        }
+    }
+
+    SettingsSectionGroup(title = if (isIdLang) "OVERLAY & SISTEM" else "OVERLAY & SYSTEM") {
+        SettingsInsetCard {
+            PermissionItemRow(
+                title = s.overlayPermissionLabel,
+                subtitle = if (isIdLang) {
+                    "Untuk Floating Dock, Dynamic Island global, dan layar gelap malam"
+                } else {
+                    "For Global Dock, Dynamic Island over other apps, and Night Blackout"
+                },
+                granted = hasOverlayPermission,
+                actionLabel = actionText(hasOverlayPermission),
+                onClick = { onShowPermissionGuide(SystemPermissionGuide.OVERLAY) }
+            )
+            SettingsHairlineDivider()
+            PermissionItemRow(
+                title = if (isIdLang) "Akses Aplikasi Aktif (Smart Island)" else "Usage Access (Smart Island)",
+                subtitle = if (isIdLang) {
+                    "Menyembunyikan pill musik/navigasi otomatis saat aplikasinya sedang dibuka"
+                } else {
+                    "Auto-hides music or nav pills while their source app is already open"
+                },
+                granted = hasUsageAccess,
+                actionLabel = actionText(hasUsageAccess),
+                onClick = { onShowPermissionGuide(SystemPermissionGuide.USAGE_ACCESS) }
+            )
+            SettingsHairlineDivider()
+            PermissionItemRow(
+                title = s.defaultLauncherLabel,
+                subtitle = if (isIdLang) {
+                    "Jadikan RioSense sebagai layar utama saat tombol Home ditekan"
+                } else {
+                    "Set RioSense as the default Home screen on your Head Unit"
+                },
+                granted = isDefaultHome,
+                actionLabel = if (isDefaultHome) s.defaultLauncherChange else s.defaultLauncherAction,
+                onClick = { onShowPermissionGuide(SystemPermissionGuide.DEFAULT_LAUNCHER) }
+            )
+        }
+    }
+
+    SettingsSectionGroup(title = if (isIdLang) "INFO APLIKASI" else "APP INFO") {
+        SettingsInsetCard {
+            SettingsRowShell(label = if (isIdLang) "Info Aplikasi Android" else "Android App Info") {
+                ObsidianTextAction(
+                    text = if (isIdLang) "Buka" else "Open",
+                    onClick = {
+                        runCatching {
+                            context.startActivity(
+                                Intent(
+                                    Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                    Uri.parse("package:${context.packageName}")
+                                ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            )
+                        }
+                    }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun PermissionItemRow(
+    title: String,
+    subtitle: String,
+    granted: Boolean,
+    actionLabel: String,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 10.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .padding(end = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Text(
+                text = title,
+                color = ObsidianColors.PureSilver,
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = subtitle,
+                color = ObsidianColors.MutedSilver,
+                fontSize = 10.sp,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        ObsidianTextAction(
+            text = actionLabel,
+            color = permissionActionColor(granted),
+            onClick = onClick
+        )
+    }
+}
+
 /** Apple-style rounded-square gradient badge with crisp vector icon for each sidebar category. */
 @Composable
 private fun AppleStyleSettingIcon(category: SettingsCategory) {
@@ -1748,6 +2058,8 @@ private fun AppleStyleSettingIcon(category: SettingsCategory) {
         SettingsCategory.DOCK_ISLAND -> listOf(Color(0xFF2EA9A9), Color(0xFF1C7A7A))
         SettingsCategory.VOICE_AUDIO -> listOf(Color(0xFFE5484D), Color(0xFFC1272D))
         SettingsCategory.VEHICLE_ALERTS -> listOf(Color(0xFFE68A2E), Color(0xFFBE6215))
+        SettingsCategory.PERMISSIONS -> listOf(Color(0xFF6366F1), Color(0xFF4338CA))
+        SettingsCategory.HEAD_UNIT -> listOf(Color(0xFF56637A), Color(0xFF343D4D))
         SettingsCategory.SYSTEM_DIAGNOSTICS -> listOf(Color(0xFF34B37A), Color(0xFF1F8256))
     }
 
@@ -1877,6 +2189,66 @@ private fun AppleStyleSettingIcon(category: SettingsCategory) {
                         color = iconTint,
                         radius = w * 0.055f,
                         center = Offset(cx, h * 0.73f)
+                    )
+                }
+                SettingsCategory.PERMISSIONS -> {
+                    val shield = Path().apply {
+                        moveTo(cx, h * 0.10f)
+                        lineTo(w * 0.84f, h * 0.24f)
+                        lineTo(w * 0.84f, h * 0.54f)
+                        quadraticBezierTo(w * 0.84f, h * 0.78f, cx, h * 0.90f)
+                        quadraticBezierTo(w * 0.16f, h * 0.78f, w * 0.16f, h * 0.54f)
+                        lineTo(w * 0.16f, h * 0.24f)
+                        close()
+                    }
+                    drawPath(
+                        path = shield,
+                        color = iconTint,
+                        style = Stroke(width = stroke, join = StrokeJoin.Round)
+                    )
+                    val check = Path().apply {
+                        moveTo(w * 0.34f, h * 0.50f)
+                        lineTo(w * 0.46f, h * 0.62f)
+                        lineTo(w * 0.67f, h * 0.39f)
+                    }
+                    drawPath(
+                        path = check,
+                        color = iconTint,
+                        style = Stroke(width = stroke, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                    )
+                }
+                SettingsCategory.HEAD_UNIT -> {
+                    drawRoundRect(
+                        color = iconTint,
+                        topLeft = Offset(w * 0.08f, h * 0.14f),
+                        size = Size(w * 0.84f, h * 0.60f),
+                        cornerRadius = CornerRadius(w * 0.12f),
+                        style = Stroke(width = stroke, join = StrokeJoin.Round)
+                    )
+                    drawCircle(
+                        color = iconTint,
+                        radius = w * 0.13f,
+                        center = Offset(cx, h * 0.44f),
+                        style = Stroke(width = stroke * 0.9f)
+                    )
+                    for (i in 0 until 6) {
+                        val a = (i * 60f) * (PI / 180f)
+                        val r0 = w * 0.14f
+                        val r1 = w * 0.22f
+                        drawLine(
+                            color = iconTint,
+                            start = Offset(cx + (r0 * cos(a)).toFloat(), h * 0.44f + (r0 * sin(a)).toFloat()),
+                            end = Offset(cx + (r1 * cos(a)).toFloat(), h * 0.44f + (r1 * sin(a)).toFloat()),
+                            strokeWidth = stroke * 0.9f,
+                            cap = StrokeCap.Round
+                        )
+                    }
+                    drawLine(
+                        color = iconTint,
+                        start = Offset(w * 0.32f, h * 0.86f),
+                        end = Offset(w * 0.68f, h * 0.86f),
+                        strokeWidth = stroke,
+                        cap = StrokeCap.Round
                     )
                 }
                 SettingsCategory.SYSTEM_DIAGNOSTICS -> {
