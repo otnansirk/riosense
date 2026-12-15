@@ -967,6 +967,23 @@ object LiveMapNavigationEngine {
         return sum
     }
 
+    fun filterDistinctPlaces(
+        places: List<NavSearchPlace>,
+        minSeparationMeters: Double = 350.0
+    ): List<NavSearchPlace> {
+        if (places.size <= 1) return places
+        val distinct = ArrayList<NavSearchPlace>(places.size)
+        for (candidate in places) {
+            val isDuplicate = distinct.any { kept ->
+                distanceMeters(kept.lat, kept.lng, candidate.lat, candidate.lng) < minSeparationMeters
+            }
+            if (!isDuplicate) {
+                distinct.add(candidate)
+            }
+        }
+        return distinct
+    }
+
     private fun distanceMeters(lat1: Double, lng1: Double, lat2: Double, lng2: Double): Double {
         val dLat = (lat2 - lat1) * PI / 180.0
         val dLng = (lng2 - lng1) * PI / 180.0

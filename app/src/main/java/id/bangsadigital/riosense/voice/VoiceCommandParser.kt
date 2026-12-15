@@ -359,8 +359,9 @@ object VoiceCommandParser {
                 // Guard: never hijack vehicle status questions or non-navigation sentences into Google Maps
                 val hasNavCue = containsAny(
                     rawLower,
-                    " ke ", " menuju ", "arahkan", "arahin", "navigasi", "rute", "jalan", "maps", "pergi",
-                    " to ", "navigate", "directions", "drive", "take me"
+                    " ke ", " menuju ", "arahkan", "arahin", "navigasikan", "navigasi", "pandu",
+                    "bawa", "antar", "anter", "rute", "jalan", "maps", "pergi",
+                    " to ", "navigate", "guide", "direct", "directions", "drive", "take me", "bring"
                 )
                 if (!hasNavCue) return VoiceCommand.Unknown(rawInput)
                 val dest = extractNaturalDestination(rawLower)
@@ -729,9 +730,9 @@ object VoiceCommandParser {
         //    "ayo jalan ke coffie merapi", "ayo kita ke merapi view dengan rute tercepat",
         //    "arah ke madiun via tol", "arah ke ponorogo via wonogiri", "mau ke solo"
         val navRegexes = listOf(
-            Regex("\\b(?:arahkan|arahin|arah|navigasi|rute(?:\\s+(?:tercepat|terdekat|cepat|alternatif))?|jalan|pergi|berangkat|antar(?:kan|in)?|tunjukkan\\s+jalan|buka\\s+(?:google\\s+)?maps|ayo(?:\\s+kita)?|yuk(?:\\s+kita)?|kita|mau|gas|otw)\\s+(?:ke|menuju)\\s+(.+)$"),
+            Regex("\\b(?:arahkan|arahin|arah|navigasikan|navigasi|pandu|bawa(?:kan)?|antar(?:kan|in)?|anter(?:kan|in)?|tunjukkan\\s+jalan|tunjukin\\s+jalan|rute(?:\\s+(?:tercepat|terdekat|cepat|alternatif))?|jalan|pergi|berangkat|buka\\s+(?:google\\s+)?maps|ayo(?:\\s+kita)?|yuk(?:\\s+kita)?|kita|mau|gas|otw)(?:\\s+(?:aku|saya|kami|kita|gue|gw|mobil|dong|tolong)){0,2}\\s+(?:ke|menuju)\\s+(.+)$"),
             Regex("\\bmenuju\\s+(?:ke\\s+)?(.+)$"),
-            Regex("\\b(?:navigate|directions|fastest\\s+route|route|drive|go|take\\s+me|head|let'?s\\s+go)\\s+to\\s+(.+)$")
+            Regex("\\b(?:navigate|guide|direct|directions|fastest\\s+route|route|drive|go|take|bring|head|let'?s\\s+go)(?:\\s+(?:me|us))?\\s+to\\s+(.+)$")
         )
         for (regex in navRegexes) {
             val rawDest = regex.find(text)?.groupValues?.getOrNull(1)?.trim()

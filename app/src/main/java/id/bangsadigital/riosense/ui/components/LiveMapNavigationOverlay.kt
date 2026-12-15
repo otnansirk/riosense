@@ -466,6 +466,10 @@ fun BoxScope.LiveMapSearchOverlay(
     isIdLang: Boolean,
     isRouting: Boolean,
     routeError: String?,
+    prefilledQuery: String? = null,
+    prefilledResults: List<NavSearchPlace> = emptyList(),
+    prefilledAvoidTolls: Boolean = false,
+    prefilledToken: Long = 0L,
     onStartFromPreview: (NavRoutePreview) -> Unit,
     onStartFromPlaceFallback: (NavSearchPlace, avoidTolls: Boolean) -> Unit,
     onDismiss: () -> Unit
@@ -521,8 +525,24 @@ fun BoxScope.LiveMapSearchOverlay(
         }
     }
 
-    LaunchedEffect(visible) {
-        if (visible) {
+    LaunchedEffect(visible, prefilledToken) {
+        if (visible && prefilledToken != 0L && prefilledResults.isNotEmpty()) {
+            searchJob?.cancel()
+            searchJob = null
+            val cleanPrefilled = prefilledQuery?.trim().orEmpty()
+            lastSearchedQuery = cleanPrefilled
+            query = prefilledQuery.orEmpty()
+            avoidTolls = prefilledAvoidTolls
+            results = prefilledResults
+            selectedPlace = prefilledResults.firstOrNull()
+            isSearching = false
+            searchHint = null
+            previewError = null
+            fitRouteMode = false
+            cameraFocusToken++
+            delay(80L)
+            keyboardController?.hide()
+        } else if (visible) {
             delay(80L)
             runCatching { focusRequester.requestFocus() }
         } else {

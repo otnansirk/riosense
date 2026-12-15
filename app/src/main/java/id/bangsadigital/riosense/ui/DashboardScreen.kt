@@ -249,6 +249,7 @@ fun RioSenseDashboardScreen(
     var backgroundPickerTarget by remember { mutableStateOf(BackgroundTarget.APPS) }
     var showSpotlightSearch by remember { mutableStateOf(false) }
     var showLiveMapSearch by remember { mutableStateOf(false) }
+    var prefilledLiveMapSearch by remember { mutableStateOf<VoiceDashboardNavigation.OpenLiveMapSearch?>(null) }
     var showVolumePopover by remember { mutableStateOf(false) }
     var showMediaPermissionGuide by remember { mutableStateOf(false) }
     var volumePopoverTouchMs by remember { mutableLongStateOf(0L) }
@@ -733,10 +734,27 @@ fun RioSenseDashboardScreen(
                     dismissQuickActionMenu()
                     showSpotlightSearch = false
                     showLiveMapSearch = false
+                    prefilledLiveMapSearch = null
                     showBackgroundPicker = false
                     showVolumePopover = false
                     showSimulatorDrawer = false
                     showControlsDrawer = false
+                    if (pagerState.currentPage != homePageIndex) {
+                        pagerState.animateScrollToPage(homePageIndex)
+                    }
+                }
+                is VoiceDashboardNavigation.OpenLiveMapSearch -> {
+                    showWidgetPicker = false
+                    isWidgetEditMode = false
+                    openFolderId = null
+                    dismissQuickActionMenu()
+                    showSpotlightSearch = false
+                    showBackgroundPicker = false
+                    showVolumePopover = false
+                    showSimulatorDrawer = false
+                    showControlsDrawer = false
+                    prefilledLiveMapSearch = voiceNavigation
+                    showLiveMapSearch = true
                     if (pagerState.currentPage != homePageIndex) {
                         pagerState.animateScrollToPage(homePageIndex)
                     }
@@ -773,7 +791,10 @@ fun RioSenseDashboardScreen(
                     }
                 }
                 showSpotlightSearch -> showSpotlightSearch = false
-                showLiveMapSearch -> showLiveMapSearch = false
+                showLiveMapSearch -> {
+                    showLiveMapSearch = false
+                    prefilledLiveMapSearch = null
+                }
                 showBackgroundPicker -> showBackgroundPicker = false
                 showSimulatorDrawer -> showSimulatorDrawer = false
                 showControlsDrawer -> showControlsDrawer = false
@@ -2018,7 +2039,10 @@ fun RioSenseDashboardScreen(
                                 isSimPlaying = simMapDrive.isPlaying,
                                 hasLocationPermission = hasLocationPermission,
                                 onRequestLocationPermission = onRequestPreciseLocationPermission,
-                                onOpenSearch = { showLiveMapSearch = true },
+                                onOpenSearch = {
+                                    prefilledLiveMapSearch = null
+                                    showLiveMapSearch = true
+                                },
                                 onStopNavigation = { LiveMapNavigationEngine.stopNavigation() },
                                 onToggleSimDrive = {
                                     if (simMapDrive.activePresetId == SimulatedMapDriveController.CUSTOM_ROUTE_ID) {
@@ -2486,6 +2510,10 @@ fun RioSenseDashboardScreen(
             isIdLang = isIdLang,
             isRouting = liveMapNavState.isLoading,
             routeError = liveMapNavState.errorMessage,
+            prefilledQuery = prefilledLiveMapSearch?.query,
+            prefilledResults = prefilledLiveMapSearch?.places.orEmpty(),
+            prefilledAvoidTolls = prefilledLiveMapSearch?.avoidTolls ?: false,
+            prefilledToken = prefilledLiveMapSearch?.token ?: 0L,
             onStartFromPreview = { preview ->
                 val result = LiveMapNavigationEngine.activatePreview(preview)
                 if (result.active && result.routePoints.size >= 2) {
@@ -2501,6 +2529,7 @@ fun RioSenseDashboardScreen(
                         }
                     }
                     showLiveMapSearch = false
+                    prefilledLiveMapSearch = null
                 }
             },
             onStartFromPlaceFallback = { place, avoidTolls ->
@@ -2525,10 +2554,14 @@ fun RioSenseDashboardScreen(
                             }
                         }
                         showLiveMapSearch = false
+                        prefilledLiveMapSearch = null
                     }
                 }
             },
-            onDismiss = { showLiveMapSearch = false }
+            onDismiss = {
+                showLiveMapSearch = false
+                prefilledLiveMapSearch = null
+            }
         )
 
         // Consistent single-line Obsidian floating notification card

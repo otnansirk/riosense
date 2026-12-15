@@ -59,6 +59,7 @@ import androidx.lifecycle.lifecycleScope
 import id.bangsadigital.riosense.audio.VoiceReminderEngine
 import id.bangsadigital.riosense.data.AppUpdateManager
 import id.bangsadigital.riosense.data.LiveMapNavigationEngine
+import id.bangsadigital.riosense.data.NavSearchPlace
 import id.bangsadigital.riosense.data.RioSenseCacheManager
 import id.bangsadigital.riosense.data.TripGpsTracker
 import id.bangsadigital.riosense.data.TripTrackingService
@@ -100,6 +101,12 @@ import kotlinx.coroutines.withContext
 sealed interface VoiceDashboardNavigation {
     data class OpenControls(val tab: ControlsTab?, val token: Long) : VoiceDashboardNavigation
     data class CloseMenus(val token: Long) : VoiceDashboardNavigation
+    data class OpenLiveMapSearch(
+        val query: String,
+        val places: List<NavSearchPlace>,
+        val avoidTolls: Boolean,
+        val token: Long
+    ) : VoiceDashboardNavigation
 }
 
 class MainActivity : ComponentActivity() {
@@ -1086,6 +1093,30 @@ class MainActivity : ComponentActivity() {
                         vehicleRepository.setMinimized(false)
                     }
                     voiceNavState = VoiceDashboardNavigation.CloseMenus(now)
+                    if (!RioSenseVisibility.isVisible.value) {
+                        val intent = Intent(this@MainActivity, MainActivity::class.java).apply {
+                            addFlags(
+                                Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or
+                                    Intent.FLAG_ACTIVITY_NEW_TASK or
+                                    Intent.FLAG_ACTIVITY_SINGLE_TOP
+                            )
+                        }
+                        runCatching { startActivity(intent) }
+                    }
+                },
+                onOpenLiveMapSearch = { query, places, avoidTolls ->
+                    if (ScreenBlackoutController.isScreenOff.value) {
+                        ScreenBlackoutController.turnOn()
+                    }
+                    if (vehicleRepository.telemetry.value.isMinimized) {
+                        vehicleRepository.setMinimized(false)
+                    }
+                    voiceNavState = VoiceDashboardNavigation.OpenLiveMapSearch(
+                        query = query,
+                        places = places,
+                        avoidTolls = avoidTolls,
+                        token = now
+                    )
                     if (!RioSenseVisibility.isVisible.value) {
                         val intent = Intent(this@MainActivity, MainActivity::class.java).apply {
                             addFlags(

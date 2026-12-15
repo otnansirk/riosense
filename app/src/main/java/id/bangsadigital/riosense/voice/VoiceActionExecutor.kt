@@ -12,6 +12,7 @@ import android.os.SystemClock
 import android.provider.MediaStore
 import android.view.KeyEvent
 import id.bangsadigital.riosense.data.LiveMapNavigationEngine
+import id.bangsadigital.riosense.data.NavSearchPlace
 import id.bangsadigital.riosense.data.SimRoutePoint
 import id.bangsadigital.riosense.data.SimulatedMapDriveController
 import id.bangsadigital.riosense.data.VehicleRepository
@@ -47,7 +48,8 @@ class VoiceActionExecutor(
         command: VoiceCommand,
         language: AppLanguage,
         onOpenControls: (ControlsTab?) -> Unit,
-        onCloseMenus: () -> Unit
+        onCloseMenus: () -> Unit,
+        onOpenLiveMapSearch: (query: String, places: List<NavSearchPlace>, avoidTolls: Boolean) -> Unit = { _, _, _ -> }
     ): VoiceFeedbackCard {
         val isId = language == AppLanguage.ID
         val telemetry = repository.telemetry.value
@@ -76,10 +78,47 @@ class VoiceActionExecutor(
                         telemetry.simulatorMode -> 110.3658
                         else -> 106.823214
                     }
-                    val nav = LiveMapNavigationEngine.searchAndStartNavigation(
+                    val rawPlaces = LiveMapNavigationEngine.searchPlaces(
+                        query = command.query,
+                        nearLat = originLat,
+                        nearLng = originLng,
+                        limit = 8
+                    )
+                    if (rawPlaces.isEmpty()) {
+                        return VoiceFeedbackCard(
+                            title = if (isId) "Navigasi Live Map" else "Live Map Navigation",
+                            subtitle = if (isId) {
+                                "Lokasi \"${command.query}\" tidak ditemukan."
+                            } else {
+                                "Location \"${command.query}\" not found."
+                            },
+                            isError = true
+                        )
+                    }
+                    val distinctPlaces = LiveMapNavigationEngine.filterDistinctPlaces(
+                        places = rawPlaces,
+                        minSeparationMeters = 350.0
+                    )
+                    val qLower = command.query.lowercase()
+                    val wantsNearest = qLower.contains("terdekat") ||
+                        qLower.contains("paling dekat") ||
+                        qLower.contains("nearest") ||
+                        qLower.contains("closest")
+                    if (distinctPlaces.size >= 2 && !wantsNearest) {
+                        onOpenLiveMapSearch(command.query, distinctPlaces, command.avoidTolls)
+                        return VoiceFeedbackCard(
+                            title = if (isId) "Pilih Tujuan" else "Choose Destination",
+                            subtitle = if (isId) {
+                                "Ditemukan ${distinctPlaces.size} lokasi untuk ${command.query}. Silakan pilih di layar."
+                            } else {
+                                "Found ${distinctPlaces.size} locations for ${command.query}. Please select on screen."
+                            }
+                        )
+                    }
+                    val nav = LiveMapNavigationEngine.startNavigationToPlace(
                         originLat = originLat,
                         originLng = originLng,
-                        query = command.query,
+                        place = distinctPlaces.first(),
                         waypoint = command.waypoint,
                         avoidTolls = command.avoidTolls,
                         isId = isId
