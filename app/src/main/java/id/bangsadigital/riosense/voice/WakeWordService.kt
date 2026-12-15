@@ -70,9 +70,9 @@ internal object VoiceDebugLog {
 }
 
 enum class WakeWordSensitivity(val keywordsScore: Float, val keywordsThreshold: Float) {
-    STRICT(keywordsScore = 1.8f, keywordsThreshold = 0.20f),
-    BALANCED(keywordsScore = 2.3f, keywordsThreshold = 0.11f),
-    SENSITIVE(keywordsScore = 2.6f, keywordsThreshold = 0.08f)
+    STRICT(keywordsScore = 1.6f, keywordsThreshold = 0.24f),
+    BALANCED(keywordsScore = 2.0f, keywordsThreshold = 0.16f),
+    SENSITIVE(keywordsScore = 2.35f, keywordsThreshold = 0.11f)
 }
 
 /**
@@ -367,6 +367,7 @@ class WakeWordService : Service() {
         var hpPrevX = 0f
         var hpPrevY = 0f
         var agcGain = 1.0f
+        var recentPeak = 0
 
         val shorts = ShortArray(CHUNK_SAMPLES)
         val floats = FloatArray(CHUNK_SAMPLES)
@@ -443,6 +444,7 @@ class WakeWordService : Service() {
                     hpPrevX = 0f
                     hpPrevY = 0f
                     agcGain = 1.0f
+                    recentPeak = 0
                 }
 
                 WakeWordSignals.setLiveStatus("listening")
@@ -490,10 +492,10 @@ class WakeWordService : Service() {
                 }
 
                 val rms = kotlin.math.sqrt(sumSq / read.coerceAtLeast(1)).toFloat()
-                val targetGain = if (rms < 0.0012f) {
+                val targetGain = if (rms < 0.006f) {
                     1.0f
                 } else {
-                    (0.16f / rms).coerceIn(0.85f, 4.5f)
+                    (0.14f / rms).coerceIn(0.85f, 3.2f)
                 }
                 val smooth = if (targetGain < agcGain) 0.45f else 0.18f
                 agcGain += (targetGain - agcGain) * smooth
@@ -507,6 +509,8 @@ class WakeWordService : Service() {
                         }.coerceIn(-0.98f, 0.98f)
                     }
                 }
+
+                recentPeak = maxOf(peak, (recentPeak * 0.90f).toInt())
 
                 val activeSpotter = spotter ?: continue
                 val activeStream = stream ?: continue
@@ -523,14 +527,28 @@ class WakeWordService : Service() {
                     val detectedKeyword = result.keyword.trim()
                     if (detectedKeyword.isNotEmpty()) {
                         activeSpotter.reset(activeStream)
+                        val minVoicePeak = when (activeSensitivity) {
+                            WakeWordSensitivity.STRICT -> 1800
+                            WakeWordSensitivity.BALANCED -> 1400
+                            WakeWordSensitivity.SENSITIVE -> 1000
+                        }
+                        if (recentPeak < minVoicePeak) {
+                            log(
+                                "SUPPRESSED quiet KWS keyword=\"$detectedKeyword\" " +
+                                    "tokens=\"${result.tokens.joinToString(" ")}\" " +
+                                    "sens=${activeSensitivity.name} peak=$peak recentPeak=$recentPeak"
+                            )
+                            break
+                        }
                         val hitMs = SystemClock.elapsedRealtime()
                         if (hitMs >= cooldownUntilMs) {
                             log(
                                 "DETECTED KWS keyword=\"$detectedKeyword\" " +
                                     "tokens=\"${result.tokens.joinToString(" ")}\" " +
-                                    "sens=${activeSensitivity.name} peak=$peak"
+                                    "sens=${activeSensitivity.name} peak=$peak recentPeak=$recentPeak"
                             )
                             cooldownUntilMs = hitMs + 2_500L
+                            recentPeak = 0
                             WakeWordSignals.pausedByRioSense = true
                             WakeWordSignals.setLiveStatus("paused:rioSenseVoice")
                             releaseRecorder(recorderSession)
