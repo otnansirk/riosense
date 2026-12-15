@@ -1,0 +1,108 @@
+name: Build & Release RioSense APK
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Existing tag name to build and release (e.g. v1.0.0-beta.16)'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build-and-release:
+    name: Build Release APK & Publish
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository (defer LFS for cache lookup)
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          lfs: false
+          ref: ${{ inputs.tag || github.ref }}
+
+      - name: Cache Git LFS objects
+        uses: actions/cache@v4
+        with:
+          path: .git/lfs/objects
+          key: lfs-${{ hashFiles('app/libs/*.aar', 'app/src/main/assets/**/*.onnx') }}
+          restore-keys: |
+            lfs-
+
+      - name: Pull Git LFS assets
+        run: |
+          git lfs install --local
+          git lfs pull
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Gradle 8.7
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+
+      - name: Restore consistent APK signing keystore
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          if [ -z "$ANDROID_KEYSTORE_BASE64" ]; then
+            echo "::error::Secret ANDROID_KEYSTORE_BASE64 is missing. Add it in GitHub Repo Settings -> Secrets -> Actions so OTA updates keep the same APK signature."
+            exit 1
+          fi
+          mkdir -p "$HOME/.android"
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$HOME/.android/debug.keystore"
+          chmod 600 "$HOME/.android/debug.keystore"
+
+      - name: Build R8 Release APK
+        run: |
+          gradle assembleRelease --no-daemon -Dorg.gradle.jvmargs="-Xmx3072m -XX:MaxMetaspaceSize=768m"
+          mkdir -p output
+          cp app/build/outputs/apk/release/app-release.apk output/RioSense-release.apk
+          ls -lh output/RioSense-release.apk
+
+      - name: Publish English GitHub Release with APK
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG_INPUT: ${{ inputs.tag }}
+        run: |
+          TAG_NAME="${TAG_INPUT:-${GITHUB_REF_NAME}}"
+          if [ -z "$TAG_NAME" ]; then
+            echo "::error::Could not determine tag name for release."
+            exit 1
+          fi
+
+          PRERELEASE_FLAG=""
+          if echo "$TAG_NAME" | grep -qiE '(beta|alpha|rc|debug)'; then
+            PRERELEASE_FLAG="--prerelease"
+          fi
+
+          if gh release view "$TAG_NAME" >/dev/null 2>&1; then
+            echo "Release $TAG_NAME already exists; uploading updated RioSense-release.apk..."
+            gh release upload "$TAG_NAME" output/RioSense-release.apk --clobber
+          else
+            printf '%s\n' \
+              "Automated release build for \`${TAG_NAME}\` (**RioSense-release.apk**)." \
+              "" \
+              "**How to Update:**" \
+              "- Inside RioSense on your Head Unit or phone: open **Settings -> System & Diagnostics -> About & Updates -> Check -> Download & Install**." \
+              "- Or download **\`RioSense-release.apk\`** directly below." > /tmp/release_notes.md
+            gh release create "$TAG_NAME" output/RioSense-release.apk \
+              --title "RioSense ${TAG_NAME}" \
+              --notes-file /tmp/release_notes.md \
+              --generate-notes \
+              $PRERELEASE_FLAG
+          fi

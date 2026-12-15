@@ -1,17 +1,18 @@
 # RioSense GitHub Release vs Tagging Workflow
 
-Follow this distinction strictly whenever the user asks to tag or release RioSense:
+Follow this workflow whenever the user asks to tag or release RioSense:
 
-1. **When the user asks for a "release" (or "publish / upload release / biar bisa didownload dari updater"):**
-   - Never stop at `git tag` + `git push`.
-   - Complete the entire flow:
-     1. Bump `versionCode` and `versionName` in `app/build.gradle.kts`.
-     2. Build `./build-apk.sh release` (R8 minified APK at `output/RioSense-release.apk`) and smoke-test on connected device if available.
-     3. Commit app changes, create the annotated/lightweight git tag `v<versionName>`, and push branch + tag to `origin`.
-     4. **Immediately create the GitHub Release via GitHub Releases REST API** (using `git credential fill` + `curl` streaming upload, even when `gh` CLI is not installed — see `scratch/create_release.py`) and **attach `output/RioSense-release.apk`** with the exact asset filename `RioSense-release.apk` required by `AppUpdateManager.kt` (`releases.atom`).
+1. **Automated Release via GitHub Actions (Primary):**
+   - `.github/workflows/release.yml` automatically triggers on every `v*` tag push (`git push origin v<versionName>`).
+   - It restores the consistent signing keystore (`ANDROID_KEYSTORE_BASE64` repo secret so OTA updates never fail signature checks), builds `output/RioSense-release.apk` with R8, creates the GitHub Release in English, and attaches `RioSense-release.apk`.
+   - Before pushing a release tag: bump `versionCode` and `versionName` in `app/build.gradle.kts`, commit (English message), push the branch, then create & push the `v<versionName>` tag.
 
-2. **When the user explicitly asks only for "tag / tagging":**
-   - Only create and push the git tag to `origin` without creating a GitHub Release or uploading the APK binary.
+2. **Local Build / Curated Release Fallback:**
+   - Only build locally (`./build-apk.sh release`) or use the GitHub Releases API script (`scratch/create_release.py`) when the user specifically asks for an immediate local release, smoke test, or custom curated release notes without waiting for CI.
+   - Ensure the uploaded asset filename is always exactly `RioSense-release.apk` so `AppUpdateManager.kt` (`releases.atom`) detects and downloads updates properly inside Head Unit Settings.
 
-3. **English Only for All Releases:**
+3. **Tag-Only Requests:**
+   - Only if `.github/workflows/release.yml` is intentionally bypassed or the user asks for an internal non-`v*` tag, do not create a GitHub Release or upload an APK.
+
+4. **English Only for All Releases:**
    - Always write GitHub Release titles, release descriptions/notes, and release bump commit messages strictly in clean, concise **English** (never Indonesian) so the repository and GitHub Releases stay clean and consistent.
