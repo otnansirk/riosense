@@ -1816,6 +1816,11 @@ private fun ExpandedIsland(
             }
             IslandControl(onClick = onNext, size = 40.dp) { SkipGlyph(forward = true) }
         }
+
+        ObsidianVolumeSlider(
+            onInteract = onInteract,
+            modifier = Modifier.fillMaxWidth()
+        )
     }
 }
 

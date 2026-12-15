@@ -167,6 +167,8 @@ import id.bangsadigital.riosense.ui.components.AppSpotlightSearchOverlay
 import id.bangsadigital.riosense.ui.components.AppTourOverlay
 import id.bangsadigital.riosense.ui.components.DynamicIsland
 import id.bangsadigital.riosense.ui.components.ObsidianTextAction
+import id.bangsadigital.riosense.ui.components.ObsidianToggle
+import id.bangsadigital.riosense.ui.components.ObsidianVolumeSlider
 import id.bangsadigital.riosense.ui.components.OdometerSetupCard
 import id.bangsadigital.riosense.ui.components.AppTourRegistry
 import id.bangsadigital.riosense.ui.components.AppTourStep
@@ -240,9 +242,16 @@ fun RioSenseDashboardScreen(
     var backgroundPickerTarget by remember { mutableStateOf(BackgroundTarget.APPS) }
     var showSpotlightSearch by remember { mutableStateOf(false) }
     var showLiveMapSearch by remember { mutableStateOf(false) }
+    var showVolumePopover by remember { mutableStateOf(false) }
+    var volumePopoverTouchMs by remember { mutableLongStateOf(0L) }
     var controlsInitialTab by remember { mutableStateOf<ControlsTab?>(null) }
     var autoEditOdometerTrigger by remember { mutableLongStateOf(0L) }
     var pendingEnableTripAfterLocation by remember { mutableStateOf(false) }
+    LaunchedEffect(showVolumePopover, volumePopoverTouchMs) {
+        if (!showVolumePopover) return@LaunchedEffect
+        delay(4_500L)
+        showVolumePopover = false
+    }
     LaunchedEffect(hasPreciseLocationPermission) {
         if (hasPreciseLocationPermission && pendingEnableTripAfterLocation) {
             pendingEnableTripAfterLocation = false
@@ -1925,12 +1934,22 @@ fun RioSenseDashboardScreen(
                                             repository.setTripRecordingEnabled(!telemetry.tripRecordingEnabled)
                                         }
                                     },
-                                    onToggleMute = { repository.toggleAudioMute() },
+                                    onToggleMute = {
+                                        showSimulatorDrawer = false
+                                        showControlsDrawer = false
+                                        val opening = !showVolumePopover
+                                        showVolumePopover = opening
+                                        if (opening) {
+                                            volumePopoverTouchMs = SystemClock.elapsedRealtime()
+                                        }
+                                    },
                                     onOpenSimulator = {
+                                        showVolumePopover = false
                                         showControlsDrawer = false
                                         showSimulatorDrawer = !showSimulatorDrawer
                                     },
                                     onOpenControls = {
+                                        showVolumePopover = false
                                         showSimulatorDrawer = false
                                         controlsInitialTab = null
                                         showControlsDrawer = !showControlsDrawer
@@ -2529,6 +2548,69 @@ fun RioSenseDashboardScreen(
                 .align(Alignment.TopCenter)
                 .padding(top = 8.dp + dockInsetTop)
         )
+
+        if (showVolumePopover) {
+            val isIdVol = LocalAppLanguage.current == AppLanguage.ID
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null
+                    ) { showVolumePopover = false }
+            ) {
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(top = 46.dp + dockInsetTop, end = 14.dp + dockInsetEnd)
+                        .width(280.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(ObsidianColors.ObsidianPanel)
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null
+                        ) { volumePopoverTouchMs = SystemClock.elapsedRealtime() }
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        text = if (isIdVol) "Volume Media" else "Media Volume",
+                        color = ObsidianColors.MutedSilver,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                    ObsidianVolumeSlider(
+                        onInteract = { volumePopoverTouchMs = SystemClock.elapsedRealtime() },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(1.dp)
+                            .background(ObsidianColors.ObsidianHairline)
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = if (isIdVol) "Suara Alarm" else "Alarm Chime",
+                            color = ObsidianColors.PureSilver,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                        ObsidianToggle(
+                            checked = !telemetry.audioAlarmMuted,
+                            onCheckedChange = {
+                                volumePopoverTouchMs = SystemClock.elapsedRealtime()
+                                repository.toggleAudioMute()
+                            }
+                        )
+                    }
+                }
+            }
+        }
 
         // 3d. SMART AUTO-ORGANIZE: confirmation + undo toast
         if (showAutoOrganizeConfirm) {

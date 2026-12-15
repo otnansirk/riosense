@@ -79,6 +79,7 @@ import id.bangsadigital.riosense.launcher.IconPackInfo
 import id.bangsadigital.riosense.launcher.IconPackManager
 import id.bangsadigital.riosense.launcher.IconStyle
 import id.bangsadigital.riosense.launcher.IconStyler
+import id.bangsadigital.riosense.launcher.InstalledAppsRepository
 import id.bangsadigital.riosense.model.AppIconSize
 import id.bangsadigital.riosense.model.DockDisplayMode
 import id.bangsadigital.riosense.model.DockPosition
@@ -509,6 +510,7 @@ private fun GeneralSettingsPane(
     onReplayAppTour: () -> Unit
 ) {
     val s = appStrings()
+    val context = LocalContext.current
     val isIdLang = currentLanguage == AppLanguage.ID
     val isDefaultHome = rememberIsDefaultLauncher()
 
@@ -542,6 +544,15 @@ private fun GeneralSettingsPane(
                     text = if (isDefaultHome) s.defaultLauncherChange else s.defaultLauncherAction,
                     color = permissionActionColor(isDefaultHome),
                     onClick = onOpenHomeLauncherSettings
+                )
+            }
+            SettingsHairlineDivider()
+            SettingsRowShell(
+                label = if (isIdLang) "Pengaturan Head Unit" else "Head Unit Settings"
+            ) {
+                ObsidianTextAction(
+                    text = if (isIdLang) "Buka" else "Open",
+                    onClick = { InstalledAppsRepository.openHeadUnitSettings(context) }
                 )
             }
             SettingsHairlineDivider()

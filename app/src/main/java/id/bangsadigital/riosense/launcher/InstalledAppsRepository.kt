@@ -250,6 +250,15 @@ object InstalledAppsRepository {
         }
     }
 
+    fun openHeadUnitSettings(context: Context) {
+        runCatching {
+            val intent = Intent(Settings.ACTION_SETTINGS).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+        }
+    }
+
     fun openOverlayPermissionSettings(context: Context) {
         val intent = Intent(
             Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
