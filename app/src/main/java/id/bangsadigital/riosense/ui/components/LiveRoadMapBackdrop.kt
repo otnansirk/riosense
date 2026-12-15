@@ -111,8 +111,8 @@ private fun createPoiPinBitmap(category: MapPoiCategory): Bitmap {
     val cx = size * 0.5f
     val cy = size * 0.5f
     val radius = size * 0.41f
-    val steelRimColor = AndroidColor.parseColor("#5C6578")
-    val glyphSilverColor = AndroidColor.parseColor("#D8DEE9")
+    val steelRimColor = AndroidColor.parseColor("#8B97AD")
+    val glyphSilverColor = AndroidColor.parseColor("#EEF2F8")
 
     // Soft outer drop halo
     val haloPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -123,7 +123,7 @@ private fun createPoiPinBitmap(category: MapPoiCategory): Bitmap {
 
     // Obsidian circular fill
     val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = AndroidColor.argb(235, 13, 16, 23)
+        color = AndroidColor.argb(244, 15, 19, 27)
         style = Paint.Style.FILL
     }
     canvas.drawCircle(cx, cy, radius, bgPaint)
@@ -132,7 +132,7 @@ private fun createPoiPinBitmap(category: MapPoiCategory): Bitmap {
     val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = steelRimColor
         style = Paint.Style.STROKE
-        strokeWidth = 1.8f
+        strokeWidth = 2.2f
     }
     canvas.drawCircle(cx, cy, radius - 1.0f, borderPaint)
 
@@ -140,7 +140,7 @@ private fun createPoiPinBitmap(category: MapPoiCategory): Bitmap {
     val glyphPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = glyphSilverColor
         style = Paint.Style.STROKE
-        strokeWidth = 2.4f
+        strokeWidth = 2.6f
         strokeCap = Paint.Cap.ROUND
         strokeJoin = Paint.Join.ROUND
     }
@@ -740,14 +740,14 @@ fun LiveRoadMapBackdrop(
                     style.addLayer(
                         SymbolLayer(POI_LAYER_ID, POI_SOURCE_ID).withProperties(
                             PropertyFactory.iconImage(Expression.get("icon")),
-                            PropertyFactory.iconSize(0.68f),
+                            PropertyFactory.iconSize(0.78f),
                             PropertyFactory.iconAllowOverlap(true),
                             PropertyFactory.iconIgnorePlacement(false),
                             PropertyFactory.iconPitchAlignment(Property.ICON_PITCH_ALIGNMENT_VIEWPORT),
                             PropertyFactory.textField(Expression.get("label")),
                             PropertyFactory.textFont(arrayOf("Noto Sans Regular")),
-                            PropertyFactory.textSize(9.5f),
-                            PropertyFactory.textColor("#CBD5E1"),
+                            PropertyFactory.textSize(10.0f),
+                            PropertyFactory.textColor("#E2E8F0"),
                             PropertyFactory.textHaloColor("#06070A"),
                             PropertyFactory.textHaloWidth(1.4f),
                             PropertyFactory.textOffset(arrayOf(0f, 1.55f)),
@@ -873,6 +873,8 @@ fun LiveRoadMapBackdrop(
     val latestLat by rememberUpdatedState(effectiveLat)
     val latestLng by rememberUpdatedState(effectiveLng)
     val latestBearing by rememberUpdatedState(effectiveBearing)
+    val latestNavActive by rememberUpdatedState(navState.active)
+    val latestRemainingPoints by rememberUpdatedState(navState.remainingPoints)
     LaunchedEffect(mapLibreRef, styleReady, isPageVisible, enabledPoiCategories) {
         val map = mapLibreRef ?: return@LaunchedEffect
         if (!styleReady) return@LaunchedEffect
@@ -910,7 +912,8 @@ fun LiveRoadMapBackdrop(
                     pois = pois,
                     carLat = latestLat,
                     carLng = latestLng,
-                    carBearingDeg = latestBearing
+                    carBearingDeg = latestBearing,
+                    routeAheadPoints = if (latestNavActive) latestRemainingPoints else emptyList()
                 )
             }
             delay(450L)

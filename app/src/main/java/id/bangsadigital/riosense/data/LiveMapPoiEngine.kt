@@ -8,6 +8,7 @@ import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
+import kotlin.math.hypot
 import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.math.sqrt
@@ -149,7 +150,8 @@ object LiveMapPoiEngine {
         pois: List<MapPoi>,
         carLat: Double,
         carLng: Double,
-        carBearingDeg: Float
+        carBearingDeg: Float,
+        routeAheadPoints: List<NavLatLng> = emptyList()
     ): AheadPoiSlots {
         if (pois.isEmpty()) return AheadPoiSlots()
 
@@ -157,38 +159,111 @@ object LiveMapPoiEngine {
         val rightCandidates = ArrayList<AheadPoiAlert>()
         val aheadCandidates = ArrayList<AheadPoiAlert>()
 
+        val useRouteCorridor = routeAheadPoints.size >= 2
+        val mPerDegLat = 111_320.0
+        val mPerDegLng = (111_320.0 * cos(Math.toRadians(carLat))).coerceAtLeast(1_000.0)
+
+        // Precompute local metric polyline vertices & cumulative distances up to ~560 m ahead
+        val routeX = if (useRouteCorridor) DoubleArray(routeAheadPoints.size) else null
+        val routeY = if (useRouteCorridor) DoubleArray(routeAheadPoints.size) else null
+        val routeCumM = if (useRouteCorridor) DoubleArray(routeAheadPoints.size) else null
+        var routeCount = 0
+        if (useRouteCorridor && routeX != null && routeY != null && routeCumM != null) {
+            for (i in routeAheadPoints.indices) {
+                val pt = routeAheadPoints[i]
+                val x = (pt.lng - carLng) * mPerDegLng
+                val y = (pt.lat - carLat) * mPerDegLat
+                routeX[routeCount] = x
+                routeY[routeCount] = y
+                val cum = if (routeCount == 0) {
+                    0.0
+                } else {
+                    routeCumM[routeCount - 1] + hypot(x - routeX[routeCount - 1], y - routeY[routeCount - 1])
+                }
+                routeCumM[routeCount] = cum
+                routeCount++
+                if (cum > 560.0) break
+            }
+        }
+
         for (poi in pois) {
-            val distM = distanceMeters(carLat, carLng, poi.lat, poi.lng)
-            if (distM < 35.0) continue
-
-            val poiBearing = bearingDegrees(carLat, carLng, poi.lat, poi.lng)
-            val relDeg = ((poiBearing - carBearingDeg + 540.0) % 360.0) - 180.0
-            if (abs(relDeg) > 50.0) continue
-
-            val relRad = Math.toRadians(relDeg)
-            val forwardM = distM * cos(relRad)
-            val lateralM = distM * sin(relRad)
-
             val maxForwardM = if (poi.category == MapPoiCategory.FUEL || poi.category == MapPoiCategory.REST_AREA) {
-                650.0
+                500.0
             } else {
-                480.0
+                340.0
             }
             val maxLateralM = if (poi.category == MapPoiCategory.FUEL || poi.category == MapPoiCategory.REST_AREA) {
-                95.0
+                48.0
             } else {
-                65.0
+                32.0
             }
 
-            if (forwardM < 35.0 || forwardM > maxForwardM || abs(lateralM) > maxLateralM) continue
+            val rawMeters: Int
+            val side: PoiRoadSide
 
-            val side = when {
-                lateralM <= -8.0 -> PoiRoadSide.LEFT
-                lateralM >= 8.0 -> PoiRoadSide.RIGHT
-                else -> PoiRoadSide.AHEAD
+            if (useRouteCorridor && routeCount >= 2 && routeX != null && routeY != null && routeCumM != null) {
+                val quickDistM = distanceMeters(carLat, carLng, poi.lat, poi.lng)
+                if (quickDistM > 600.0) continue
+
+                val px = (poi.lng - carLng) * mPerDegLng
+                val py = (poi.lat - carLat) * mPerDegLat
+
+                var bestLatDistM = Double.POSITIVE_INFINITY
+                var bestRouteDistM = 0.0
+                var bestSignedLatM = 0.0
+
+                for (i in 0 until routeCount - 1) {
+                    val ax = routeX[i]
+                    val ay = routeY[i]
+                    val bx = routeX[i + 1]
+                    val by = routeY[i + 1]
+                    val dx = bx - ax
+                    val dy = by - ay
+                    val segLenSq = dx * dx + dy * dy
+                    if (segLenSq <= 1e-6) continue
+
+                    val t = (((px - ax) * dx + (py - ay) * dy) / segLenSq).coerceIn(0.0, 1.0)
+                    val cx = ax + t * dx
+                    val cy = ay + t * dy
+                    val latDist = hypot(px - cx, py - cy)
+                    if (latDist < bestLatDistM) {
+                        val segLen = sqrt(segLenSq)
+                        bestLatDistM = latDist
+                        bestRouteDistM = routeCumM[i] + t * segLen
+                        bestSignedLatM = -((dx * (py - cy) - dy * (px - cx)) / segLen)
+                    }
+                }
+
+                if (bestRouteDistM < 25.0 || bestRouteDistM > maxForwardM || bestLatDistM > maxLateralM) continue
+
+                rawMeters = bestRouteDistM.roundToInt()
+                side = when {
+                    bestSignedLatM <= -6.0 -> PoiRoadSide.LEFT
+                    bestSignedLatM >= 6.0 -> PoiRoadSide.RIGHT
+                    else -> PoiRoadSide.AHEAD
+                }
+            } else {
+                val distM = distanceMeters(carLat, carLng, poi.lat, poi.lng)
+                if (distM < 25.0) continue
+
+                val poiBearing = bearingDegrees(carLat, carLng, poi.lat, poi.lng)
+                val relDeg = ((poiBearing - carBearingDeg + 540.0) % 360.0) - 180.0
+                if (abs(relDeg) > 38.0) continue
+
+                val relRad = Math.toRadians(relDeg)
+                val forwardM = distM * cos(relRad)
+                val lateralM = distM * sin(relRad)
+
+                if (forwardM < 25.0 || forwardM > maxForwardM || abs(lateralM) > maxLateralM) continue
+
+                rawMeters = distM.roundToInt()
+                side = when {
+                    lateralM <= -6.0 -> PoiRoadSide.LEFT
+                    lateralM >= 6.0 -> PoiRoadSide.RIGHT
+                    else -> PoiRoadSide.AHEAD
+                }
             }
 
-            val rawMeters = distM.roundToInt()
             val rounded = smoothRoundMeters(rawMeters)
             val alert = AheadPoiAlert(
                 poi = poi,
@@ -322,7 +397,7 @@ object LiveMapPoiEngine {
     }
 
     private fun smoothRoundMeters(meters: Int): Int = when {
-        meters < 100 -> ((meters + 5) / 10 * 10).coerceAtLeast(40)
+        meters < 100 -> ((meters + 5) / 10 * 10).coerceAtLeast(30)
         meters < 300 -> (meters + 10) / 20 * 20
         else -> (meters + 25) / 50 * 50
     }
