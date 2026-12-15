@@ -23,8 +23,7 @@ enum class SystemPermissionGuide {
     MIC_BLOCKED,
     MEDIA_ACCESS,
     OVERLAY,
-    USAGE_ACCESS,
-    DEFAULT_LAUNCHER
+    USAGE_ACCESS
 }
 
 @Composable
@@ -102,19 +101,6 @@ fun PermissionGuideDialog(
                 "1. Cari dan ketuk RioSense di daftar\n2. Nyalakan Izinkan akses penggunaan"
             } else {
                 "1. Find and tap RioSense in the list\n2. Turn on Permit usage access"
-            }
-        }
-        SystemPermissionGuide.DEFAULT_LAUNCHER -> {
-            title = if (isIdLang) "Jadikan Launcher Utama" else "Set Default Home Launcher"
-            reason = if (isIdLang) {
-                "Agar tombol Home di Head Unit selalu kembali ke dashboard RioSense."
-            } else {
-                "So pressing the Head Unit Home button always returns to RioSense."
-            }
-            steps = if (isIdLang) {
-                "1. Pilih Aplikasi Layar Utama (Home app)\n2. Pilih RioSense"
-            } else {
-                "1. Select Home app\n2. Choose RioSense"
             }
         }
     }

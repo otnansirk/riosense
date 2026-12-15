@@ -483,7 +483,7 @@ internal fun IPadSettingsContainer(
                                 tripRecordingEnabled = telemetry.tripRecordingEnabled,
                                 hasLocationPermission = hasLocationPermission,
                                 onTripRecordingEnabledChange = onTripRecordingEnabledChange,
-                                onShowPermissionGuide = { pendingGuide = it },
+                                onOpenHomeLauncherSettings = onOpenHomeLauncherSettings,
                                 onReplayAppTour = onReplayAppTour
                             )
                             selectedCategory == SettingsCategory.DISPLAY -> DisplaySettingsPane(
@@ -547,6 +547,7 @@ internal fun IPadSettingsContainer(
                                 isDefaultHome = isDefaultHome,
                                 onRequestLocationPermission = onRequestLocationPermission,
                                 onRequestMicPermission = onRequestMicPermission,
+                                onOpenHomeLauncherSettings = onOpenHomeLauncherSettings,
                                 onShowPermissionGuide = { pendingGuide = it }
                             )
                             selectedCategory == SettingsCategory.SYSTEM_DIAGNOSTICS -> SystemDiagnosticsPane(
@@ -580,8 +581,6 @@ internal fun IPadSettingsContainer(
                         onRequestOverlayPermission()
                     SystemPermissionGuide.USAGE_ACCESS ->
                         ForegroundAppTracker.openUsageAccessSettings(context)
-                    SystemPermissionGuide.DEFAULT_LAUNCHER ->
-                        onOpenHomeLauncherSettings()
                     SystemPermissionGuide.LOCATION_BLOCKED,
                     SystemPermissionGuide.MIC_BLOCKED -> {
                         runCatching {
@@ -610,7 +609,7 @@ private fun GeneralSettingsPane(
     tripRecordingEnabled: Boolean,
     hasLocationPermission: Boolean,
     onTripRecordingEnabledChange: (Boolean) -> Unit,
-    onShowPermissionGuide: (SystemPermissionGuide) -> Unit,
+    onOpenHomeLauncherSettings: () -> Unit,
     onReplayAppTour: () -> Unit
 ) {
     val s = appStrings()
@@ -646,7 +645,7 @@ private fun GeneralSettingsPane(
                 ObsidianTextAction(
                     text = if (isDefaultHome) s.defaultLauncherChange else s.defaultLauncherAction,
                     color = permissionActionColor(isDefaultHome),
-                    onClick = { onShowPermissionGuide(SystemPermissionGuide.DEFAULT_LAUNCHER) }
+                    onClick = onOpenHomeLauncherSettings
                 )
             }
             SettingsHairlineDivider()
@@ -1693,6 +1692,21 @@ private fun SystemDiagnosticsPane(
                     }
                 }
             }
+            SettingsHairlineDivider()
+            SettingsNavRow(
+                label = "App Info",
+                valueText = "",
+                onClick = {
+                    runCatching {
+                        context.startActivity(
+                            Intent(
+                                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                Uri.parse("package:${context.packageName}")
+                            ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        )
+                    }
+                }
+            )
         }
     }
 
@@ -1883,10 +1897,10 @@ private fun PermissionsSettingsPane(
     isDefaultHome: Boolean,
     onRequestLocationPermission: () -> Unit,
     onRequestMicPermission: () -> Unit,
+    onOpenHomeLauncherSettings: () -> Unit,
     onShowPermissionGuide: (SystemPermissionGuide) -> Unit
 ) {
     val s = appStrings()
-    val context = LocalContext.current
 
     fun actionText(granted: Boolean): String =
         if (granted) s.defaultLauncherChange else s.overlayPermissionAction
@@ -1978,28 +1992,8 @@ private fun PermissionsSettingsPane(
                 },
                 granted = isDefaultHome,
                 actionLabel = if (isDefaultHome) s.defaultLauncherChange else s.defaultLauncherAction,
-                onClick = { onShowPermissionGuide(SystemPermissionGuide.DEFAULT_LAUNCHER) }
+                onClick = onOpenHomeLauncherSettings
             )
-        }
-    }
-
-    SettingsSectionGroup(title = if (isIdLang) "INFO APLIKASI" else "APP INFO") {
-        SettingsInsetCard {
-            SettingsRowShell(label = if (isIdLang) "Info Aplikasi Android" else "Android App Info") {
-                ObsidianTextAction(
-                    text = if (isIdLang) "Buka" else "Open",
-                    onClick = {
-                        runCatching {
-                            context.startActivity(
-                                Intent(
-                                    Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                                    Uri.parse("package:${context.packageName}")
-                                ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                            )
-                        }
-                    }
-                )
-            }
         }
     }
 }
