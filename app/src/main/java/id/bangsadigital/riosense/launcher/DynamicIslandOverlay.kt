@@ -71,7 +71,7 @@ class DynamicIslandOverlay(
             setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnDetachedFromWindow)
             setContent {
                 val rioSenseVisible by RioSenseVisibility.isVisible.collectAsState()
-                val projectionActive by ExternalProjectionGuard.active.collectAsState()
+                val suppressOverlays by ExternalProjectionGuard.suppressOverlays.collectAsState()
                 val language by IslandSignals.language.collectAsState()
                 val scaledDensity = rememberHeadUnitScaledDensity()
                 CompositionLocalProvider(
@@ -81,7 +81,7 @@ class DynamicIslandOverlay(
                     RioSenseObsidianTheme {
                         // Padding gives the island shadow room inside the window
                         DynamicIsland(
-                            enabled = !rioSenseVisible && !projectionActive,
+                            enabled = !rioSenseVisible && !suppressOverlays,
                             reserveExpandedSpace = true,
                             showServiceReminders = false, // not urgent: never on top of Maps / Spotify
                             onOpenRioSense = { openRioSenseHome() },

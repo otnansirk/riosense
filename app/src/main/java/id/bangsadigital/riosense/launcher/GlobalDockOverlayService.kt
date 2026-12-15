@@ -41,9 +41,13 @@ import android.widget.ScrollView
 import androidx.core.content.ContextCompat
 import id.bangsadigital.riosense.MainActivity
 import id.bangsadigital.riosense.R
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import id.bangsadigital.riosense.data.RioSensePreferences
 import id.bangsadigital.riosense.model.DockDisplayMode
 import id.bangsadigital.riosense.model.DockPosition
@@ -145,8 +149,8 @@ class GlobalDockOverlayService : Service() {
             }
         }
         projectionGuardJob = serviceScope.launch {
-            ExternalProjectionGuard.active.collect { projectionActive ->
-                if (projectionActive) {
+            ExternalProjectionGuard.suppressOverlays.collect { suppressed ->
+                if (suppressed) {
                     ScreenBlackoutController.turnOn()
                     screenBlackoutOverlay?.detach()
                     clearAllOverlays()
@@ -159,6 +163,23 @@ class GlobalDockOverlayService : Service() {
                 }
             }
         }
+        foregroundGuardJob = serviceScope.launch {
+            while (isActive) {
+                val fg = if (!RioSenseVisibility.isVisible.value &&
+                    ForegroundAppTracker.hasUsageAccess(this@GlobalDockOverlayService)
+                ) {
+                    withContext(Dispatchers.IO) {
+                        ForegroundAppTracker.currentForegroundPackage(this@GlobalDockOverlayService)
+                    }
+                } else {
+                    null
+                }
+                if (fg != null) {
+                    ExternalProjectionGuard.syncFromForeground(fg)
+                }
+                delay(if (RioSenseVisibility.isVisible.value) 1_200L else 900L)
+            }
+        }
         blackoutJob = serviceScope.launch {
             ScreenBlackoutController.isScreenOff.collect { off ->
                 if (off) {
@@ -168,7 +189,7 @@ class GlobalDockOverlayService : Service() {
                     screenBlackoutOverlay?.attach()
                 } else {
                     screenBlackoutOverlay?.detach()
-                    if (!ExternalProjectionGuard.active.value) {
+                    if (!ExternalProjectionGuard.suppressOverlays.value) {
                         rebuildOverlays()
                         dynamicIsland?.attach(islandTopOffsetPx())
                         syncFloatingMicOverlay()
@@ -191,10 +212,11 @@ class GlobalDockOverlayService : Service() {
     private var iconStyleJob: kotlinx.coroutines.Job? = null
     private var floatingMicJob: kotlinx.coroutines.Job? = null
     private var projectionGuardJob: kotlinx.coroutines.Job? = null
+    private var foregroundGuardJob: kotlinx.coroutines.Job? = null
     private var blackoutJob: kotlinx.coroutines.Job? = null
 
     private fun syncFloatingMicOverlay() {
-        val shouldShow = !ExternalProjectionGuard.active.value &&
+        val shouldShow = !ExternalProjectionGuard.suppressOverlays.value &&
             !ScreenBlackoutController.isScreenOff.value &&
             IslandSignals.voiceButtonStyle.value == VoiceButtonStyle.FLOATING &&
             Settings.canDrawOverlays(this)
@@ -256,11 +278,11 @@ class GlobalDockOverlayService : Service() {
             if (!unchanged) rebuildOverlays()
         }
 
-        if (ExternalProjectionGuard.active.value || ScreenBlackoutController.isScreenOff.value) {
+        if (ExternalProjectionGuard.suppressOverlays.value || ScreenBlackoutController.isScreenOff.value) {
             clearAllOverlays()
             dynamicIsland?.detach()
             floatingMicOverlay?.detach()
-            if (ScreenBlackoutController.isScreenOff.value && !ExternalProjectionGuard.active.value) {
+            if (ScreenBlackoutController.isScreenOff.value && !ExternalProjectionGuard.suppressOverlays.value) {
                 screenBlackoutOverlay?.attach()
             }
             return START_STICKY
@@ -287,6 +309,8 @@ class GlobalDockOverlayService : Service() {
         floatingMicJob = null
         projectionGuardJob?.cancel()
         projectionGuardJob = null
+        foregroundGuardJob?.cancel()
+        foregroundGuardJob = null
         blackoutJob?.cancel()
         blackoutJob = null
         screenBlackoutOverlay?.detach()
@@ -379,7 +403,7 @@ class GlobalDockOverlayService : Service() {
         clearAllOverlays()
         builtForSettings = currentSettings
 
-        if (ExternalProjectionGuard.active.value ||
+        if (ExternalProjectionGuard.suppressOverlays.value ||
             ScreenBlackoutController.isScreenOff.value ||
             !currentSettings.dockEnabled ||
             !Settings.canDrawOverlays(this)

@@ -5,8 +5,9 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 /**
- * Tracks when an external phone projection app (ZLink, CarLink, TLink, AutoKit, etc.) is active
- * so RioSense immediately pauses background mic holding and detaches WindowManager overlays.
+ * Tracks when an external phone projection app (ZLink, CarLink, TLink, AutoKit, etc.)
+ * or a Head Unit Reverse / 360° camera activity is active in the foreground so RioSense
+ * pauses background mic holding (during projection) and hides WindowManager overlays.
  */
 object ExternalProjectionGuard {
     private val projectionKeywords = listOf(
@@ -28,25 +29,61 @@ object ExternalProjectionGuard {
         "mirrorlink"
     )
 
+    private val cameraKeywords = listOf(
+        "backcar",
+        "reverse",
+        "camera360",
+        "360cam",
+        "360camera",
+        "avm",
+        "carcamera",
+        "panoramic",
+        "surroundview",
+        "com.syu.av"
+    )
+
     private val _active = MutableStateFlow(false)
     val active: StateFlow<Boolean> = _active.asStateFlow()
+
+    private val _cameraActive = MutableStateFlow(false)
+    val cameraActive: StateFlow<Boolean> = _cameraActive.asStateFlow()
+
+    private val _suppressOverlays = MutableStateFlow(false)
+    val suppressOverlays: StateFlow<Boolean> = _suppressOverlays.asStateFlow()
 
     fun isProjectionApp(packageNameOrKey: String?): Boolean {
         val lower = packageNameOrKey?.lowercase() ?: return false
         return projectionKeywords.any { lower.contains(it) }
     }
 
+    fun isCameraOrReverseApp(packageNameOrKey: String?): Boolean {
+        val lower = packageNameOrKey?.lowercase() ?: return false
+        return cameraKeywords.any { lower.contains(it) }
+    }
+
+    private fun updateState(projection: Boolean, camera: Boolean) {
+        _active.value = projection
+        _cameraActive.value = camera
+        _suppressOverlays.value = projection || camera
+    }
+
     fun onAppLaunched(packageNameOrKey: String) {
-        _active.value = isProjectionApp(packageNameOrKey)
+        updateState(
+            projection = isProjectionApp(packageNameOrKey),
+            camera = isCameraOrReverseApp(packageNameOrKey)
+        )
     }
 
     fun onRioSenseVisible() {
-        _active.value = false
+        updateState(projection = false, camera = false)
     }
 
     fun syncFromForeground(foregroundPkg: String?) {
         if (!foregroundPkg.isNullOrBlank()) {
-            _active.value = isProjectionApp(foregroundPkg)
+            updateState(
+                projection = isProjectionApp(foregroundPkg),
+                camera = isCameraOrReverseApp(foregroundPkg)
+            )
         }
     }
 }

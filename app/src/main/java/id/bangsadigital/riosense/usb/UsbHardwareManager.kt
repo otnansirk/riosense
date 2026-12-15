@@ -19,10 +19,52 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.util.Collections
 import java.util.concurrent.ConcurrentHashMap
+
+/**
+ * Persistent opt-in configuration for external USB-to-Serial hardware (OBD-II & TPMS).
+ * Defaulting both OFF avoids claiming factory DVR/TPMS serial ports on unfamiliar Head Units
+ * until the user explicitly enables the hardware they plugged in.
+ */
+object UsbHardwarePolicy {
+    private const val PREFS = "riosense_persistent_state"
+    private const val KEY_USB_OBD_ENABLED = "usb_obd_enabled"
+    private const val KEY_USB_TPMS_ENABLED = "usb_tpms_enabled"
+
+    private val _obdEnabled = MutableStateFlow(false)
+    val obdEnabled: StateFlow<Boolean> = _obdEnabled.asStateFlow()
+
+    private val _tpmsEnabled = MutableStateFlow(false)
+    val tpmsEnabled: StateFlow<Boolean> = _tpmsEnabled.asStateFlow()
+
+    fun init(context: Context) {
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        _obdEnabled.value = prefs.getBoolean(KEY_USB_OBD_ENABLED, false)
+        _tpmsEnabled.value = prefs.getBoolean(KEY_USB_TPMS_ENABLED, false)
+    }
+
+    fun setObdEnabled(context: Context, value: Boolean) {
+        _obdEnabled.value = value
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_USB_OBD_ENABLED, value)
+            .apply()
+    }
+
+    fun setTpmsEnabled(context: Context, value: Boolean) {
+        _tpmsEnabled.value = value
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_USB_TPMS_ENABLED, value)
+            .apply()
+    }
+}
 
 /**
  * Coordinates automatic plug-and-play detection and concurrent streaming for dual USB serial
@@ -56,6 +98,8 @@ class UsbHardwareManager(
     private val sessions = ConcurrentHashMap<String, ActiveUsbSession>()
     private val pendingPermissions = Collections.synchronizedSet(HashSet<String>())
     private var started = false
+    @Volatile private var allowObd: Boolean = false
+    @Volatile private var allowTpms: Boolean = false
 
     companion object {
         private const val ACTION_USB_PERMISSION = "id.bangsadigital.riosense.USB_PERMISSION"
@@ -93,8 +137,30 @@ class UsbHardwareManager(
         }
     }
 
+    fun syncConfig(obdEnabled: Boolean, tpmsEnabled: Boolean) {
+        allowObd = obdEnabled
+        allowTpms = tpmsEnabled
+        if (!obdEnabled && !tpmsEnabled) {
+            pause()
+            return
+        }
+        sessions.entries
+            .filter { (_, session) ->
+                (!obdEnabled && session.role == UsbDeviceRole.OBD2) ||
+                    (!tpmsEnabled && session.role == UsbDeviceRole.TPMS)
+            }
+            .map { it.key }
+            .forEach { closeSession(it) }
+        if (!started) {
+            start()
+        } else {
+            scanConnectedDevices()
+        }
+    }
+
     fun start() {
         if (started) return
+        if (!allowObd && !allowTpms) return
         started = true
 
         val usbEventsFilter = IntentFilter().apply {
@@ -120,6 +186,7 @@ class UsbHardwareManager(
     }
 
     fun scanConnectedDevices() {
+        if (!allowObd && !allowTpms) return
         val mgr = usbManager ?: return
         val devices = runCatching { mgr.deviceList.values }.getOrNull() ?: return
         for (device in devices) {
@@ -127,17 +194,22 @@ class UsbHardwareManager(
         }
     }
 
-    fun stop() {
-        if (!started) return
-        started = false
-        runCatching { appContext.unregisterReceiver(usbReceiver) }
+    private fun pause() {
+        if (started) {
+            started = false
+            runCatching { appContext.unregisterReceiver(usbReceiver) }
+        }
         pendingPermissions.clear()
-        val names = sessions.keys.toList()
-        names.forEach { closeSession(it) }
+        sessions.keys.toList().forEach { closeSession(it) }
+    }
+
+    fun stop() {
+        pause()
         scope.cancel()
     }
 
     private fun handleAttachedDevice(device: UsbDevice) {
+        if (!allowObd && !allowTpms) return
         val mgr = usbManager ?: return
         if (!UsbSerialPort.isSupported(device)) return
         if (sessions.containsKey(device.deviceName)) return
@@ -196,7 +268,7 @@ class UsbHardwareManager(
 
         // 1. Probe External USB TPMS (19200 bps, binary 0x55 0xAA frame)
         val tpmsParser = TpmsUsbProtocol.TpmsStreamParser()
-        if (!hasClaimedRole(UsbDeviceRole.TPMS) && port.configure(TpmsUsbProtocol.DEFAULT_BAUD_RATE)) {
+        if (allowTpms && !hasClaimedRole(UsbDeviceRole.TPMS) && port.configure(TpmsUsbProtocol.DEFAULT_BAUD_RATE)) {
             port.purgeInput()
             port.write(TpmsUsbProtocol.QUERY_ALL_SENSORS_CMD)
             val initialFrames = readTpmsWindow(port, tpmsParser, windowMs = 750L)
@@ -213,9 +285,9 @@ class UsbHardwareManager(
         }
 
         // 2. Probe ELM327 / STN1170 USB OBD-II across common baud rates
-        if (!hasClaimedRole(UsbDeviceRole.OBD2)) {
+        if (allowObd && !hasClaimedRole(UsbDeviceRole.OBD2)) {
             for (baud in OBD_BAUD_CANDIDATES) {
-                if (!scope.isActive) return
+                if (!scope.isActive || !allowObd) return
                 if (!port.configure(baud)) continue
                 port.purgeInput()
                 val atzResp = sendObdCommand(port, "ATZ\r", timeoutMs = 1200L) ?: continue
@@ -232,8 +304,8 @@ class UsbHardwareManager(
             }
         }
 
-        // 3. Parked TPMS passive standby fallback (some USB TPMS receivers stay silent until first RF beacon)
-        if (!hasClaimedRole(UsbDeviceRole.TPMS) && port.configure(TpmsUsbProtocol.DEFAULT_BAUD_RATE)) {
+        // 3. Parked TPMS passive standby fallback (only when TPMS USB is explicitly enabled)
+        if (allowTpms && !hasClaimedRole(UsbDeviceRole.TPMS) && port.configure(TpmsUsbProtocol.DEFAULT_BAUD_RATE)) {
             tpmsParser.reset()
             port.purgeInput()
             session.role = UsbDeviceRole.TPMS

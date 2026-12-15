@@ -83,6 +83,7 @@ import id.bangsadigital.riosense.ui.theme.ObsidianColors
 import id.bangsadigital.riosense.ui.theme.RioSenseObsidianTheme
 import id.bangsadigital.riosense.ui.theme.rememberHeadUnitScaledDensity
 import id.bangsadigital.riosense.usb.UsbHardwareManager
+import id.bangsadigital.riosense.usb.UsbHardwarePolicy
 import id.bangsadigital.riosense.voice.SemanticNluEngine
 import id.bangsadigital.riosense.voice.VoiceActionExecutor
 import id.bangsadigital.riosense.voice.VoiceCommand
@@ -635,8 +636,15 @@ class MainActivity : ComponentActivity() {
             onPointCaptured = { point, deltaKm -> vehicleRepository.recordGpsUpdate(point, deltaKm) }
         )
         appWidgetController = RioSenseAppWidgetController(this)
+        UsbHardwarePolicy.init(applicationContext)
         usbHardwareManager = UsbHardwareManager(applicationContext, vehicleRepository)
-        usbHardwareManager.start()
+        lifecycleScope.launch {
+            combine(UsbHardwarePolicy.obdEnabled, UsbHardwarePolicy.tpmsEnabled) { obd, tpms ->
+                obd to tpms
+            }.collect { (obd, tpms) ->
+                usbHardwareManager.syncConfig(obd, tpms)
+            }
+        }
 
         hasOverlayPermission = Settings.canDrawOverlays(this)
         hasLocationPermission = checkLocationPermission()
@@ -837,7 +845,9 @@ class MainActivity : ComponentActivity() {
             }
             return
         }
-        if (intent.action == UsbManager.ACTION_USB_DEVICE_ATTACHED) {
+        if (intent.action == UsbManager.ACTION_USB_DEVICE_ATTACHED &&
+            (UsbHardwarePolicy.obdEnabled.value || UsbHardwarePolicy.tpmsEnabled.value)
+        ) {
             usbHardwareManager.scanConnectedDevices()
         }
         handleLauncherPageIntent(intent)

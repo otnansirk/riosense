@@ -99,6 +99,7 @@ import id.bangsadigital.riosense.model.WelcomeSoundMode
 import id.bangsadigital.riosense.ui.i18n.AppLanguage
 import id.bangsadigital.riosense.ui.i18n.appStrings
 import id.bangsadigital.riosense.ui.theme.ObsidianColors
+import id.bangsadigital.riosense.usb.UsbHardwarePolicy
 import id.bangsadigital.riosense.voice.WakeWordSensitivity
 import id.bangsadigital.riosense.voice.WakeWordSignals
 import kotlinx.coroutines.Dispatchers
@@ -1248,6 +1249,20 @@ private fun WakeWordSubPage(
         }
     }
 
+    if (WakeWordSignals.isLowRamHeadUnit(context)) {
+        Spacer(modifier = Modifier.height(6.dp))
+        Text(
+            text = if (isIdLang) {
+                "Perangkat RAM ≤ 2 GB — disarankan tetap nonaktif jika terasa berat."
+            } else {
+                "Low-RAM head unit (≤ 2 GB) — keep off if the interface feels sluggish."
+            },
+            color = ObsidianColors.MutedSilver,
+            fontSize = 11.sp,
+            modifier = Modifier.padding(horizontal = 4.dp)
+        )
+    }
+
     if (wakeWordOn && liveStatus.isNotEmpty()) {
         val statusText: String
         val statusColor: Color
@@ -1366,6 +1381,9 @@ private fun VehicleAlertsSettingsPane(
         }
     }
 
+    val context = LocalContext.current
+    val usbObdEnabled by UsbHardwarePolicy.obdEnabled.collectAsState()
+    val usbTpmsEnabled by UsbHardwarePolicy.tpmsEnabled.collectAsState()
     val tpmsSummary = "${String.format("%.1f", telemetry.tpmsLowThresholdPsi)}–${String.format("%.1f", telemetry.tpmsHighThresholdPsi)} PSI · ${telemetry.tpmsHighTempC}°C"
     val batterySummary = "${String.format("%.1f", telemetry.batteryLowThresholdV)}–${String.format("%.1f", telemetry.batteryHighThresholdV)} V"
 
@@ -1382,6 +1400,20 @@ private fun VehicleAlertsSettingsPane(
                 valueText = batterySummary,
                 onClick = onOpenBatterySubPage
             )
+            SettingsHairlineDivider()
+            SettingsRowShell(label = "OBD-II USB") {
+                ObsidianToggle(
+                    checked = usbObdEnabled,
+                    onCheckedChange = { UsbHardwarePolicy.setObdEnabled(context, it) }
+                )
+            }
+            SettingsHairlineDivider()
+            SettingsRowShell(label = "TPMS USB") {
+                ObsidianToggle(
+                    checked = usbTpmsEnabled,
+                    onCheckedChange = { UsbHardwarePolicy.setTpmsEnabled(context, it) }
+                )
+            }
         }
     }
 }

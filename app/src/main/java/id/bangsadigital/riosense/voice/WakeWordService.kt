@@ -1,6 +1,7 @@
 package id.bangsadigital.riosense.voice
 
 import android.Manifest
+import android.app.ActivityManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -153,6 +154,13 @@ object WakeWordSignals {
     internal fun emitDetected() {
         _detected.tryEmit(System.currentTimeMillis())
     }
+
+    fun isLowRamHeadUnit(context: Context): Boolean = runCatching {
+        val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager ?: return false
+        val info = ActivityManager.MemoryInfo()
+        am.getMemoryInfo(info)
+        info.totalMem in 1L..(2_500L * 1024L * 1024L)
+    }.getOrDefault(false)
 
     private fun <T> MutableSharedFlow<T>.asStateFlowCompat(): SharedFlow<T> = asSharedFlow()
 }
