@@ -5,6 +5,7 @@ import android.graphics.Canvas as AndroidCanvas
 import android.graphics.Color as AndroidColor
 import android.graphics.Paint
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -305,6 +306,26 @@ fun BoxScope.LiveMapNavigationHudOverlay(
                 "$eta · $remDist · ${navState.destinationName}"
             }
 
+            val (maneuverBgTarget, maneuverTintTarget) = when (maneuver) {
+                NavManeuverType.RIGHT,
+                NavManeuverType.SLIGHT_RIGHT,
+                NavManeuverType.SHARP_RIGHT -> Color(0xFF152B23) to Color(0xFFD6EFE3)
+                NavManeuverType.LEFT,
+                NavManeuverType.SLIGHT_LEFT,
+                NavManeuverType.SHARP_LEFT -> Color(0xFF2E171B) to Color(0xFFF3D4D8)
+                else -> ObsidianColors.DarkGreyButton to ObsidianColors.PureSilver
+            }
+            val maneuverBg by animateColorAsState(
+                targetValue = maneuverBgTarget,
+                animationSpec = tween(220),
+                label = "navManeuverBg"
+            )
+            val maneuverTint by animateColorAsState(
+                targetValue = maneuverTintTarget,
+                animationSpec = tween(220),
+                label = "navManeuverTint"
+            )
+
             Row(
                 modifier = modifier
                     .align(Alignment.TopCenter)
@@ -320,12 +341,12 @@ fun BoxScope.LiveMapNavigationHudOverlay(
                     modifier = Modifier
                         .size(36.dp)
                         .clip(RoundedCornerShape(9.dp))
-                        .background(ObsidianColors.DarkGreyButton),
+                        .background(maneuverBg),
                     contentAlignment = Alignment.Center
                 ) {
                     NavManeuverVectorIcon(
                         maneuver = maneuver,
-                        tint = ObsidianColors.PureSilver,
+                        tint = maneuverTint,
                         modifier = Modifier.size(20.dp)
                     )
                 }
