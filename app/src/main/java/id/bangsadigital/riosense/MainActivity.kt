@@ -1069,7 +1069,23 @@ class MainActivity : ComponentActivity() {
                     voiceNavState = VoiceDashboardNavigation.OpenControls(tab, now)
                 },
                 onCloseMenus = {
+                    if (ScreenBlackoutController.isScreenOff.value) {
+                        ScreenBlackoutController.turnOn()
+                    }
+                    if (vehicleRepository.telemetry.value.isMinimized) {
+                        vehicleRepository.setMinimized(false)
+                    }
                     voiceNavState = VoiceDashboardNavigation.CloseMenus(now)
+                    if (!RioSenseVisibility.isVisible.value) {
+                        val intent = Intent(this@MainActivity, MainActivity::class.java).apply {
+                            addFlags(
+                                Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or
+                                    Intent.FLAG_ACTIVITY_NEW_TASK or
+                                    Intent.FLAG_ACTIVITY_SINGLE_TOP
+                            )
+                        }
+                        runCatching { startActivity(intent) }
+                    }
                 }
             )
 

@@ -80,26 +80,8 @@ fun LeftSpeedAndSecurityPanel(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            // Minimalist 6-Speed Manual Transmission Gear Indicator at top of cluster
-            Box(
-                modifier = Modifier.height(20.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(if (isCompactWidth) 5.dp else 8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    listOf("R", "N", "1", "2", "3", "4", "5", "6").forEach { g ->
-                        val active = telemetry.obdConnected && telemetry.gear == g
-                        Text(
-                            text = g,
-                            color = if (active) ObsidianColors.PureSilver else Color(0xFF383C47),
-                            fontSize = if (active) 15.sp else 11.sp,
-                            fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
-                        )
-                    }
-                }
-            }
+            // Spacer matching RightEngineTelemetryPanel header height so both dials stay aligned
+            Box(modifier = Modifier.height(20.dp))
 
             // Precision OEM Dial (Thin arc + fine graduation ticks + crisp typography)
             BoxWithConstraints(

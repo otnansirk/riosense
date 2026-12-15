@@ -728,10 +728,13 @@ fun RioSenseDashboardScreen(
                 }
                 is VoiceDashboardNavigation.CloseMenus -> {
                     showWidgetPicker = false
+                    isWidgetEditMode = false
                     openFolderId = null
                     dismissQuickActionMenu()
                     showSpotlightSearch = false
                     showLiveMapSearch = false
+                    showBackgroundPicker = false
+                    showVolumePopover = false
                     showSimulatorDrawer = false
                     showControlsDrawer = false
                     if (pagerState.currentPage != homePageIndex) {
