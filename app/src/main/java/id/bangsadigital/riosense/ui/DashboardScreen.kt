@@ -107,6 +107,8 @@ import androidx.compose.ui.unit.sp
 import id.bangsadigital.riosense.BuildConfig
 import id.bangsadigital.riosense.R
 import id.bangsadigital.riosense.VoiceDashboardNavigation
+import id.bangsadigital.riosense.audio.VoiceLanguageMode
+import id.bangsadigital.riosense.audio.VoiceReplyPolicy
 import android.net.Uri
 import id.bangsadigital.riosense.data.AppUpdateManager
 import id.bangsadigital.riosense.data.LiveMapNavigationEngine
@@ -274,6 +276,12 @@ fun RioSenseDashboardScreen(
 
     val simMapDrive by SimulatedMapDriveController.state.collectAsState()
     val liveMapNavState by LiveMapNavigationEngine.state.collectAsState()
+    val voiceLangMode by VoiceReplyPolicy.languageMode.collectAsState()
+    val navVoiceIsId = when (voiceLangMode) {
+        VoiceLanguageMode.AUTO -> LocalAppLanguage.current == AppLanguage.ID
+        VoiceLanguageMode.ID -> true
+        VoiceLanguageMode.EN -> false
+    }
     val latestSimSpeed by rememberUpdatedState(telemetry.speedKmh)
     LaunchedEffect(telemetry.simulatorMode) {
         if (!telemetry.simulatorMode) {
@@ -2002,6 +2010,7 @@ fun RioSenseDashboardScreen(
                             LiveMapNavigationHudOverlay(
                                 navState = liveMapNavState,
                                 isIdLang = LocalAppLanguage.current == AppLanguage.ID,
+                                navIsIdLang = navVoiceIsId,
                                 isSimulatorMode = telemetry.simulatorMode,
                                 isSimPlaying = simMapDrive.isPlaying,
                                 hasLocationPermission = hasLocationPermission,

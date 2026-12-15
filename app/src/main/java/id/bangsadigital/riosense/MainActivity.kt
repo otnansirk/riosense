@@ -5,6 +5,7 @@ import android.app.PictureInPictureParams
 import id.bangsadigital.riosense.voice.VoiceDebugLog
 import id.bangsadigital.riosense.voice.WakeWordSignals
 import id.bangsadigital.riosense.voice.WakeWordService
+import id.bangsadigital.riosense.audio.VoiceLanguageMode
 import id.bangsadigital.riosense.audio.VoiceReplyPolicy
 import id.bangsadigital.riosense.audio.VoiceReplyEngine
 import id.bangsadigital.riosense.ui.components.BrandSplashOverlay
@@ -366,7 +367,7 @@ class MainActivity : ComponentActivity() {
     ) { granted ->
         hasMicPermission = granted || checkMicPermission()
         if (!dashboardInitialized) return@registerForActivityResult
-        val lang = vehicleRepository.appLanguage.value
+        val lang = resolvedVoiceLanguage()
         if (granted) {
             beginVoiceListening()
         } else {
@@ -512,7 +513,7 @@ class MainActivity : ComponentActivity() {
             vehicleRepository.engineOffEventTick.collect { tick ->
                 val t = vehicleRepository.telemetry.value
                 if (tick > 0L && t.engineOffVoiceReminderEnabled && !t.audioAlarmMuted) {
-                    voiceReminderEngine.speakEngineOffReminder(t.doors, vehicleRepository.appLanguage.value)
+                    voiceReminderEngine.speakEngineOffReminder(t.doors, resolvedVoiceLanguage())
                 }
             }
         }
@@ -520,7 +521,7 @@ class MainActivity : ComponentActivity() {
             vehicleRepository.engineStartEventTick.collect { tick ->
                 val t = vehicleRepository.telemetry.value
                 if (tick > 0L && !t.audioAlarmMuted) {
-                    voiceReminderEngine.playWelcomeGreeting(t.welcomeSoundMode, vehicleRepository.appLanguage.value)
+                    voiceReminderEngine.playWelcomeGreeting(t.welcomeSoundMode, resolvedVoiceLanguage())
                 }
             }
         }
@@ -606,7 +607,7 @@ class MainActivity : ComponentActivity() {
                     !state.audioAlarmMuted &&
                     !voiceCommandController.uiState.value.isListening
                 ) {
-                    val lang = vehicleRepository.appLanguage.value
+                    val lang = resolvedVoiceLanguage()
                     val text = if (lang == AppLanguage.ID) cue.textId else cue.textEn
                     voiceReplyEngine.speak(text, lang)
                 }
@@ -1029,6 +1030,9 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun resolvedVoiceLanguage(): AppLanguage =
+        VoiceReplyPolicy.resolveLanguage(vehicleRepository.appLanguage.value)
+
     private fun beginVoiceListening() {
         voiceReplyEngine.stop()
         val state = vehicleRepository.telemetry.value
@@ -1041,7 +1045,7 @@ class MainActivity : ComponentActivity() {
             idleUnloadMs = SemanticNluEngine.DEFAULT_IDLE_UNLOAD_MS
         )
         voiceCommandController.startListening(
-            language = vehicleRepository.appLanguage.value
+            language = resolvedVoiceLanguage()
         )
     }
 
@@ -1055,12 +1059,12 @@ class MainActivity : ComponentActivity() {
                 "RioSenseVoice",
                 "heard=\"$transcript\" -> $command (offline=$usedOfflineStt ai=${parsed.matchedByAi} conf=${"%.2f".format(parsed.confidence)})"
             )
-            val lang = vehicleRepository.appLanguage.value
+            val voiceLang = resolvedVoiceLanguage()
             val now = System.currentTimeMillis()
 
             val baseCard = voiceActionExecutor.execute(
                 command = command,
-                language = lang,
+                language = voiceLang,
                 onOpenControls = { tab ->
                     voiceNavState = VoiceDashboardNavigation.OpenControls(tab, now)
                 },
@@ -1070,9 +1074,12 @@ class MainActivity : ComponentActivity() {
             )
 
             val finalCard = baseCard
-            // Re-read language after execute() so SetLanguage replies use the new TTS locale,
-            // while Q&A cards (time/weather) can speak in the language the user asked in.
-            val replyLang = finalCard.replyLanguage ?: vehicleRepository.appLanguage.value
+            val latestVoiceLang = resolvedVoiceLanguage()
+            val replyLang = if (VoiceReplyPolicy.languageMode.value == VoiceLanguageMode.AUTO) {
+                finalCard.replyLanguage ?: latestVoiceLang
+            } else {
+                latestVoiceLang
+            }
             // Spoken answer (the reply itself is the acknowledgement); chime only when voice replies are off
             // or no TTS voice is available for the language.
             val spoken = VoiceReplyPolicy.enabled.value &&

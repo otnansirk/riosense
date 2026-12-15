@@ -83,6 +83,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import id.bangsadigital.riosense.data.LiveMapNavigationEngine
 import id.bangsadigital.riosense.data.SimulatedMapDriveController
 import id.bangsadigital.riosense.model.HomeStageBackdropMode
 import id.bangsadigital.riosense.model.KiaRioPaintColor
@@ -193,6 +194,13 @@ fun KiaRioInteractiveStage(
 
     var isUserDraggingTurntable by remember { mutableStateOf(false) }
     val isLiveMapMode = telemetry.homeStageBackdropMode == HomeStageBackdropMode.LIVE_MAP
+    val liveMapNavState by LiveMapNavigationEngine.state.collectAsState()
+    val hasLiveMapBottomHud = isLiveMapMode && (liveMapNavState.active || liveMapNavState.isLoading)
+    val liveMapCarBiasY by animateFloatAsState(
+        targetValue = if (hasLiveMapBottomHud) 0.30f else 0.36f,
+        animationSpec = tween(durationMillis = 260),
+        label = "liveMapCarBiasY"
+    )
     val selectedViewMode = CarViewSessionState.selectedViewMode
     val hasManualCustomAngle = CarViewSessionState.hasManualCustomAngle
     val autoDrivingBackActive = CarViewSessionState.autoDrivingBackActive
@@ -920,7 +928,7 @@ fun KiaRioInteractiveStage(
                         modifier = Modifier
                             .fillMaxHeight(0.33f)
                             .aspectRatio(643f / 680f)
-                            .align(BiasAlignment(0f, 0.36f))
+                            .align(BiasAlignment(0f, liveMapCarBiasY))
                     )
                 }
             }

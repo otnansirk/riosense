@@ -22,20 +22,46 @@ import java.util.Locale
  * Lightweight: the TTS engine is created on the first reply and released after [IDLE_RELEASE_MS] of
  * silence. While speaking, music is ducked (transient audio focus) and restored afterwards.
  */
-/** "Answer with voice" toggle (Controls -> Settings), on by default. */
+enum class VoiceLanguageMode {
+    AUTO,
+    ID,
+    EN
+}
+
+/** "Answer with voice" & voice language settings (Controls -> Settings), on/auto by default. */
 object VoiceReplyPolicy {
     private const val PREFS = "riosense_persistent_state"
     private const val KEY = "voice_reply_enabled"
-    private val _enabled = kotlinx.coroutines.flow.MutableStateFlow(true)
-    val enabled: kotlinx.coroutines.flow.StateFlow<Boolean> = _enabled
+    private const val KEY_LANG_MODE = "voice_language_mode"
+    private val _enabled = MutableStateFlow(true)
+    val enabled: StateFlow<Boolean> = _enabled.asStateFlow()
+
+    private val _languageMode = MutableStateFlow(VoiceLanguageMode.AUTO)
+    val languageMode: StateFlow<VoiceLanguageMode> = _languageMode.asStateFlow()
 
     fun init(context: Context) {
-        _enabled.value = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY, true)
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        _enabled.value = prefs.getBoolean(KEY, true)
+        val savedMode = prefs.getString(KEY_LANG_MODE, null)
+        _languageMode.value = runCatching {
+            if (savedMode != null) VoiceLanguageMode.valueOf(savedMode) else VoiceLanguageMode.AUTO
+        }.getOrDefault(VoiceLanguageMode.AUTO)
     }
 
     fun setEnabled(context: Context, value: Boolean) {
         _enabled.value = value
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean(KEY, value).apply()
+    }
+
+    fun setLanguageMode(context: Context, mode: VoiceLanguageMode) {
+        _languageMode.value = mode
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY_LANG_MODE, mode.name).apply()
+    }
+
+    fun resolveLanguage(appLanguage: AppLanguage): AppLanguage = when (_languageMode.value) {
+        VoiceLanguageMode.AUTO -> appLanguage
+        VoiceLanguageMode.ID -> AppLanguage.ID
+        VoiceLanguageMode.EN -> AppLanguage.EN
     }
 }
 
@@ -195,6 +221,38 @@ class VoiceReplyEngine(private val context: Context) {
             s = s.replace(Regex("\\bOBD-II\\b"), "O B D")
             s = s.replace(Regex("\\b(\\d{1,3})\\.(\\d{3})\\s?km\\b")) { m -> "${m.groupValues[1]}${m.groupValues[2]} kilometer" }
             s = s.replace(Regex("\\bkm\\b"), if (id) "kilometer" else "kilometers")
+            if (id) {
+                s = s.replace(Regex("\\bJln?\\.?\\s+", RegexOption.IGNORE_CASE), "Jalan ")
+                s = s.replace(Regex("\\bGg\\.?\\s+", RegexOption.IGNORE_CASE), "Gang ")
+                s = s.replace(Regex("\\bKp\\.?\\s+", RegexOption.IGNORE_CASE), "Kampung ")
+                s = s.replace(Regex("\\bSimp\\.?\\s+", RegexOption.IGNORE_CASE), "Simpang ")
+                s = s.replace(Regex("\\bJend\\.?\\s+", RegexOption.IGNORE_CASE), "Jenderal ")
+                s = s.replace(Regex("\\bK\\.?\\s*H\\.?\\s+", RegexOption.IGNORE_CASE), "Kiai Haji ")
+                s = s.replace(Regex("\\bProf\\.?\\s+", RegexOption.IGNORE_CASE), "Profesor ")
+                s = s.replace(Regex("\\bDr\\.?\\s+", RegexOption.IGNORE_CASE), "Dokter ")
+                s = s.replace(Regex("\\bIr\\.?\\s+", RegexOption.IGNORE_CASE), "Insinyur ")
+                s = s.replace(Regex("\\bNo\\.?\\s+(\\d+)", RegexOption.IGNORE_CASE), "Nomor $1")
+                s = s.replace(Regex("\\b(\\d+)\\s?m\\b")) { m -> "${m.groupValues[1]} meter" }
+            } else {
+                s = s.replace(Regex("\\b(?:Jalan|Jln?\\.?)\\s+Tol\\s+([^,.;]+)", RegexOption.IGNORE_CASE)) { m ->
+                    "${m.groupValues[1].trim()} Toll Road"
+                }
+                s = s.replace(Regex("\\bTol\\s+([^,.;]+)", RegexOption.IGNORE_CASE)) { m ->
+                    "${m.groupValues[1].trim()} Toll Road"
+                }
+                s = s.replace(Regex("\\b(?:Jalan|Jln?\\.?)\\s+([^,.;]+)", RegexOption.IGNORE_CASE)) { m ->
+                    "${m.groupValues[1].trim()} Street"
+                }
+                s = s.replace(Regex("\\b(?:Gang|Gg\\.?)\\s+([^,.;]+)", RegexOption.IGNORE_CASE)) { m ->
+                    "${m.groupValues[1].trim()} Alley"
+                }
+                s = s.replace(Regex("\\b(?:Kampung|Kp\\.?)\\s+([^,.;]+)", RegexOption.IGNORE_CASE)) { m ->
+                    "${m.groupValues[1].trim()} Village"
+                }
+                s = s.replace(Regex("\\b(\\d+)\\s?m\\b")) { m ->
+                    if (m.groupValues[1] == "1") "1 meter" else "${m.groupValues[1]} meters"
+                }
+            }
             // Tire codes read as positions
             val positions = if (id) {
                 mapOf("FL" to "depan kiri", "FR" to "depan kanan", "RL" to "belakang kiri", "RR" to "belakang kanan")

@@ -7,6 +7,7 @@ import android.graphics.Paint
 import android.graphics.Path as AndroidPath
 import android.graphics.RectF
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -38,6 +39,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
@@ -686,18 +688,19 @@ fun LiveRoadMapBackdrop(
                 }
                 if (style.getLayer(ROUTE_CASING_LAYER_ID) == null) {
                     val casingLayer = LineLayer(ROUTE_CASING_LAYER_ID, ROUTE_SOURCE_ID).withProperties(
-                        PropertyFactory.lineColor("#243A5E"),
+                        PropertyFactory.lineColor("#1D4ED8"),
                         PropertyFactory.lineOpacity(0.55f),
+                        PropertyFactory.lineBlur(3.5f),
                         PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
                         PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND),
                         PropertyFactory.lineWidth(
                             Expression.interpolate(
                                 Expression.exponential(1.5f),
                                 Expression.zoom(),
-                                Expression.stop(10, 8f),
-                                Expression.stop(16, 20f),
-                                Expression.stop(19, 34f),
-                                Expression.stop(21, 52f)
+                                Expression.stop(10, 10f),
+                                Expression.stop(16, 26f),
+                                Expression.stop(19, 44f),
+                                Expression.stop(21, 66f)
                             )
                         )
                     )
@@ -709,18 +712,18 @@ fun LiveRoadMapBackdrop(
                 }
                 if (style.getLayer(ROUTE_LINE_LAYER_ID) == null) {
                     val routeLayer = LineLayer(ROUTE_LINE_LAYER_ID, ROUTE_SOURCE_ID).withProperties(
-                        PropertyFactory.lineColor("#7FA8D9"),
-                        PropertyFactory.lineOpacity(0.95f),
+                        PropertyFactory.lineColor("#38BDF8"),
+                        PropertyFactory.lineOpacity(1.0f),
                         PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
                         PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND),
                         PropertyFactory.lineWidth(
                             Expression.interpolate(
                                 Expression.exponential(1.5f),
                                 Expression.zoom(),
-                                Expression.stop(10, 4.5f),
-                                Expression.stop(16, 12f),
-                                Expression.stop(19, 20f),
-                                Expression.stop(21, 30f)
+                                Expression.stop(10, 5f),
+                                Expression.stop(16, 13f),
+                                Expression.stop(19, 22f),
+                                Expression.stop(21, 34f)
                             )
                         )
                     )
@@ -781,6 +784,7 @@ fun LiveRoadMapBackdrop(
     }
 
     // Speed-adaptive tilted 3D driving camera positioned so the car wheels sit over the GPS point
+    val hasLiveMapBottomHud = navState.active || navState.isLoading
     LaunchedEffect(
         mapLibreRef,
         styleReady,
@@ -791,7 +795,8 @@ fun LiveRoadMapBackdrop(
         effectiveBearing,
         speedKmh,
         isSimulatorMode,
-        usingSimRoute
+        usingSimRoute,
+        hasLiveMapBottomHud
     ) {
         val map = mapLibreRef ?: return@LaunchedEffect
         if (!styleReady || !isPageVisible || viewportSize.height <= 0) return@LaunchedEffect
@@ -802,7 +807,7 @@ fun LiveRoadMapBackdrop(
             else -> 17.5
         }
         val tilt = if (speedKmh <= 3) 54.0 else 57.0
-        val topPaddingPx = (viewportSize.height * 0.30).coerceAtLeast(0.0)
+        val topPaddingPx = (viewportSize.height * if (hasLiveMapBottomHud) 0.27 else 0.30).coerceAtLeast(0.0)
 
         val camPos = CameraPosition.Builder()
             .target(LatLng(effectiveLat, effectiveLng))
@@ -1014,27 +1019,24 @@ fun LiveRoadMapBackdrop(
             }
         }
 
-        // Left / Right "Ahead" floating POI pills inside the center map spotlight
+        // Left / Right "Ahead" floating POI pills flanking the car at rear stoplamp level
         if (enabledPoiCategories.isNotEmpty()) {
             var lastLeft by remember { mutableStateOf<AheadPoiAlert?>(null) }
             var lastRight by remember { mutableStateOf<AheadPoiAlert?>(null) }
             if (aheadSlots.left != null) lastLeft = aheadSlots.left
             if (aheadSlots.right != null) lastRight = aheadSlots.right
 
+            val poiRowBiasY by animateFloatAsState(
+                targetValue = if (hasLiveMapBottomHud) 0.50f else 0.54f,
+                animationSpec = tween(durationMillis = 260),
+                label = "liveMapPoiRowBiasY"
+            )
+
             Row(
                 modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .fillMaxWidth(0.50f)
-                    .padding(
-                        top = when {
-                            navState.active || navState.isLoading -> 114.dp
-                            usingSimRoute -> 86.dp
-                            else -> 62.dp
-                        },
-                        start = 4.dp,
-                        end = 4.dp
-                    ),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    .align(BiasAlignment(0f, poiRowBiasY))
+                    .fillMaxWidth(0.52f)
+                    .padding(horizontal = 4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Box(
@@ -1052,6 +1054,7 @@ fun LiveRoadMapBackdrop(
                         }
                     }
                 }
+                Spacer(modifier = Modifier.weight(0.95f))
                 Box(
                     modifier = Modifier.weight(1f),
                     contentAlignment = Alignment.CenterEnd

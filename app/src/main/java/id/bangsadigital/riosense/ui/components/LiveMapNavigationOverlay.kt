@@ -12,6 +12,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -31,6 +32,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
@@ -68,6 +70,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -80,6 +83,7 @@ import id.bangsadigital.riosense.data.NavManeuverType
 import id.bangsadigital.riosense.data.NavRoutePreview
 import id.bangsadigital.riosense.data.NavSearchPlace
 import id.bangsadigital.riosense.ui.theme.ObsidianColors
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.maplibre.android.MapLibre
@@ -219,6 +223,7 @@ fun BoxScope.LiveMapNavigationHudOverlay(
     onToggleSimDrive: () -> Unit,
     onOpenExternalMaps: () -> Unit,
     modifier: Modifier = Modifier,
+    navIsIdLang: Boolean = isIdLang,
     hasLocationPermission: Boolean = true,
     onRequestLocationPermission: () -> Unit = {}
 ) {
@@ -263,20 +268,21 @@ fun BoxScope.LiveMapNavigationHudOverlay(
         navState.isLoading -> {
             Box(
                 modifier = modifier
-                    .align(Alignment.TopCenter)
-                    .padding(top = 50.dp)
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 8.dp)
                     .clip(RoundedCornerShape(10.dp))
                     .background(ObsidianColors.ObsidianPanel.copy(alpha = 0.90f))
-                    .padding(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 8.dp)
+                    .padding(start = 11.dp, end = 11.dp, top = 5.dp, bottom = 5.dp)
             ) {
                 Text(
-                    text = if (isIdLang) {
+                    text = if (navIsIdLang) {
                         "Menghitung rute ke ${navState.destinationName}..."
                     } else {
                         "Calculating route to ${navState.destinationName}..."
                     },
                     color = ObsidianColors.PureSilver,
-                    fontSize = 11.5.sp,
+                    fontSize = 11.sp,
+                    lineHeight = 13.sp,
                     fontWeight = FontWeight.Medium,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -288,21 +294,21 @@ fun BoxScope.LiveMapNavigationHudOverlay(
             val activeStep = navState.steps.getOrNull(navState.currentStepIndex)
             val maneuver = if (navState.arrived) NavManeuverType.ARRIVE else (activeStep?.maneuver ?: NavManeuverType.STRAIGHT)
             val primaryDistText = if (navState.arrived) {
-                if (isIdLang) "Sampai" else "Arrived"
+                if (navIsIdLang) "Sampai" else "Arrived"
             } else {
-                LiveMapNavigationEngine.formatDistance(navState.nextTurnDistanceMeters, isIdLang)
+                LiveMapNavigationEngine.formatDistance(navState.nextTurnDistanceMeters, navIsIdLang)
             }
             val instructionText = when {
-                navState.offRouteRerouting -> if (isIdLang) "Mencari ulang rute..." else "Rerouting..."
-                navState.arrived -> if (isIdLang) "Anda telah tiba di tujuan" else "You have arrived"
-                activeStep != null -> if (isIdLang) activeStep.instructionId else activeStep.instructionEn
+                navState.offRouteRerouting -> if (navIsIdLang) "Mencari ulang rute..." else "Rerouting..."
+                navState.arrived -> if (navIsIdLang) "Anda telah tiba di tujuan" else "You have arrived"
+                activeStep != null -> if (navIsIdLang) activeStep.instructionId else activeStep.instructionEn
                 else -> navState.destinationName
             }
             val summaryText = if (navState.arrived) {
                 navState.destinationName
             } else {
-                val eta = LiveMapNavigationEngine.formatEta(navState.remainingDurationSec, isIdLang)
-                val remDist = LiveMapNavigationEngine.formatDistance(navState.remainingDistanceMeters, isIdLang)
+                val eta = LiveMapNavigationEngine.formatEta(navState.remainingDurationSec, navIsIdLang)
+                val remDist = LiveMapNavigationEngine.formatDistance(navState.remainingDistanceMeters, navIsIdLang)
                 "$eta · $remDist · ${navState.destinationName}"
             }
 
@@ -328,26 +334,26 @@ fun BoxScope.LiveMapNavigationHudOverlay(
 
             Row(
                 modifier = modifier
-                    .align(Alignment.TopCenter)
-                    .padding(top = 46.dp, start = 16.dp, end = 16.dp)
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 8.dp, start = 16.dp, end = 16.dp)
                     .fillMaxWidth(0.49f)
-                    .clip(RoundedCornerShape(12.dp))
+                    .clip(RoundedCornerShape(11.dp))
                     .background(ObsidianColors.ObsidianPanel.copy(alpha = 0.92f))
-                    .padding(start = 10.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
+                    .padding(start = 9.dp, end = 7.dp, top = 6.dp, bottom = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                horizontalArrangement = Arrangement.spacedBy(9.dp)
             ) {
                 Box(
                     modifier = Modifier
-                        .size(36.dp)
-                        .clip(RoundedCornerShape(9.dp))
+                        .size(32.dp)
+                        .clip(RoundedCornerShape(8.dp))
                         .background(maneuverBg),
                     contentAlignment = Alignment.Center
                 ) {
                     NavManeuverVectorIcon(
                         maneuver = maneuver,
                         tint = maneuverTint,
-                        modifier = Modifier.size(20.dp)
+                        modifier = Modifier.size(18.dp)
                     )
                 }
 
@@ -357,12 +363,13 @@ fun BoxScope.LiveMapNavigationHudOverlay(
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(7.dp)
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Text(
                             text = primaryDistText,
                             color = ObsidianColors.PureSilver,
-                            fontSize = 14.sp,
+                            fontSize = 13.5.sp,
+                            lineHeight = 15.5.sp,
                             fontWeight = FontWeight.SemiBold,
                             maxLines = 1
                         )
@@ -370,6 +377,7 @@ fun BoxScope.LiveMapNavigationHudOverlay(
                             text = instructionText,
                             color = ObsidianColors.ChampagneAccent,
                             fontSize = 11.5.sp,
+                            lineHeight = 14.sp,
                             fontWeight = FontWeight.Medium,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -379,7 +387,8 @@ fun BoxScope.LiveMapNavigationHudOverlay(
                     Text(
                         text = summaryText,
                         color = ObsidianColors.MutedSilver,
-                        fontSize = 9.8.sp,
+                        fontSize = 9.6.sp,
+                        lineHeight = 11.5.sp,
                         fontWeight = FontWeight.Normal,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -387,26 +396,26 @@ fun BoxScope.LiveMapNavigationHudOverlay(
                 }
 
                 if (isSimulatorMode && !navState.arrived) {
-                    HudIconActionBox(onClick = onToggleSimDrive) {
+                    HudIconActionBox(onClick = onToggleSimDrive, boxSize = 28.dp) {
                         SimPlayPauseVectorIcon(
                             isPlaying = isSimPlaying,
                             tint = ObsidianColors.PureSilver,
-                            modifier = Modifier.size(12.dp)
+                            modifier = Modifier.size(11.5.dp)
                         )
                     }
                 }
 
-                HudIconActionBox(onClick = onOpenExternalMaps) {
+                HudIconActionBox(onClick = onOpenExternalMaps, boxSize = 28.dp) {
                     ExternalMapsVectorIcon(
                         tint = ObsidianColors.ChampagneAccent,
-                        modifier = Modifier.size(13.dp)
+                        modifier = Modifier.size(12.5.dp)
                     )
                 }
 
-                HudIconActionBox(onClick = onStopNavigation) {
+                HudIconActionBox(onClick = onStopNavigation, boxSize = 28.dp) {
                     CloseCrossVectorIcon(
                         tint = ObsidianColors.MutedSilver,
-                        modifier = Modifier.size(11.dp)
+                        modifier = Modifier.size(10.5.dp)
                     )
                 }
             }
@@ -445,9 +454,9 @@ fun BoxScope.LiveMapNavigationHudOverlay(
 
 /**
  * Large Google Maps-style Split-Pane Obsidian Destination Search Modal:
- * - Left pane: Search bar, Avoid Tolls switch, quick categories, selectable result list.
- * - Right pane: Interactive pinch/pan/zoom MapLibre preview showing all markers, selected pin,
+ * - Left pane (70%): Interactive pinch/pan/zoom MapLibre preview showing all markers, selected pin,
  *   live OSRM preview route, `+`/`−`/`◎` controls, and prominent "Berangkat" / "Let's Go" CTA.
+ * - Right pane (30%): Auto-loading search bar, Avoid Tolls switch, quick categories, selectable result list.
  */
 @Composable
 fun BoxScope.LiveMapSearchOverlay(
@@ -474,13 +483,17 @@ fun BoxScope.LiveMapSearchOverlay(
     var previewError by remember { mutableStateOf<String?>(null) }
     var fitRouteMode by remember { mutableStateOf(false) }
     var cameraFocusToken by remember { mutableIntStateOf(0) }
+    var searchJob by remember { mutableStateOf<Job?>(null) }
+    var lastSearchedQuery by remember { mutableStateOf("") }
     val focusRequester = remember { FocusRequester() }
 
-    fun executeSearch(q: String) {
+    fun executeSearch(q: String, hideKeyboard: Boolean = true) {
         val clean = q.trim()
         if (clean.isEmpty()) return
-        keyboardController?.hide()
-        scope.launch {
+        if (hideKeyboard) keyboardController?.hide()
+        searchJob?.cancel()
+        lastSearchedQuery = clean
+        searchJob = scope.launch {
             isSearching = true
             searchHint = null
             previewError = null
@@ -513,6 +526,9 @@ fun BoxScope.LiveMapSearchOverlay(
             delay(80L)
             runCatching { focusRequester.requestFocus() }
         } else {
+            searchJob?.cancel()
+            searchJob = null
+            lastSearchedQuery = ""
             query = ""
             results = emptyList()
             selectedPlace = null
@@ -523,6 +539,27 @@ fun BoxScope.LiveMapSearchOverlay(
             isSearching = false
             fitRouteMode = false
         }
+    }
+
+    // Debounced auto-search after user pauses typing
+    LaunchedEffect(visible, query) {
+        if (!visible) return@LaunchedEffect
+        val clean = query.trim()
+        if (clean.isEmpty()) {
+            searchJob?.cancel()
+            searchJob = null
+            isSearching = false
+            lastSearchedQuery = ""
+            results = emptyList()
+            selectedPlace = null
+            previewRoute = null
+            searchHint = null
+            previewError = null
+            return@LaunchedEffect
+        }
+        if (clean.length < 3 || clean == lastSearchedQuery) return@LaunchedEffect
+        delay(500L)
+        executeSearch(clean, hideKeyboard = false)
     }
 
     // Fetch preview route whenever selectedPlace or avoidTolls changes while modal is open
@@ -573,9 +610,9 @@ fun BoxScope.LiveMapSearchOverlay(
     ) {
         Row(
             modifier = Modifier
-                .fillMaxWidth(0.92f)
+                .fillMaxWidth(0.95f)
                 .fillMaxHeight(0.86f)
-                .widthIn(max = 940.dp)
+                .widthIn(max = 1040.dp)
                 .heightIn(max = 580.dp)
                 .shadow(
                     elevation = 32.dp,
@@ -597,236 +634,10 @@ fun BoxScope.LiveMapSearchOverlay(
                 .padding(14.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // LEFT PANE: Search input, Avoid Tolls, Quick categories, and Selectable Results List
-            Column(
-                modifier = Modifier
-                    .weight(0.41f)
-                    .fillMaxHeight(),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = if (isIdLang) "Cari Tujuan" else "Find Destination",
-                        color = ObsidianColors.PureSilver,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    Text(
-                        text = if (isIdLang) "Hindari Tol" else "Avoid Tolls",
-                        color = if (avoidTolls) ObsidianColors.DeepObsidian else ObsidianColors.MutedSilver,
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Medium,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(
-                                if (avoidTolls) ObsidianColors.ChampagneAccent else ObsidianColors.DarkGreyButton
-                            )
-                            .clickable(
-                                interactionSource = remember { MutableInteractionSource() },
-                                indication = null
-                            ) { avoidTolls = !avoidTolls }
-                            .padding(start = 9.dp, end = 9.dp, top = 5.dp, bottom = 5.dp)
-                    )
-                }
-
-                // Search bar + button
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(7.dp)
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(ObsidianColors.DarkGreyButton)
-                            .padding(start = 11.dp, end = 10.dp, top = 9.dp, bottom = 9.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        MagnifierVectorIcon(
-                            tint = ObsidianColors.ChampagneAccent,
-                            modifier = Modifier.size(14.dp)
-                        )
-                        Box(modifier = Modifier.weight(1f)) {
-                            if (query.isEmpty()) {
-                                Text(
-                                    text = if (isIdLang) "Ketik tujuan atau alamat..." else "Search address or place...",
-                                    color = ObsidianColors.DimSilver,
-                                    fontSize = 12.sp,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                            BasicTextField(
-                                value = query,
-                                onValueChange = { query = it },
-                                singleLine = true,
-                                textStyle = TextStyle(
-                                    color = ObsidianColors.PureSilver,
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Medium
-                                ),
-                                cursorBrush = SolidColor(ObsidianColors.ChampagneAccent),
-                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                                keyboardActions = KeyboardActions(onSearch = { executeSearch(query) }),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .focusRequester(focusRequester)
-                            )
-                        }
-                    }
-
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(ObsidianColors.ChampagneAccent)
-                            .clickable { executeSearch(query) }
-                            .padding(start = 13.dp, end = 13.dp, top = 9.dp, bottom = 9.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = if (isSearching) "..." else if (isIdLang) "Cari" else "Go",
-                            color = ObsidianColors.DeepObsidian,
-                            fontSize = 11.5.sp,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                    }
-                }
-
-                // Quick monochrome category presets
-                val quickPresets = remember(isIdLang) {
-                    if (isIdLang) {
-                        listOf("SPBU", "Indomaret", "Masjid", "Rest Area", "Bengkel")
-                    } else {
-                        listOf("Gas Station", "Minimarket", "Mosque", "Rest Area", "Workshop")
-                    }
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
-                ) {
-                    quickPresets.forEach { presetLabel ->
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(ObsidianColors.DarkGreyButton)
-                                .clickable {
-                                    query = presetLabel
-                                    executeSearch(presetLabel)
-                                }
-                                .padding(start = 4.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = presetLabel,
-                                color = ObsidianColors.PureSilver,
-                                fontSize = 9.8.sp,
-                                fontWeight = FontWeight.Medium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-                }
-
-                val leftHint = when {
-                    !routeError.isNullOrBlank() -> routeError
-                    !searchHint.isNullOrBlank() -> searchHint
-                    results.isEmpty() && !isSearching -> if (isIdLang) {
-                        "Cari tempat lalu ketuk hasil untuk mengecek titiknya di peta."
-                    } else {
-                        "Search and tap a result to inspect its exact spot on the map."
-                    }
-                    else -> null
-                }
-                if (leftHint != null) {
-                    Text(
-                        text = leftHint,
-                        color = if (!routeError.isNullOrBlank()) ObsidianColors.AmberCaution else ObsidianColors.MutedSilver,
-                        fontSize = 10.5.sp,
-                        fontWeight = FontWeight.Normal
-                    )
-                }
-
-                // Results list: tapping highlights the place and centers the preview map on the right
-                LazyColumn(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f),
-                    contentPadding = PaddingValues(vertical = 2.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    items(results) { place ->
-                        val isSelected = selectedPlace != null &&
-                            place.name == selectedPlace!!.name &&
-                            place.lat == selectedPlace!!.lat &&
-                            place.lng == selectedPlace!!.lng
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(
-                                    if (isSelected) {
-                                        ObsidianColors.ChampagneAccent.copy(alpha = 0.16f)
-                                    } else {
-                                        ObsidianColors.DarkGreyButton.copy(alpha = 0.72f)
-                                    }
-                                )
-                                .clickable {
-                                    selectedPlace = place
-                                    fitRouteMode = false
-                                    cameraFocusToken++
-                                }
-                                .padding(start = 11.dp, end = 11.dp, top = 9.dp, bottom = 9.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Column(
-                                modifier = Modifier.weight(1f),
-                                verticalArrangement = Arrangement.spacedBy(2.dp)
-                            ) {
-                                Text(
-                                    text = place.name,
-                                    color = if (isSelected) ObsidianColors.ChampagneAccent else ObsidianColors.PureSilver,
-                                    fontSize = 11.5.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                if (place.subtitle.isNotBlank()) {
-                                    Text(
-                                        text = place.subtitle,
-                                        color = ObsidianColors.MutedSilver,
-                                        fontSize = 9.8.sp,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                            }
-                            if (place.distanceMeters != null) {
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text(
-                                    text = LiveMapNavigationEngine.formatDistance(place.distanceMeters, isIdLang),
-                                    color = ObsidianColors.ChampagneAccent,
-                                    fontSize = 10.5.sp,
-                                    fontWeight = FontWeight.Medium
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
-            // RIGHT PANE: Interactive pinch/pan/zoom MapLibre preview + controls + "Berangkat" / "Let's Go" CTA
+            // LEFT PANE (70%): Interactive pinch/pan/zoom MapLibre preview + controls + "Berangkat" / "Let's Go" CTA
             Box(
                 modifier = Modifier
-                    .weight(0.59f)
+                    .weight(0.70f)
                     .fillMaxHeight()
                     .clip(RoundedCornerShape(14.dp))
                     .background(Color(0xFF06070A))
@@ -872,9 +683,9 @@ fun BoxScope.LiveMapSearchOverlay(
                     if (activePlace == null) {
                         Text(
                             text = if (isIdLang) {
-                                "Pilih lokasi di kiri untuk memeriksa titik & jalur di peta"
+                                "Pilih lokasi di kanan untuk memeriksa titik & jalur di peta"
                             } else {
-                                "Select a place on the left to inspect its exact location on the map"
+                                "Select a place on the right to inspect its exact location on the map"
                             },
                             color = ObsidianColors.MutedSilver,
                             fontSize = 11.sp,
@@ -958,6 +769,236 @@ fun BoxScope.LiveMapSearchOverlay(
                                     color = ObsidianColors.DeepObsidian,
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // RIGHT PANE (30%): Search input, Avoid Tolls, Quick categories, and Selectable Results List
+            Column(
+                modifier = Modifier
+                    .weight(0.30f)
+                    .fillMaxHeight(),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = if (isIdLang) "Cari Tujuan" else "Find Destination",
+                        color = ObsidianColors.PureSilver,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    Text(
+                        text = if (isIdLang) "Hindari Tol" else "Avoid Tolls",
+                        color = if (avoidTolls) ObsidianColors.DeepObsidian else ObsidianColors.MutedSilver,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(
+                                if (avoidTolls) ObsidianColors.ChampagneAccent else ObsidianColors.DarkGreyButton
+                            )
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null
+                            ) { avoidTolls = !avoidTolls }
+                            .padding(start = 9.dp, end = 9.dp, top = 5.dp, bottom = 5.dp)
+                    )
+                }
+
+                // Search bar (auto-loads after typing without needing a separate Go button)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(ObsidianColors.DarkGreyButton)
+                        .padding(start = 11.dp, end = 9.dp, top = 8.dp, bottom = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    MagnifierVectorIcon(
+                        tint = ObsidianColors.ChampagneAccent,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Box(modifier = Modifier.weight(1f)) {
+                        if (query.isEmpty()) {
+                            Text(
+                                text = if (isIdLang) "Ketik tujuan atau alamat..." else "Search address or place...",
+                                color = ObsidianColors.DimSilver,
+                                fontSize = 12.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        BasicTextField(
+                            value = query,
+                            onValueChange = { query = it },
+                            singleLine = true,
+                            textStyle = TextStyle(
+                                color = ObsidianColors.PureSilver,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium
+                            ),
+                            cursorBrush = SolidColor(ObsidianColors.ChampagneAccent),
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                            keyboardActions = KeyboardActions(onSearch = { executeSearch(query, hideKeyboard = true) }),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .focusRequester(focusRequester)
+                        )
+                    }
+                    if (isSearching) {
+                        Text(
+                            text = "...",
+                            color = ObsidianColors.ChampagneAccent,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    } else if (query.isNotEmpty()) {
+                        Box(
+                            modifier = Modifier
+                                .size(18.dp)
+                                .clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null
+                                ) { query = "" },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            CloseCrossVectorIcon(
+                                tint = ObsidianColors.MutedSilver,
+                                modifier = Modifier.size(10.dp)
+                            )
+                        }
+                    }
+                }
+
+                // Quick monochrome category presets (horizontally scrollable so labels stay crisp in 30% pane)
+                val quickPresets = remember(isIdLang) {
+                    if (isIdLang) {
+                        listOf("SPBU", "Indomaret", "Masjid", "Rest Area", "Bengkel")
+                    } else {
+                        listOf("Gas Station", "Minimarket", "Mosque", "Rest Area", "Workshop")
+                    }
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    quickPresets.forEach { presetLabel ->
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(ObsidianColors.DarkGreyButton)
+                                .clickable {
+                                    query = presetLabel
+                                    executeSearch(presetLabel, hideKeyboard = true)
+                                }
+                                .padding(horizontal = 9.dp, vertical = 6.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = presetLabel,
+                                color = ObsidianColors.PureSilver,
+                                fontSize = 9.8.sp,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+
+                val rightHint = when {
+                    !routeError.isNullOrBlank() -> routeError
+                    !searchHint.isNullOrBlank() -> searchHint
+                    results.isEmpty() && !isSearching -> if (isIdLang) {
+                        "Cari tempat lalu ketuk hasil untuk mengecek titiknya di peta."
+                    } else {
+                        "Search and tap a result to inspect its exact spot on the map."
+                    }
+                    else -> null
+                }
+                if (rightHint != null) {
+                    Text(
+                        text = rightHint,
+                        color = if (!routeError.isNullOrBlank()) ObsidianColors.AmberCaution else ObsidianColors.MutedSilver,
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.Normal
+                    )
+                }
+
+                // Results list: tapping highlights the place and centers the preview map on the left
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f),
+                    contentPadding = PaddingValues(vertical = 2.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    items(results) { place ->
+                        val isSelected = selectedPlace != null &&
+                            place.name == selectedPlace!!.name &&
+                            place.lat == selectedPlace!!.lat &&
+                            place.lng == selectedPlace!!.lng
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(
+                                    if (isSelected) {
+                                        ObsidianColors.ChampagneAccent.copy(alpha = 0.16f)
+                                    } else {
+                                        ObsidianColors.DarkGreyButton.copy(alpha = 0.72f)
+                                    }
+                                )
+                                .clickable {
+                                    selectedPlace = place
+                                    fitRouteMode = false
+                                    cameraFocusToken++
+                                }
+                                .padding(start = 11.dp, end = 11.dp, top = 9.dp, bottom = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Text(
+                                    text = place.name,
+                                    color = if (isSelected) ObsidianColors.ChampagneAccent else ObsidianColors.PureSilver,
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                if (place.subtitle.isNotBlank()) {
+                                    Text(
+                                        text = place.subtitle,
+                                        color = ObsidianColors.MutedSilver,
+                                        fontSize = 9.8.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                            if (place.distanceMeters != null) {
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = LiveMapNavigationEngine.formatDistance(place.distanceMeters, isIdLang),
+                                    color = ObsidianColors.ChampagneAccent,
+                                    fontSize = 10.5.sp,
+                                    fontWeight = FontWeight.Medium
                                 )
                             }
                         }
@@ -1101,17 +1142,18 @@ private fun BoxScope.PreviewInteractiveMapCanvas(
                 }
                 if (style.getLayer(PREVIEW_ROUTE_CASING_LAYER_ID) == null) {
                     val casing = LineLayer(PREVIEW_ROUTE_CASING_LAYER_ID, PREVIEW_ROUTE_SOURCE_ID).withProperties(
-                        PropertyFactory.lineColor("#243A5E"),
+                        PropertyFactory.lineColor("#1D4ED8"),
                         PropertyFactory.lineOpacity(0.55f),
+                        PropertyFactory.lineBlur(3.0f),
                         PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
                         PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND),
                         PropertyFactory.lineWidth(
                             Expression.interpolate(
                                 Expression.exponential(1.5f),
                                 Expression.zoom(),
-                                Expression.stop(10, 6f),
-                                Expression.stop(15, 13f),
-                                Expression.stop(18, 22f)
+                                Expression.stop(10, 8f),
+                                Expression.stop(15, 16f),
+                                Expression.stop(18, 26f)
                             )
                         )
                     )
@@ -1123,8 +1165,8 @@ private fun BoxScope.PreviewInteractiveMapCanvas(
                 }
                 if (style.getLayer(PREVIEW_ROUTE_LINE_LAYER_ID) == null) {
                     val line = LineLayer(PREVIEW_ROUTE_LINE_LAYER_ID, PREVIEW_ROUTE_SOURCE_ID).withProperties(
-                        PropertyFactory.lineColor("#7FA8D9"),
-                        PropertyFactory.lineOpacity(0.95f),
+                        PropertyFactory.lineColor("#38BDF8"),
+                        PropertyFactory.lineOpacity(1.0f),
                         PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
                         PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND),
                         PropertyFactory.lineWidth(
@@ -1355,12 +1397,13 @@ private fun MapOverlayControlButton(
 @Composable
 private fun HudIconActionBox(
     onClick: () -> Unit,
+    boxSize: Dp = 28.dp,
     content: @Composable () -> Unit
 ) {
     Box(
         modifier = Modifier
-            .size(28.dp)
-            .clip(RoundedCornerShape(8.dp))
+            .size(boxSize)
+            .clip(RoundedCornerShape(7.dp))
             .background(ObsidianColors.DarkGreyButton)
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center

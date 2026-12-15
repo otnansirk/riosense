@@ -71,6 +71,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import id.bangsadigital.riosense.BuildConfig
 import id.bangsadigital.riosense.R
+import id.bangsadigital.riosense.audio.VoiceLanguageMode
 import id.bangsadigital.riosense.audio.VoiceReplyPolicy
 import id.bangsadigital.riosense.data.AppUpdateManager
 import id.bangsadigital.riosense.data.BackgroundAppTrimmer
@@ -1096,6 +1097,7 @@ private fun VoiceAudioSettingsPane(
     val s = appStrings()
     val context = LocalContext.current
     val voiceReplyOn by VoiceReplyPolicy.enabled.collectAsState()
+    val voiceLangMode by VoiceReplyPolicy.languageMode.collectAsState()
     val wakeWordOn by WakeWordSignals.enabled.collectAsState()
     val wakeSensitivity by WakeWordSignals.sensitivity.collectAsState()
 
@@ -1140,6 +1142,22 @@ private fun VoiceAudioSettingsPane(
                     checked = voiceReplyOn,
                     onCheckedChange = { VoiceReplyPolicy.setEnabled(context, it) }
                 )
+            }
+            SettingsHairlineDivider()
+            SettingsRowShell(label = if (isIdLang) "Bahasa suara" else "Voice language") {
+                ObsidianSegmentedRow {
+                    listOf(
+                        VoiceLanguageMode.AUTO to (if (isIdLang) "Otomatis" else "Auto"),
+                        VoiceLanguageMode.ID to "Indonesia",
+                        VoiceLanguageMode.EN to "English"
+                    ).forEach { (mode, label) ->
+                        ObsidianSegment(
+                            text = label,
+                            selected = voiceLangMode == mode,
+                            onClick = { VoiceReplyPolicy.setLanguageMode(context, mode) }
+                        )
+                    }
+                }
             }
         }
     }
