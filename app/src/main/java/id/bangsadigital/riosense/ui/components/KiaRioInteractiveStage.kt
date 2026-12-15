@@ -918,7 +918,7 @@ fun KiaRioInteractiveStage(
                         isBrakingOrStopped = currentSpeedKmh <= 2 || lights.brake,
                         turnSwayDeg = turnSwayDeg,
                         modifier = Modifier
-                            .fillMaxHeight(0.37f)
+                            .fillMaxHeight(0.33f)
                             .aspectRatio(643f / 680f)
                             .align(BiasAlignment(0f, 0.36f))
                     )
