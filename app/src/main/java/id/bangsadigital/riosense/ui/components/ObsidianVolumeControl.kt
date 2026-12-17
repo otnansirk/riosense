@@ -4,7 +4,6 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
-import android.media.AudioManager
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -25,6 +24,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -50,6 +50,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import id.bangsadigital.riosense.audio.HeadUnitVolumeController
 import id.bangsadigital.riosense.ui.theme.ObsidianColors
 import kotlin.math.roundToInt
 
@@ -65,63 +66,13 @@ fun ObsidianVolumeSlider(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    val audioManager = remember(context) {
-        context.applicationContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager
-    }
+    val volState by HeadUnitVolumeController.state.collectAsState()
 
-    val maxVol = remember(audioManager) {
-        audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
-    }
-    val minVol = remember(audioManager) {
-        runCatching { audioManager.getStreamMinVolume(AudioManager.STREAM_MUSIC) }
-            .getOrDefault(0)
-            .coerceIn(0, maxVol - 1)
-    }
-    val span = (maxVol - minVol).coerceAtLeast(1)
-
-    var currentVol by remember(audioManager) {
-        mutableIntStateOf(audioManager.getStreamVolume(AudioManager.STREAM_MUSIC).coerceIn(minVol, maxVol))
-    }
-    var isMuted by remember(audioManager) {
-        mutableStateOf(runCatching { audioManager.isStreamMute(AudioManager.STREAM_MUSIC) }.getOrDefault(false))
-    }
-    var lastNonZeroVol by remember(audioManager) {
-        mutableIntStateOf(
-            if (currentVol > minVol) currentVol else (minVol + (span / 3).coerceAtLeast(1)).coerceIn(minVol, maxVol)
-        )
-    }
-
-    fun refreshVolume() {
-        val v = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC).coerceIn(minVol, maxVol)
-        val mutedNow = runCatching { audioManager.isStreamMute(AudioManager.STREAM_MUSIC) }.getOrDefault(false)
-        currentVol = v
-        isMuted = mutedNow
-        if (!mutedNow && v > minVol) {
-            lastNonZeroVol = v
-        }
-    }
-
-    fun applyTargetVolume(target: Int) {
-        val clamped = target.coerceIn(minVol, maxVol)
-        if (clamped > minVol && isMuted) {
-            runCatching {
-                audioManager.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_UNMUTE, 0)
-            }
-        }
-        runCatching {
-            audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, clamped, 0)
-        }
-        if (clamped > minVol) {
-            lastNonZeroVol = clamped
-        }
-        refreshVolume()
-    }
-
-    DisposableEffect(context, audioManager) {
-        refreshVolume()
+    DisposableEffect(context) {
+        HeadUnitVolumeController.refreshFromSystem(context)
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(ctx: Context?, intent: Intent?) {
-                refreshVolume()
+                HeadUnitVolumeController.refreshFromSystem(context)
             }
         }
         runCatching {
@@ -137,13 +88,9 @@ fun ObsidianVolumeSlider(
         }
     }
 
-    val fraction = if (isMuted || currentVol <= minVol) {
-        0f
-    } else {
-        ((currentVol - minVol).toFloat() / span.toFloat()).coerceIn(0f, 1f)
-    }
-    val pct = (fraction * 100f).roundToInt().coerceIn(0, 100)
-    val effectiveMuted = isMuted || currentVol <= minVol
+    val effectiveMuted = volState.muted || volState.percent <= 0
+    val pct = if (effectiveMuted) 0 else volState.percent.coerceIn(0, 100)
+    val fraction = (pct / 100f).coerceIn(0f, 1f)
 
     var trackWidthPx by remember { mutableIntStateOf(0) }
     val density = LocalDensity.current
@@ -163,24 +110,7 @@ fun ObsidianVolumeSlider(
                     indication = null
                 ) {
                     onInteract()
-                    if (effectiveMuted) {
-                        val restore = lastNonZeroVol.coerceIn(minVol + 1, maxVol)
-                        runCatching {
-                            audioManager.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_UNMUTE, 0)
-                        }
-                        applyTargetVolume(restore)
-                    } else {
-                        lastNonZeroVol = currentVol.coerceIn(minVol + 1, maxVol)
-                        runCatching {
-                            audioManager.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_MUTE, 0)
-                        }
-                        val mutedAfter = runCatching { audioManager.isStreamMute(AudioManager.STREAM_MUSIC) }.getOrDefault(false)
-                        if (!mutedAfter) {
-                            applyTargetVolume(minVol)
-                        } else {
-                            refreshVolume()
-                        }
-                    }
+                    HeadUnitVolumeController.toggleMute(context)
                 },
             contentAlignment = Alignment.Center
         ) {
@@ -197,28 +127,28 @@ fun ObsidianVolumeSlider(
                 .weight(1f)
                 .height(32.dp)
                 .onSizeChanged { trackWidthPx = it.width }
-                .pointerInput(minVol, maxVol) {
+                .pointerInput(context) {
                     detectTapGestures { offset ->
                         val w = size.width.toFloat().coerceAtLeast(1f)
                         val f = (offset.x / w).coerceIn(0f, 1f)
                         onInteract()
-                        applyTargetVolume(minVol + (f * span).roundToInt())
+                        HeadUnitVolumeController.setPercent(context, (f * 100f).roundToInt())
                     }
                 }
-                .pointerInput(minVol, maxVol) {
+                .pointerInput(context) {
                     detectHorizontalDragGestures(
                         onDragStart = { startOffset ->
                             val w = size.width.toFloat().coerceAtLeast(1f)
                             val f = (startOffset.x / w).coerceIn(0f, 1f)
                             onInteract()
-                            applyTargetVolume(minVol + (f * span).roundToInt())
+                            HeadUnitVolumeController.setPercent(context, (f * 100f).roundToInt())
                         },
                         onHorizontalDrag = { change, _ ->
                             change.consume()
                             val w = size.width.toFloat().coerceAtLeast(1f)
                             val f = (change.position.x / w).coerceIn(0f, 1f)
                             onInteract()
-                            applyTargetVolume(minVol + (f * span).roundToInt())
+                            HeadUnitVolumeController.setPercent(context, (f * 100f).roundToInt())
                         }
                     )
                 },
@@ -260,9 +190,7 @@ fun ObsidianVolumeSlider(
                     indication = null
                 ) {
                     onInteract()
-                    val step = maxOf(1, (span + 5) / 10)
-                    val base = if (effectiveMuted) minVol else currentVol
-                    applyTargetVolume(base + step)
+                    HeadUnitVolumeController.stepBy(context, +10)
                 },
             contentAlignment = Alignment.Center
         ) {

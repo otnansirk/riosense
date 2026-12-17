@@ -11,6 +11,8 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <!-- Microphone permission for RioSense Voice Command -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- Allow global software master-gain attenuation on fixed-volume MCU Head Units -->
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <!-- "Hey Rio" wake word: microphone foreground service (Android 14+) -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
     <!-- Trip tracking: location foreground service so GPS stays alive while Maps is in front -->

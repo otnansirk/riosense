@@ -63,16 +63,22 @@ jobs:
             echo "::error::Secret ANDROID_KEYSTORE_BASE64 is missing. Add it in GitHub Repo Settings -> Secrets -> Actions so OTA updates keep the same APK signature."
             exit 1
           fi
-          mkdir -p "$HOME/.android"
-          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$HOME/.android/debug.keystore"
-          chmod 600 "$HOME/.android/debug.keystore"
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '\r\n ' | base64 --decode > "${{ runner.temp }}/riosense.keystore"
+          chmod 600 "${{ runner.temp }}/riosense.keystore"
+          keytool -list -v -keystore "${{ runner.temp }}/riosense.keystore" -storepass android -alias androiddebugkey | grep -E "Alias name:|SHA256:"
 
       - name: Build R8 Release APK
+        env:
+          RIOSENSE_KEYSTORE_PATH: ${{ runner.temp }}/riosense.keystore
         run: |
           gradle assembleRelease --no-daemon -Dorg.gradle.jvmargs="-Xmx3072m -XX:MaxMetaspaceSize=768m"
           mkdir -p output
           cp app/build/outputs/apk/release/app-release.apk output/RioSense-release.apk
           ls -lh output/RioSense-release.apk
+          APKSIGNER="$(ls -d "${ANDROID_HOME}/build-tools"/*/apksigner 2>/dev/null | sort -V | tail -n 1)"
+          if [ -n "$APKSIGNER" ]; then
+            "$APKSIGNER" verify --print-certs output/RioSense-release.apk
+          fi
 
       - name: Publish English GitHub Release with APK
         env:

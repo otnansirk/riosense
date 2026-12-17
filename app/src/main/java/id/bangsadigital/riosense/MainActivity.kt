@@ -56,6 +56,7 @@ import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
+import id.bangsadigital.riosense.audio.HeadUnitVolumeController
 import id.bangsadigital.riosense.audio.VoiceReminderEngine
 import id.bangsadigital.riosense.data.AppUpdateManager
 import id.bangsadigital.riosense.data.LiveMapNavigationEngine
@@ -1012,6 +1013,7 @@ class MainActivity : ComponentActivity() {
         if (::semanticNluEngine.isInitialized) semanticNluEngine.close()
         if (::voiceReminderEngine.isInitialized) voiceReminderEngine.shutdown()
         if (::voiceReplyEngine.isInitialized) voiceReplyEngine.release()
+        HeadUnitVolumeController.release()
         super.onDestroy()
     }
 

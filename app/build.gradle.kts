@@ -11,12 +11,28 @@ android {
         applicationId = "id.bangsadigital.riosense"
         minSdk = 26
         targetSdk = 34
-        versionCode = 20
-        versionName = "1.0.0-beta.20"
+        versionCode = 21
+        versionName = "1.0.0-beta.21"
         // Head units (and phones used for testing) are ARM. Dropping x86/x86_64 removes ~45 MB of unused
         // native libraries.
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a")
+        }
+    }
+
+    signingConfigs {
+        getByName("debug") {
+            val customStorePath = System.getenv("RIOSENSE_KEYSTORE_PATH")
+            if (!customStorePath.isNullOrBlank()) {
+                val ksFile = file(customStorePath)
+                require(ksFile.exists() && ksFile.length() > 100L) {
+                    "RIOSENSE_KEYSTORE_PATH is missing or invalid: $customStorePath"
+                }
+                storeFile = ksFile
+                storePassword = System.getenv("RIOSENSE_KEYSTORE_PASS") ?: "android"
+                keyAlias = System.getenv("RIOSENSE_KEY_ALIAS") ?: "androiddebugkey"
+                keyPassword = System.getenv("RIOSENSE_KEY_PASS") ?: "android"
+            }
         }
     }
 
