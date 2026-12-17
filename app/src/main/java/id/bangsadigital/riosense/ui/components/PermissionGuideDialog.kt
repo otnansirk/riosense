@@ -23,7 +23,8 @@ enum class SystemPermissionGuide {
     MIC_BLOCKED,
     MEDIA_ACCESS,
     OVERLAY,
-    USAGE_ACCESS
+    USAGE_ACCESS,
+    ACCESSIBILITY
 }
 
 @Composable
@@ -101,6 +102,19 @@ fun PermissionGuideDialog(
                 "1. Cari dan ketuk RioSense di daftar\n2. Nyalakan Izinkan akses penggunaan"
             } else {
                 "1. Find and tap RioSense in the list\n2. Turn on Permit usage access"
+            }
+        }
+        SystemPermissionGuide.ACCESSIBILITY -> {
+            title = if (isIdLang) "Aktifkan Recent Apps di Dock" else "Enable Recent Apps in Dock"
+            reason = if (isIdLang) {
+                "Izin aksesibilitas Android dibutuhkan agar tombol Recent Apps di Global Dock bisa membuka daftar aplikasi terbaru. RioSense tidak membaca isi layar."
+            } else {
+                "Android Accessibility access is required so the Global Dock Recent Apps button can open the system switcher. RioSense does not read screen content."
+            }
+            steps = if (isIdLang) {
+                "1. Buka daftar Layanan Terunduh / Aksesibilitas\n2. Pilih RioSense System Actions\n3. Nyalakan saklar lalu ketuk Izinkan"
+            } else {
+                "1. Open Downloaded Services / Accessibility\n2. Select RioSense System Actions\n3. Turn on the switch and tap Allow"
             }
         }
     }

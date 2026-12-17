@@ -38,6 +38,7 @@ import android.widget.HorizontalScrollView
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
+import android.widget.Toast
 import androidx.core.content.ContextCompat
 import id.bangsadigital.riosense.MainActivity
 import id.bangsadigital.riosense.R
@@ -58,6 +59,7 @@ import id.bangsadigital.riosense.model.LauncherSettings
 import id.bangsadigital.riosense.model.VehicleTelemetry
 import id.bangsadigital.riosense.model.VoiceButtonStyle
 import id.bangsadigital.riosense.ui.components.IslandSignals
+import id.bangsadigital.riosense.ui.i18n.AppLanguage
 import id.bangsadigital.riosense.ui.theme.computeHeadUnitUiScale
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -644,9 +646,35 @@ class GlobalDockOverlayService : Service() {
                 contentPaddingPx = dp(drawerPadDp),
                 dockSize = dockSize,
                 isHorizontal = isHorizontal,
-                isLast = true
+                isLast = false
             ) {
                 openRioSensePage(LAUNCHER_PAGE_APPS)
+                if (autoHideOnAction) hideTransientDock()
+            }
+        )
+
+        // 3. Fixed Recent Apps Switcher Button (triggers native Android Recents via AccessibilityService)
+        outerRow.addView(
+            createDockIconButton(
+                bitmap = createRecentsVectorBitmap(dp(dockSize.drawerGlyphDp + 4)),
+                contentPaddingPx = dp(drawerPadDp),
+                dockSize = dockSize,
+                isHorizontal = isHorizontal,
+                isLast = true
+            ) {
+                if (!RioSenseSystemActionService.openRecents()) {
+                    val isId = IslandSignals.language.value == AppLanguage.ID
+                    Toast.makeText(
+                        this,
+                        if (isId) {
+                            "Aktifkan RioSense System Actions di Aksesibilitas untuk Recent Apps"
+                        } else {
+                            "Enable RioSense System Actions in Accessibility for Recent Apps"
+                        },
+                        Toast.LENGTH_SHORT
+                    ).show()
+                    RioSenseSystemActionService.openAccessibilitySettings(this)
+                }
                 if (autoHideOnAction) hideTransientDock()
             }
         )
@@ -1111,6 +1139,42 @@ class GlobalDockOverlayService : Service() {
                 canvas.drawRoundRect(rect, r, r, paint)
             }
         }
+        return bmp
+    }
+
+    private fun createRecentsVectorBitmap(sizePx: Int): Bitmap {
+        val bmp = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bmp)
+        val w = sizePx.toFloat()
+        val h = sizePx.toFloat()
+        val stroke = w * 0.085f
+        val frontPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0xFFB8C0CC.toInt()
+            style = Paint.Style.STROKE
+            strokeWidth = stroke
+            strokeCap = Paint.Cap.ROUND
+            strokeJoin = Paint.Join.ROUND
+        }
+        val backPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0x99B8C0CC.toInt()
+            style = Paint.Style.STROKE
+            strokeWidth = stroke
+            strokeCap = Paint.Cap.ROUND
+            strokeJoin = Paint.Join.ROUND
+        }
+        canvas.drawRoundRect(
+            RectF(w * 0.16f, h * 0.30f, w * 0.68f, h * 0.82f),
+            w * 0.11f,
+            h * 0.11f,
+            frontPaint
+        )
+        val backCard = Path().apply {
+            moveTo(w * 0.34f, h * 0.18f)
+            lineTo(w * 0.72f, h * 0.18f)
+            quadTo(w * 0.84f, h * 0.18f, w * 0.84f, h * 0.30f)
+            lineTo(w * 0.84f, h * 0.66f)
+        }
+        canvas.drawPath(backCard, backPaint)
         return bmp
     }
 

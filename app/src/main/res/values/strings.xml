@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">RioSense</string>
+    <string name="accessibility_recents_description">Allows the RioSense Global Dock Recent Apps button to open Android\'s native Recent Apps switcher. Does not read screen content or personal data.</string>
 </resources>

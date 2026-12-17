@@ -85,6 +85,7 @@ import id.bangsadigital.riosense.launcher.IconStyle
 import id.bangsadigital.riosense.launcher.IconStyler
 import id.bangsadigital.riosense.launcher.InstalledAppsRepository
 import id.bangsadigital.riosense.launcher.MediaSessionBridge
+import id.bangsadigital.riosense.launcher.RioSenseSystemActionService
 import id.bangsadigital.riosense.model.AppIconSize
 import id.bangsadigital.riosense.model.DockDisplayMode
 import id.bangsadigital.riosense.model.DockPosition
@@ -191,6 +192,7 @@ internal fun IPadSettingsContainer(
     val updateState by AppUpdateManager.state.collectAsState()
     val hasMediaAccess = rememberHasMediaAccess()
     val hasUsageAccess = rememberStatusOnResume { ForegroundAppTracker.hasUsageAccess(it) }
+    val hasAccessibilityAccess = rememberStatusOnResume { RioSenseSystemActionService.isEnabled(it) }
     val isDefaultHome = rememberIsDefaultLauncher()
     val missingPermissionsCount = listOf(
         hasMediaAccess,
@@ -198,6 +200,7 @@ internal fun IPadSettingsContainer(
         hasMicPermission,
         hasOverlayPermission,
         hasUsageAccess,
+        hasAccessibilityAccess,
         isDefaultHome
     ).count { !it }
 
@@ -546,6 +549,7 @@ internal fun IPadSettingsContainer(
                                 hasMicPermission = hasMicPermission,
                                 hasOverlayPermission = hasOverlayPermission,
                                 hasUsageAccess = hasUsageAccess,
+                                hasAccessibilityAccess = hasAccessibilityAccess,
                                 isDefaultHome = isDefaultHome,
                                 onRequestLocationPermission = onRequestLocationPermission,
                                 onRequestMicPermission = onRequestMicPermission,
@@ -583,6 +587,8 @@ internal fun IPadSettingsContainer(
                         onRequestOverlayPermission()
                     SystemPermissionGuide.USAGE_ACCESS ->
                         ForegroundAppTracker.openUsageAccessSettings(context)
+                    SystemPermissionGuide.ACCESSIBILITY ->
+                        RioSenseSystemActionService.openAccessibilitySettings(context)
                     SystemPermissionGuide.LOCATION_BLOCKED,
                     SystemPermissionGuide.MIC_BLOCKED -> {
                         runCatching {
@@ -1944,6 +1950,7 @@ private fun PermissionsSettingsPane(
     hasMicPermission: Boolean,
     hasOverlayPermission: Boolean,
     hasUsageAccess: Boolean,
+    hasAccessibilityAccess: Boolean,
     isDefaultHome: Boolean,
     onRequestLocationPermission: () -> Unit,
     onRequestMicPermission: () -> Unit,
@@ -2031,6 +2038,18 @@ private fun PermissionsSettingsPane(
                 granted = hasUsageAccess,
                 actionLabel = actionText(hasUsageAccess),
                 onClick = { onShowPermissionGuide(SystemPermissionGuide.USAGE_ACCESS) }
+            )
+            SettingsHairlineDivider()
+            PermissionItemRow(
+                title = if (isIdLang) "Aksesibilitas (Recent Apps Dock)" else "Accessibility (Dock Recent Apps)",
+                subtitle = if (isIdLang) {
+                    "Untuk tombol Recent Apps di Global Dock agar bisa berpindah aplikasi"
+                } else {
+                    "Lets the Global Dock Recent Apps button open Android's app switcher"
+                },
+                granted = hasAccessibilityAccess,
+                actionLabel = actionText(hasAccessibilityAccess),
+                onClick = { onShowPermissionGuide(SystemPermissionGuide.ACCESSIBILITY) }
             )
             SettingsHairlineDivider()
             PermissionItemRow(
