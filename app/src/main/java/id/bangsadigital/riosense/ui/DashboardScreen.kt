@@ -38,10 +38,12 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -120,6 +122,7 @@ import id.bangsadigital.riosense.data.VehicleRepository
 import id.bangsadigital.riosense.launcher.InstalledAppsRepository
 import id.bangsadigital.riosense.launcher.MediaSessionBridge
 import id.bangsadigital.riosense.launcher.RioSenseAppWidgetController
+import id.bangsadigital.riosense.launcher.RioSenseDockOverlayGuard
 import id.bangsadigital.riosense.launcher.ScreenBlackoutController
 import id.bangsadigital.riosense.model.BackgroundTarget
 import id.bangsadigital.riosense.model.BuiltInWidgetType
@@ -906,6 +909,14 @@ fun RioSenseDashboardScreen(
         // Shifted Workspace Container: keeps all page content clear of Always-Visible Dock while preserving per-page background behind it
         val haptic = LocalHapticFeedback.current
         val density = LocalDensity.current
+        val isImeVisible = WindowInsets.ime.getBottom(density) > 0
+        val shouldHideDockForInputOrModal = showLiveMapSearch || showSpotlightSearch || isImeVisible
+        LaunchedEffect(shouldHideDockForInputOrModal) {
+            RioSenseDockOverlayGuard.setSuppressed(shouldHideDockForInputOrModal)
+        }
+        DisposableEffect(Unit) {
+            onDispose { RioSenseDockOverlayGuard.setSuppressed(false) }
+        }
         val currentAppsStartPage by rememberUpdatedState(appsStartPageIndex)
         val currentTotalPages by rememberUpdatedState(totalPages)
         val currentAppChunks by rememberUpdatedState(appChunks)
@@ -2354,7 +2365,7 @@ fun RioSenseDashboardScreen(
         }
 
         // In-app Obsidian Dock fallback positioned in reserved edge space when global overlay permission is not granted yet
-        if (launcherSettings.dockEnabled && !hasOverlayPermission && !showBackgroundPicker) {
+        if (launcherSettings.dockEnabled && !hasOverlayPermission && !showBackgroundPicker && !shouldHideDockForInputOrModal) {
             Box(modifier = Modifier.fillMaxSize().then(quickBackdropBlurModifier)) {
                 InAppObsidianDock(
                     settings = launcherSettings,

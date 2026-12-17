@@ -22,6 +22,7 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.PI
 import kotlin.math.atan2
 import kotlin.math.cos
@@ -36,7 +37,20 @@ data class NavSearchPlace(
     val subtitle: String,
     val lat: Double,
     val lng: Double,
-    val distanceMeters: Int?
+    val distanceMeters: Int?,
+    val osmType: String? = null,
+    val osmId: Long? = null,
+    val category: String? = null
+)
+
+data class NavPlaceDetails(
+    val categoryLabel: String? = null,
+    val fullAddress: String? = null,
+    val openingHours: String? = null,
+    val phone: String? = null,
+    val website: String? = null,
+    val overview: String? = null,
+    val imageUrl: String? = null
 )
 
 enum class NavManeuverType {
@@ -116,6 +130,7 @@ object LiveMapNavigationEngine {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var rerouteJob: Job? = null
+    private val placeDetailsCache = ConcurrentHashMap<String, NavPlaceDetails>()
 
     private val _state = MutableStateFlow(LiveMapNavState())
     val state: StateFlow<LiveMapNavState> = _state.asStateFlow()
@@ -735,13 +750,24 @@ object LiveMapNavigationEngine {
             } else {
                 null
             }
+            val osmType = props.optString("osm_type").trim()
+                .uppercase(Locale.US)
+                .takeIf { it in setOf("N", "W", "R") }
+            val osmId = props.optLong("osm_id", 0L).takeIf { it > 0L }
+            val category = props.optString("osm_value").trim()
+                .ifBlank { props.optString("osm_key").trim() }
+                .takeIf { it.isNotBlank() }
+
             results.add(
                 NavSearchPlace(
                     name = name,
                     subtitle = subtitleParts.take(3).joinToString(" · "),
                     lat = lat,
                     lng = lng,
-                    distanceMeters = distM
+                    distanceMeters = distM,
+                    osmType = osmType,
+                    osmId = osmId,
+                    category = category
                 )
             )
         }
@@ -783,17 +809,206 @@ object LiveMapNavigationEngine {
             } else {
                 null
             }
+            val osmType = when (obj.optString("osm_type").trim().lowercase(Locale.US)) {
+                "node" -> "N"
+                "way" -> "W"
+                "relation" -> "R"
+                else -> null
+            }
+            val osmId = obj.optLong("osm_id", 0L).takeIf { it > 0L }
+            val category = obj.optString("type").trim()
+                .ifBlank { obj.optString("category").trim() }
+                .takeIf { it.isNotBlank() }
+
             results.add(
                 NavSearchPlace(
                     name = shortName,
                     subtitle = subtitle,
                     lat = lat,
                     lng = lng,
-                    distanceMeters = distM
+                    distanceMeters = distM,
+                    osmType = osmType,
+                    osmId = osmId,
+                    category = category
                 )
             )
         }
         return results
+    }
+
+    suspend fun fetchPlaceDetails(
+        place: NavSearchPlace,
+        isIdLang: Boolean
+    ): NavPlaceDetails = withContext(Dispatchers.IO) {
+        val cacheKey = String.format(
+            Locale.US,
+            "%s:%s:%.5f,%.5f:%b",
+            place.osmType ?: "",
+            place.osmId?.toString() ?: "",
+            place.lat,
+            place.lng,
+            isIdLang
+        )
+        placeDetailsCache[cacheKey]?.let { return@withContext it }
+
+        var fullAddress: String? = place.subtitle.takeIf { it.isNotBlank() }
+        var openingHours: String? = null
+        var phone: String? = null
+        var website: String? = null
+        var wikiTag: String? = null
+        var osmImageUrl: String? = null
+        var osmOverview: String? = null
+        var rawCategory: String? = place.category
+
+        val nominatimObj = runCatching { fetchNominatimPlaceJson(place) }.getOrNull()
+        if (nominatimObj != null) {
+            val display = nominatimObj.optString("display_name").trim()
+            if (display.isNotBlank()) fullAddress = display
+
+            if (rawCategory.isNullOrBlank()) {
+                rawCategory = nominatimObj.optString("type").trim()
+                    .ifBlank { nominatimObj.optString("category").trim() }
+                    .takeIf { it.isNotBlank() }
+            }
+
+            val extra = nominatimObj.optJSONObject("extratags")
+            if (extra != null) {
+                val hoursRaw = extra.optString("opening_hours").trim()
+                if (hoursRaw.isNotBlank()) {
+                    openingHours = if (hoursRaw.equals("24/7", ignoreCase = true)) {
+                        if (isIdLang) "Buka 24 jam" else "Open 24 hours"
+                    } else {
+                        hoursRaw
+                    }
+                }
+                phone = extra.optString("phone").trim()
+                    .ifBlank { extra.optString("contact:phone").trim() }
+                    .takeIf { it.isNotBlank() }
+                website = extra.optString("website").trim()
+                    .ifBlank { extra.optString("contact:website").trim() }
+                    .takeIf { it.isNotBlank() }
+                wikiTag = extra.optString("wikipedia").trim().takeIf { it.isNotBlank() }
+                osmImageUrl = extra.optString("image").trim()
+                    .takeIf { it.startsWith("http://", true) || it.startsWith("https://", true) }
+                osmOverview = extra.optString(if (isIdLang) "description:id" else "description:en").trim()
+                    .ifBlank { extra.optString("description").trim() }
+                    .takeIf { it.isNotBlank() }
+            }
+        }
+
+        val wikiSummary = runCatching {
+            fetchWikipediaSummary(place = place, wikiTag = wikiTag, isIdLang = isIdLang)
+        }.getOrNull()
+
+        val details = NavPlaceDetails(
+            categoryLabel = formatOsmCategoryLabel(rawCategory, isIdLang),
+            fullAddress = fullAddress,
+            openingHours = openingHours,
+            phone = phone,
+            website = website,
+            overview = wikiSummary?.first ?: osmOverview,
+            imageUrl = wikiSummary?.second ?: osmImageUrl
+        )
+        placeDetailsCache[cacheKey] = details
+        details
+    }
+
+    private fun fetchNominatimPlaceJson(place: NavSearchPlace): JSONObject? {
+        if (place.osmType != null && place.osmId != null) {
+            val lookupUrl = "https://nominatim.openstreetmap.org/lookup?format=jsonv2" +
+                "&osm_ids=${place.osmType}${place.osmId}&extratags=1&addressdetails=1"
+            val lookupBody = httpGet(lookupUrl)
+            if (!lookupBody.isNullOrBlank()) {
+                val obj = JSONArray(lookupBody).optJSONObject(0)
+                if (obj != null) return obj
+            }
+        }
+        val reverseUrl = String.format(
+            Locale.US,
+            "https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=%.6f&lon=%.6f&zoom=18&extratags=1&addressdetails=1",
+            place.lat,
+            place.lng
+        )
+        val reverseBody = httpGet(reverseUrl) ?: return null
+        return JSONObject(reverseBody)
+    }
+
+    private fun fetchWikipediaSummary(
+        place: NavSearchPlace,
+        wikiTag: String?,
+        isIdLang: Boolean
+    ): Pair<String?, String?>? {
+        if (!wikiTag.isNullOrBlank()) {
+            val colonIdx = wikiTag.indexOf(':')
+            val lang: String
+            val rawTitle: String
+            if (colonIdx > 0 && colonIdx <= 5) {
+                lang = wikiTag.substring(0, colonIdx).trim().lowercase(Locale.US)
+                rawTitle = wikiTag.substring(colonIdx + 1).trim()
+            } else {
+                lang = if (isIdLang) "id" else "en"
+                rawTitle = wikiTag.trim()
+            }
+            if (rawTitle.isNotBlank()) {
+                val parsed = requestWikiRestSummary(lang, rawTitle, expectedLat = null, expectedLng = null)
+                if (parsed != null) return parsed
+            }
+            return null
+        }
+
+        val cleanName = place.name.trim()
+        if (cleanName.length < 4) return null
+        val primaryLang = if (isIdLang) "id" else "en"
+        val secondaryLang = if (isIdLang) "en" else "id"
+        return requestWikiRestSummary(primaryLang, cleanName, place.lat, place.lng)
+            ?: requestWikiRestSummary(secondaryLang, cleanName, place.lat, place.lng)
+    }
+
+    private fun requestWikiRestSummary(
+        lang: String,
+        title: String,
+        expectedLat: Double?,
+        expectedLng: Double?
+    ): Pair<String?, String?>? {
+        val normalized = title.replace(' ', '_')
+        val encoded = URLEncoder.encode(normalized, "UTF-8").replace("+", "%20")
+        val url = "https://$lang.wikipedia.org/api/rest_v1/page/summary/$encoded"
+        val body = httpGet(url) ?: return null
+        val obj = JSONObject(body)
+        if (obj.optString("type").equals("disambiguation", ignoreCase = true)) return null
+
+        if (expectedLat != null && expectedLng != null) {
+            val coords = obj.optJSONObject("coordinates") ?: return null
+            val cLat = coords.optDouble("lat", Double.NaN)
+            val cLng = coords.optDouble("lon", Double.NaN)
+            if (cLat.isNaN() || cLng.isNaN()) return null
+            if (distanceMeters(expectedLat, expectedLng, cLat, cLng) > 3_000.0) return null
+        }
+
+        val extract = obj.optString("extract").trim().takeIf { it.isNotBlank() }
+        val thumb = obj.optJSONObject("thumbnail")?.optString("source")?.trim()
+            ?.takeIf { it.startsWith("https://", true) || it.startsWith("http://", true) }
+        if (extract == null && thumb == null) return null
+        return extract to thumb
+    }
+
+    private fun formatOsmCategoryLabel(raw: String?, isIdLang: Boolean): String? {
+        val v = raw?.trim()?.lowercase(Locale.US)?.takeIf { it.isNotBlank() } ?: return null
+        return when (v) {
+            "fuel" -> if (isIdLang) "SPBU" else "Gas Station"
+            "convenience", "supermarket" -> "Minimarket"
+            "place_of_worship" -> if (isIdLang) "Masjid / Tempat Ibadah" else "Place of Worship"
+            "car_repair" -> if (isIdLang) "Bengkel" else "Workshop"
+            "restaurant", "cafe", "fast_food" -> if (isIdLang) "Kuliner" else "Dining"
+            "hospital", "clinic" -> if (isIdLang) "Kesehatan" else "Medical"
+            "hotel", "guest_house" -> "Hotel"
+            "bank", "atm" -> "Bank & ATM"
+            "mall", "department_store" -> if (isIdLang) "Pusat Belanja" else "Shopping"
+            "aerodrome" -> if (isIdLang) "Bandara" else "Airport"
+            "station" -> if (isIdLang) "Stasiun" else "Station"
+            "services" -> "Rest Area"
+            else -> v.replace('_', ' ').replaceFirstChar { it.uppercase() }
+        }
     }
 
     private fun httpGet(urlString: String): String? {

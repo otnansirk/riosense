@@ -201,17 +201,21 @@ class GlobalDockOverlayService : Service() {
             }
         }
         visibilityJob = serviceScope.launch {
-            RioSenseVisibility.isVisible.drop(1).collect {
-                if (builtForSettings != null &&
-                    currentSettings.dockEnabled &&
-                    currentSettings.dockDisplayMode == DockDisplayMode.ALWAYS_VISIBLE &&
-                    !ExternalProjectionGuard.suppressOverlays.value &&
-                    !ScreenBlackoutController.isScreenOff.value
-                ) {
-                    rebuildOverlays()
-                    dynamicIsland?.attach(islandTopOffsetPx())
+            combine(
+                RioSenseVisibility.isVisible,
+                RioSenseDockOverlayGuard.isSuppressed
+            ) { vis, sup -> vis to sup }
+                .drop(1)
+                .collect {
+                    if (builtForSettings != null &&
+                        currentSettings.dockEnabled &&
+                        !ExternalProjectionGuard.suppressOverlays.value &&
+                        !ScreenBlackoutController.isScreenOff.value
+                    ) {
+                        rebuildOverlays()
+                        dynamicIsland?.attach(islandTopOffsetPx())
+                    }
                 }
-            }
         }
         // Redraw the dock icons when the user switches icon style or icon pack
         IconStyler.init(this)
@@ -296,8 +300,10 @@ class GlobalDockOverlayService : Service() {
             // RioSense syncs on every resume (e.g. after tapping the dock's Home / All Apps). Rebuilding the
             // windows each time made the dock flicker, so only rebuild when something actually changed.
             val rioVisible = RioSenseVisibility.isVisible.value
+            val dockHidden = isDockTemporarilyHidden()
             val unchanged = newSettings == builtForSettings &&
                 (newSettings.dockDisplayMode != DockDisplayMode.ALWAYS_VISIBLE || builtForRioSenseVisible == rioVisible) &&
+                builtForDockHidden == dockHidden &&
                 hasLiveDockWindows()
             currentSettings = newSettings
             if (!unchanged) rebuildOverlays()
@@ -427,10 +433,16 @@ class GlobalDockOverlayService : Service() {
     /** Settings the current dock windows were built for (null = not built yet). */
     private var builtForSettings: LauncherSettings? = null
     private var builtForRioSenseVisible: Boolean? = null
+    private var builtForDockHidden: Boolean? = null
+
+    private fun isDockTemporarilyHidden(): Boolean =
+        RioSenseVisibility.isVisible.value && RioSenseDockOverlayGuard.isSuppressed.value
 
     /** True when the dock windows for [currentSettings] are on screen (or none are needed). */
     private fun hasLiveDockWindows(): Boolean = when {
         !currentSettings.dockEnabled -> true
+        isDockTemporarilyHidden() ->
+            permanentDockView == null && collapsedHandleView == null && transientDockView == null && edgeStripViews.isEmpty()
         currentSettings.dockDisplayMode == DockDisplayMode.ALWAYS_VISIBLE -> {
             if (RioSenseVisibility.isVisible.value) {
                 permanentDockView != null
@@ -446,11 +458,13 @@ class GlobalDockOverlayService : Service() {
         clearAllOverlays()
         builtForSettings = currentSettings
         builtForRioSenseVisible = RioSenseVisibility.isVisible.value
+        builtForDockHidden = isDockTemporarilyHidden()
 
         if (ExternalProjectionGuard.suppressOverlays.value ||
             ScreenBlackoutController.isScreenOff.value ||
             !currentSettings.dockEnabled ||
-            !Settings.canDrawOverlays(this)
+            !Settings.canDrawOverlays(this) ||
+            isDockTemporarilyHidden()
         ) return
 
         when (currentSettings.dockDisplayMode) {

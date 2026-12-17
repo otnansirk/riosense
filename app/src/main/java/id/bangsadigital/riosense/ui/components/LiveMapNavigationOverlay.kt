@@ -1,15 +1,23 @@
 package id.bangsadigital.riosense.ui.components
 
+import android.content.Intent
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Canvas as AndroidCanvas
 import android.graphics.Color as AndroidColor
+import android.graphics.LinearGradient
 import android.graphics.Paint
+import android.graphics.Path as AndroidPath
+import android.graphics.RectF
+import android.graphics.Shader
+import android.net.Uri
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -37,6 +45,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -44,6 +53,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
@@ -58,11 +68,14 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -80,12 +93,21 @@ import id.bangsadigital.riosense.data.LiveMapNavState
 import id.bangsadigital.riosense.data.LiveMapNavigationEngine
 import id.bangsadigital.riosense.data.NavLatLng
 import id.bangsadigital.riosense.data.NavManeuverType
+import id.bangsadigital.riosense.data.NavPlaceDetails
 import id.bangsadigital.riosense.data.NavRoutePreview
 import id.bangsadigital.riosense.data.NavSearchPlace
 import id.bangsadigital.riosense.ui.theme.ObsidianColors
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.net.HttpURLConnection
+import java.net.URL
+import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.hypot
+import kotlin.math.sin
 import org.maplibre.android.MapLibre
 import org.maplibre.android.camera.CameraPosition
 import org.maplibre.android.camera.CameraUpdateFactory
@@ -118,6 +140,7 @@ private const val PREVIEW_SELECTED_LAYER_ID = "riosense-preview-selected-layer"
 private const val PREVIEW_ICON_ORIGIN = "riosense-preview-origin-icon"
 private const val PREVIEW_ICON_IDLE = "riosense-preview-idle-icon"
 private const val PREVIEW_ICON_SELECTED = "riosense-preview-selected-icon"
+private val ROUTE_BLUE = Color(0xFF38BDF8)
 
 private fun createOriginCarPinBitmap(): Bitmap {
     val size = 44
@@ -154,40 +177,135 @@ private fun createOriginCarPinBitmap(): Bitmap {
     return bmp
 }
 
-private fun createCandidatePinBitmap(): Bitmap {
-    val size = 46
-    val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+private fun createBlueTeardropPinBitmap(
+    sizeW: Int,
+    sizeH: Int,
+    cx: Float,
+    cy: Float,
+    radius: Float,
+    tipY: Float,
+    withOuterGlow: Boolean,
+    topColorHex: String,
+    rimColorHex: String,
+    innerCircleRadius: Float,
+    centerDotRadius: Float,
+    centerDotHex: String
+): Bitmap {
+    val bmp = Bitmap.createBitmap(sizeW, sizeH, Bitmap.Config.ARGB_8888)
     val canvas = AndroidCanvas(bmp)
-    val cx = size * 0.5f
-    val cy = size * 0.5f
-    val radius = size * 0.35f
+    val angleRad = Math.toRadians(34.0)
+    val cosA = cos(angleRad).toFloat()
+    val sinA = sin(angleRad).toFloat()
+    val rx = cx + radius * cosA
+    val ry = cy + radius * sinA
+    val lx = cx - radius * cosA
+    val ly = ry
+    val t = radius * 0.55f
 
-    val haloPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = AndroidColor.argb(120, 0, 0, 0)
+    val teardrop = AndroidPath().apply {
+        arcTo(RectF(cx - radius, cy - radius, cx + radius, cy + radius), 34f, -248f, true)
+        cubicTo(lx + t * sinA, ly + t * cosA, cx - radius * 0.22f, tipY - radius * 0.35f, cx, tipY)
+        cubicTo(cx + radius * 0.22f, tipY - radius * 0.35f, rx - t * sinA, ry + t * cosA, rx, ry)
+        close()
+    }
+
+    val shadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = AndroidColor.argb(145, 0, 0, 0)
         style = Paint.Style.FILL
     }
-    canvas.drawCircle(cx, cy + 1f, radius + 2.5f, haloPaint)
+    canvas.drawOval(
+        RectF(cx - radius * 0.45f, tipY - 2f, cx + radius * 0.45f, tipY + 4.5f),
+        shadowPaint
+    )
+
+    if (withOuterGlow) {
+        val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = AndroidColor.argb(115, 56, 189, 248)
+            style = Paint.Style.STROKE
+            strokeWidth = 8f
+            strokeJoin = Paint.Join.ROUND
+        }
+        canvas.drawPath(teardrop, glowPaint)
+    }
+
+    val casingPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = AndroidColor.parseColor("#06070A")
+        style = Paint.Style.STROKE
+        strokeWidth = 3.8f
+        strokeJoin = Paint.Join.ROUND
+    }
+    canvas.drawPath(teardrop, casingPaint)
 
     val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = AndroidColor.argb(232, 16, 20, 29)
         style = Paint.Style.FILL
+        shader = LinearGradient(
+            cx,
+            cy - radius,
+            cx,
+            tipY,
+            intArrayOf(
+                AndroidColor.parseColor(topColorHex),
+                AndroidColor.parseColor("#38BDF8"),
+                AndroidColor.parseColor("#0284C7")
+            ),
+            floatArrayOf(0.0f, 0.52f, 1.0f),
+            Shader.TileMode.CLAMP
+        )
     }
-    canvas.drawCircle(cx, cy, radius, fillPaint)
+    canvas.drawPath(teardrop, fillPaint)
 
     val rimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = AndroidColor.parseColor("#5C6578")
+        color = AndroidColor.parseColor(rimColorHex)
         style = Paint.Style.STROKE
-        strokeWidth = 1.9f
+        strokeWidth = 1.8f
+        strokeJoin = Paint.Join.ROUND
+        strokeCap = Paint.Cap.ROUND
     }
-    canvas.drawCircle(cx, cy, radius - 1f, rimPaint)
+    canvas.drawPath(teardrop, rimPaint)
 
-    val corePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = AndroidColor.parseColor("#B8C3D4")
+    val innerBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = AndroidColor.parseColor("#0F131B")
         style = Paint.Style.FILL
     }
-    canvas.drawCircle(cx, cy, radius * 0.30f, corePaint)
+    canvas.drawCircle(cx, cy, innerCircleRadius, innerBgPaint)
+
+    val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = AndroidColor.parseColor(centerDotHex)
+        style = Paint.Style.FILL
+    }
+    canvas.drawCircle(cx, cy, centerDotRadius, dotPaint)
     return bmp
 }
+
+private fun createCandidatePinBitmap(): Bitmap = createBlueTeardropPinBitmap(
+    sizeW = 64,
+    sizeH = 82,
+    cx = 32f,
+    cy = 28f,
+    radius = 22f,
+    tipY = 74f,
+    withOuterGlow = false,
+    topColorHex = "#7DD3FC",
+    rimColorHex = "#BAE6FD",
+    innerCircleRadius = 8.5f,
+    centerDotRadius = 3.2f,
+    centerDotHex = "#E0F2FE"
+)
+
+private fun createSelectedPinBitmap(): Bitmap = createBlueTeardropPinBitmap(
+    sizeW = 78,
+    sizeH = 100,
+    cx = 39f,
+    cy = 34f,
+    radius = 27f,
+    tipY = 91f,
+    withOuterGlow = true,
+    topColorHex = "#E0F2FE",
+    rimColorHex = "#E0F2FE",
+    innerCircleRadius = 12f,
+    centerDotRadius = 5f,
+    centerDotHex = "#F0F9FF"
+)
 
 private fun buildCandidatePinsGeoJson(
     results: List<NavSearchPlace>,
@@ -662,6 +780,8 @@ fun BoxScope.LiveMapSearchOverlay(
     var previewRoute by remember { mutableStateOf<NavRoutePreview?>(null) }
     var isLoadingPreview by remember { mutableStateOf(false) }
     var previewError by remember { mutableStateOf<String?>(null) }
+    var placeDetails by remember { mutableStateOf<NavPlaceDetails?>(null) }
+    var isLoadingDetails by remember { mutableStateOf(false) }
     var fitRouteMode by remember { mutableStateOf(false) }
     var cameraFocusToken by remember { mutableIntStateOf(0) }
     var searchJob by remember { mutableStateOf<Job?>(null) }
@@ -686,13 +806,12 @@ fun BoxScope.LiveMapSearchOverlay(
             )
             results = found
             isSearching = false
-            val first = found.firstOrNull()
-            selectedPlace = first
+            selectedPlace = null
+            previewRoute = null
+            placeDetails = null
             fitRouteMode = false
-            if (first != null) {
-                cameraFocusToken++
-            } else {
-                previewRoute = null
+            cameraFocusToken++
+            if (found.isEmpty()) {
                 searchHint = if (isIdLang) {
                     "Lokasi tidak ditemukan. Coba kata kunci lebih spesifik."
                 } else {
@@ -711,7 +830,9 @@ fun BoxScope.LiveMapSearchOverlay(
             query = prefilledQuery.orEmpty()
             avoidTolls = prefilledAvoidTolls
             results = prefilledResults
-            selectedPlace = prefilledResults.firstOrNull()
+            selectedPlace = if (prefilledResults.size == 1) prefilledResults.first() else null
+            previewRoute = null
+            placeDetails = null
             isSearching = false
             searchHint = null
             previewError = null
@@ -732,6 +853,8 @@ fun BoxScope.LiveMapSearchOverlay(
             previewRoute = null
             isLoadingPreview = false
             previewError = null
+            placeDetails = null
+            isLoadingDetails = false
             searchHint = null
             isSearching = false
             fitRouteMode = false
@@ -750,6 +873,8 @@ fun BoxScope.LiveMapSearchOverlay(
             results = emptyList()
             selectedPlace = null
             previewRoute = null
+            placeDetails = null
+            isLoadingDetails = false
             searchHint = null
             previewError = null
             return@LaunchedEffect
@@ -782,6 +907,19 @@ fun BoxScope.LiveMapSearchOverlay(
         if (preview == null) {
             previewError = if (isIdLang) "Pratinjau rute tidak tersedia" else "Route preview unavailable"
         }
+    }
+
+    // Fetch OSM / Wikimedia place details (photo, overview, opening hours, address) on selection
+    LaunchedEffect(visible, selectedPlace, isIdLang) {
+        val target = selectedPlace
+        if (!visible || target == null) {
+            placeDetails = null
+            isLoadingDetails = false
+            return@LaunchedEffect
+        }
+        isLoadingDetails = true
+        placeDetails = LiveMapNavigationEngine.fetchPlaceDetails(target, isIdLang)
+        isLoadingDetails = false
     }
 
     if (visible) {
@@ -852,6 +990,7 @@ fun BoxScope.LiveMapSearchOverlay(
                             selectedPlace = picked
                             fitRouteMode = false
                             cameraFocusToken++
+                            keyboardController?.hide()
                         },
                         onDismiss = onDismiss,
                         onToggleFitMode = {
@@ -926,7 +1065,7 @@ fun BoxScope.LiveMapSearchOverlay(
                                 if (detailLine.isNotBlank()) {
                                     Text(
                                         text = detailLine,
-                                        color = if (previewRoute != null) ObsidianColors.ChampagneAccent else ObsidianColors.MutedSilver,
+                                        color = if (previewRoute != null) ROUTE_BLUE else ObsidianColors.MutedSilver,
                                         fontSize = 10.sp,
                                         fontWeight = FontWeight.Medium,
                                         maxLines = 1,
@@ -939,7 +1078,7 @@ fun BoxScope.LiveMapSearchOverlay(
                             Row(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(10.dp))
-                                    .background(ObsidianColors.ChampagneAccent)
+                                    .background(ROUTE_BLUE)
                                     .clickable(enabled = !isRouting) {
                                         if (readyPreview != null && readyPreview.place == activePlace && readyPreview.avoidTolls == avoidTolls) {
                                             onStartFromPreview(readyPreview)
@@ -998,11 +1137,11 @@ fun BoxScope.LiveMapSearchOverlay(
                         text = if (isIdLang) "Hindari Tol" else "Avoid Tolls",
                         color = if (avoidTolls) ObsidianColors.DeepObsidian else ObsidianColors.MutedSilver,
                         fontSize = 10.sp,
-                        fontWeight = FontWeight.Medium,
+                        fontWeight = if (avoidTolls) FontWeight.SemiBold else FontWeight.Medium,
                         modifier = Modifier
                             .clip(RoundedCornerShape(8.dp))
                             .background(
-                                if (avoidTolls) ObsidianColors.ChampagneAccent else ObsidianColors.DarkGreyButton
+                                if (avoidTolls) ROUTE_BLUE else ObsidianColors.DarkGreyButton
                             )
                             .clickable(
                                 interactionSource = remember { MutableInteractionSource() },
@@ -1078,7 +1217,7 @@ fun BoxScope.LiveMapSearchOverlay(
                     }
                 }
 
-                // Quick monochrome category presets (horizontally scrollable so labels stay crisp in 30% pane)
+                // Quick category presets with route-blue active state
                 val quickPresets = remember(isIdLang) {
                     if (isIdLang) {
                         listOf("SPBU", "Indomaret", "Masjid", "Rest Area", "Bengkel")
@@ -1093,10 +1232,11 @@ fun BoxScope.LiveMapSearchOverlay(
                     horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
                     quickPresets.forEach { presetLabel ->
+                        val isActivePreset = query.trim().equals(presetLabel, ignoreCase = true)
                         Box(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(8.dp))
-                                .background(ObsidianColors.DarkGreyButton)
+                                .background(if (isActivePreset) ROUTE_BLUE else ObsidianColors.DarkGreyButton)
                                 .clickable {
                                     query = presetLabel
                                     executeSearch(presetLabel, hideKeyboard = true)
@@ -1106,103 +1246,347 @@ fun BoxScope.LiveMapSearchOverlay(
                         ) {
                             Text(
                                 text = presetLabel,
-                                color = ObsidianColors.PureSilver,
+                                color = if (isActivePreset) ObsidianColors.DeepObsidian else ObsidianColors.PureSilver,
                                 fontSize = 9.8.sp,
-                                fontWeight = FontWeight.Medium,
+                                fontWeight = if (isActivePreset) FontWeight.SemiBold else FontWeight.Medium,
                                 maxLines = 1
                             )
                         }
                     }
                 }
 
-                val rightHint = when {
-                    !routeError.isNullOrBlank() -> routeError
-                    !searchHint.isNullOrBlank() -> searchHint
-                    results.isEmpty() && !isSearching -> if (isIdLang) {
-                        "Cari tempat lalu ketuk hasil untuk mengecek titiknya di peta."
-                    } else {
-                        "Search and tap a result to inspect its exact spot on the map."
-                    }
-                    else -> null
-                }
-                if (rightHint != null) {
-                    Text(
-                        text = rightHint,
-                        color = if (!routeError.isNullOrBlank()) ObsidianColors.AmberCaution else ObsidianColors.MutedSilver,
-                        fontSize = 10.5.sp,
-                        fontWeight = FontWeight.Normal
+                val activeDetailPlace = selectedPlace
+                if (activeDetailPlace != null) {
+                    PlaceDetailCardPane(
+                        place = activeDetailPlace,
+                        details = placeDetails,
+                        isLoadingDetails = isLoadingDetails,
+                        previewRoute = previewRoute,
+                        isLoadingPreview = isLoadingPreview,
+                        isIdLang = isIdLang,
+                        onCloseToList = {
+                            selectedPlace = null
+                            previewRoute = null
+                            fitRouteMode = false
+                            cameraFocusToken++
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
                     )
-                }
+                } else {
+                    val rightHint = when {
+                        !routeError.isNullOrBlank() -> routeError
+                        !searchHint.isNullOrBlank() -> searchHint
+                        results.isEmpty() && !isSearching -> if (isIdLang) {
+                            "Cari tempat lalu pilih hasil atau titik di peta."
+                        } else {
+                            "Search and tap a result or map pin to view details."
+                        }
+                        else -> null
+                    }
+                    if (rightHint != null) {
+                        Text(
+                            text = rightHint,
+                            color = if (!routeError.isNullOrBlank()) ObsidianColors.AmberCaution else ObsidianColors.MutedSilver,
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.Normal
+                        )
+                    }
 
-                // Results list: tapping highlights the place and centers the preview map on the left
-                LazyColumn(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f),
-                    contentPadding = PaddingValues(vertical = 2.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    items(results) { place ->
-                        val isSelected = selectedPlace != null &&
-                            place.name == selectedPlace!!.name &&
-                            place.lat == selectedPlace!!.lat &&
-                            place.lng == selectedPlace!!.lng
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(
-                                    if (isSelected) {
-                                        ObsidianColors.ChampagneAccent.copy(alpha = 0.16f)
-                                    } else {
-                                        ObsidianColors.DarkGreyButton.copy(alpha = 0.72f)
+                    // Results list: tapping opens Detail card and lights up the route preview
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f),
+                        contentPadding = PaddingValues(vertical = 2.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        items(results) { place ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(ObsidianColors.DarkGreyButton.copy(alpha = 0.72f))
+                                    .clickable {
+                                        selectedPlace = place
+                                        fitRouteMode = false
+                                        cameraFocusToken++
+                                        keyboardController?.hide()
                                     }
-                                )
-                                .clickable {
-                                    selectedPlace = place
-                                    fitRouteMode = false
-                                    cameraFocusToken++
-                                }
-                                .padding(start = 11.dp, end = 11.dp, top = 9.dp, bottom = 9.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Column(
-                                modifier = Modifier.weight(1f),
-                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                                    .padding(start = 11.dp, end = 11.dp, top = 9.dp, bottom = 9.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                Text(
-                                    text = place.name,
-                                    color = if (isSelected) ObsidianColors.ChampagneAccent else ObsidianColors.PureSilver,
-                                    fontSize = 11.5.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                if (place.subtitle.isNotBlank()) {
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
                                     Text(
-                                        text = place.subtitle,
-                                        color = ObsidianColors.MutedSilver,
-                                        fontSize = 9.8.sp,
+                                        text = place.name,
+                                        color = ObsidianColors.PureSilver,
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
+                                    if (place.subtitle.isNotBlank()) {
+                                        Text(
+                                            text = place.subtitle,
+                                            color = ObsidianColors.MutedSilver,
+                                            fontSize = 9.8.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
                                 }
-                            }
-                            if (place.distanceMeters != null) {
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text(
-                                    text = LiveMapNavigationEngine.formatDistance(place.distanceMeters, isIdLang),
-                                    color = ObsidianColors.ChampagneAccent,
-                                    fontSize = 10.5.sp,
-                                    fontWeight = FontWeight.Medium
-                                )
+                                if (place.distanceMeters != null) {
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = LiveMapNavigationEngine.formatDistance(place.distanceMeters, isIdLang),
+                                        color = ROUTE_BLUE,
+                                        fontSize = 10.5.sp,
+                                        fontWeight = FontWeight.Medium
+                                    )
+                                }
                             }
                         }
                     }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun PlaceDetailCardPane(
+    place: NavSearchPlace,
+    details: NavPlaceDetails?,
+    isLoadingDetails: Boolean,
+    previewRoute: NavRoutePreview?,
+    isLoadingPreview: Boolean,
+    isIdLang: Boolean,
+    onCloseToList: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val imageUrl = details?.imageUrl
+    val loadedPhoto by produceState<ImageBitmap?>(initialValue = null, imageUrl) {
+        value = if (imageUrl.isNullOrBlank()) {
+            null
+        } else {
+            withContext(Dispatchers.IO) {
+                runCatching {
+                    var conn: HttpURLConnection? = null
+                    try {
+                        conn = (URL(imageUrl).openConnection() as HttpURLConnection).apply {
+                            requestMethod = "GET"
+                            connectTimeout = 6_000
+                            readTimeout = 8_000
+                            setRequestProperty("User-Agent", "RioSense-Android-HU/1.0")
+                        }
+                        if (conn.responseCode !in 200..299) return@runCatching null
+                        conn.inputStream.use { stream ->
+                            BitmapFactory.decodeStream(stream)?.asImageBitmap()
+                        }
+                    } finally {
+                        conn?.disconnect()
+                    }
+                }.getOrNull()
+            }
+        }
+    }
+
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(12.dp))
+            .background(ObsidianColors.ObsidianPanel.copy(alpha = 0.92f))
+            .padding(11.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        // Header with place title + close (×) button back to list
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.Top,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Text(
+                    text = place.name,
+                    color = ObsidianColors.PureSilver,
+                    fontSize = 13.sp,
+                    lineHeight = 16.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                val catText = details?.categoryLabel?.takeIf { it.isNotBlank() }
+                val etaDistText = when {
+                    isLoadingPreview -> if (isIdLang) "Menghitung rute..." else "Calculating route..."
+                    previewRoute != null -> {
+                        val d = LiveMapNavigationEngine.formatDistance(previewRoute.totalDistanceMeters, isIdLang)
+                        val t = LiveMapNavigationEngine.formatEta(previewRoute.totalDurationSec, isIdLang)
+                        "$d · $t"
+                    }
+                    place.distanceMeters != null -> LiveMapNavigationEngine.formatDistance(place.distanceMeters, isIdLang)
+                    else -> null
+                }
+                val metaLine = listOfNotNull(catText, etaDistText).joinToString(" · ")
+                if (metaLine.isNotBlank()) {
+                    Text(
+                        text = metaLine,
+                        color = ROUTE_BLUE,
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+            Box(
+                modifier = Modifier
+                    .size(28.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(ObsidianColors.DarkGreyButton)
+                    .clickable(onClick = onCloseToList),
+                contentAlignment = Alignment.Center
+            ) {
+                CloseCrossVectorIcon(
+                    tint = ObsidianColors.PureSilver,
+                    modifier = Modifier.size(11.dp)
+                )
+            }
+        }
+
+        // Scrollable detail body (Photo, Overview, Opening Hours, Full Address, Phone)
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f)
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(7.dp)
+        ) {
+            val photoBmp = loadedPhoto
+            if (photoBmp != null) {
+                Image(
+                    bitmap = photoBmp,
+                    contentDescription = place.name,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(102.dp)
+                        .clip(RoundedCornerShape(9.dp))
+                )
+            }
+
+            if (isLoadingDetails && details == null) {
+                Text(
+                    text = if (isIdLang) "Memuat detail lokasi..." else "Loading place details...",
+                    color = ObsidianColors.MutedSilver,
+                    fontSize = 10.sp
+                )
+            }
+
+            val overview = details?.overview?.takeIf { it.isNotBlank() }
+            if (overview != null) {
+                Text(
+                    text = overview,
+                    color = ObsidianColors.PureSilver.copy(alpha = 0.88f),
+                    fontSize = 10.5.sp,
+                    lineHeight = 14.5.sp
+                )
+            }
+
+            val hours = details?.openingHours?.takeIf { it.isNotBlank() }
+            if (hours != null) {
+                PlaceDetailFieldRow(
+                    label = if (isIdLang) "Jam Operasional" else "Opening Hours",
+                    value = hours
+                )
+            }
+
+            val address = details?.fullAddress?.takeIf { it.isNotBlank() }
+                ?: place.subtitle.takeIf { it.isNotBlank() }
+            if (address != null) {
+                PlaceDetailFieldRow(
+                    label = if (isIdLang) "Alamat" else "Address",
+                    value = address
+                )
+            }
+
+            val phone = details?.phone?.takeIf { it.isNotBlank() }
+            if (phone != null) {
+                PlaceDetailFieldRow(
+                    label = if (isIdLang) "Telepon" else "Phone",
+                    value = phone
+                )
+            }
+        }
+
+        // Compact shortcut to inspect user ratings / Google reviews externally
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(8.dp))
+                .background(ObsidianColors.DarkGreyButton.copy(alpha = 0.78f))
+                .clickable {
+                    val encodedName = Uri.encode(place.name)
+                    val geoUri = Uri.parse("geo:${place.lat},${place.lng}?q=${place.lat},${place.lng}($encodedName)")
+                    val intent = Intent(Intent.ACTION_VIEW, geoUri).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    runCatching { context.startActivity(intent) }
+                }
+                .padding(horizontal = 10.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center
+        ) {
+            ExternalMapsVectorIcon(
+                tint = ROUTE_BLUE,
+                modifier = Modifier.size(12.dp)
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+            Text(
+                text = if (isIdLang) "Lihat ulasan di Google Maps" else "View reviews in Google Maps",
+                color = ObsidianColors.PureSilver,
+                fontSize = 10.sp,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
+private fun PlaceDetailFieldRow(
+    label: String,
+    value: String
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(8.dp))
+            .background(ObsidianColors.DarkGreyButton.copy(alpha = 0.52f))
+            .padding(horizontal = 9.dp, vertical = 6.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp)
+    ) {
+        Text(
+            text = label,
+            color = ObsidianColors.MutedSilver,
+            fontSize = 9.5.sp,
+            fontWeight = FontWeight.Medium
+        )
+        Text(
+            text = value,
+            color = ObsidianColors.PureSilver,
+            fontSize = 10.5.sp,
+            lineHeight = 14.sp,
+            fontWeight = FontWeight.Normal
+        )
     }
 }
 
@@ -1319,8 +1703,20 @@ private fun BoxScope.PreviewInteractiveMapCanvas(
             )
             map.addOnMapClickListener { latLng ->
                 val screenPt = map.projection.toScreenLocation(latLng)
-                val hits = map.queryRenderedFeatures(screenPt, PREVIEW_IDLE_LAYER_ID)
-                val idx = hits.firstOrNull()?.getStringProperty("index")?.toIntOrNull()
+                val hitPad = 28f * context.resources.displayMetrics.density
+                val hitRect = RectF(
+                    screenPt.x - hitPad,
+                    screenPt.y - hitPad,
+                    screenPt.x + hitPad,
+                    screenPt.y + hitPad
+                )
+                val hits = map.queryRenderedFeatures(hitRect, PREVIEW_IDLE_LAYER_ID)
+                val bestFeature = hits.minByOrNull { feature ->
+                    val pt = feature.geometry() as? Point ?: return@minByOrNull Double.MAX_VALUE
+                    val pScreen = map.projection.toScreenLocation(LatLng(pt.latitude(), pt.longitude()))
+                    hypot((pScreen.x - screenPt.x).toDouble(), (pScreen.y - screenPt.y).toDouble())
+                }
+                val idx = bestFeature?.getStringProperty("index")?.toIntOrNull()
                 if (idx != null) {
                     latestResults.getOrNull(idx)?.let { place ->
                         latestOnSelectPin(place)
@@ -1332,7 +1728,7 @@ private fun BoxScope.PreviewInteractiveMapCanvas(
             map.setStyle(Style.Builder().fromJson(LIVE_MAP_OBSIDIAN_STYLE_JSON)) { style ->
                 style.addImage(PREVIEW_ICON_ORIGIN, createOriginCarPinBitmap())
                 style.addImage(PREVIEW_ICON_IDLE, createCandidatePinBitmap())
-                style.addImage(PREVIEW_ICON_SELECTED, createDestPinBitmap())
+                style.addImage(PREVIEW_ICON_SELECTED, createSelectedPinBitmap())
 
                 if (style.getSource(PREVIEW_ROUTE_SOURCE_ID) == null) {
                     style.addSource(GeoJsonSource(PREVIEW_ROUTE_SOURCE_ID))
@@ -1404,16 +1800,17 @@ private fun BoxScope.PreviewInteractiveMapCanvas(
                     style.addLayer(
                         SymbolLayer(PREVIEW_IDLE_LAYER_ID, PREVIEW_IDLE_SOURCE_ID).withProperties(
                             PropertyFactory.iconImage(PREVIEW_ICON_IDLE),
-                            PropertyFactory.iconSize(0.78f),
+                            PropertyFactory.iconSize(0.92f),
+                            PropertyFactory.iconAnchor(Property.ICON_ANCHOR_BOTTOM),
                             PropertyFactory.iconAllowOverlap(true),
-                            PropertyFactory.iconIgnorePlacement(false),
+                            PropertyFactory.iconIgnorePlacement(true),
                             PropertyFactory.textField(Expression.get("label")),
                             PropertyFactory.textFont(arrayOf("Noto Sans Regular")),
-                            PropertyFactory.textSize(9.5f),
-                            PropertyFactory.textColor("#94A3B8"),
+                            PropertyFactory.textSize(10.0f),
+                            PropertyFactory.textColor("#CBD5E1"),
                             PropertyFactory.textHaloColor("#06070A"),
-                            PropertyFactory.textHaloWidth(1.4f),
-                            PropertyFactory.textOffset(arrayOf(0f, 1.45f)),
+                            PropertyFactory.textHaloWidth(1.5f),
+                            PropertyFactory.textOffset(arrayOf(0f, 0.45f)),
                             PropertyFactory.textAnchor(Property.TEXT_ANCHOR_TOP),
                             PropertyFactory.textOptional(true)
                         )
@@ -1427,7 +1824,8 @@ private fun BoxScope.PreviewInteractiveMapCanvas(
                     style.addLayerAbove(
                         SymbolLayer(PREVIEW_SELECTED_LAYER_ID, PREVIEW_SELECTED_SOURCE_ID).withProperties(
                             PropertyFactory.iconImage(PREVIEW_ICON_SELECTED),
-                            PropertyFactory.iconSize(0.92f),
+                            PropertyFactory.iconSize(1.0f),
+                            PropertyFactory.iconAnchor(Property.ICON_ANCHOR_BOTTOM),
                             PropertyFactory.iconAllowOverlap(true),
                             PropertyFactory.iconIgnorePlacement(true),
                             PropertyFactory.textField(Expression.get("label")),
@@ -1436,7 +1834,7 @@ private fun BoxScope.PreviewInteractiveMapCanvas(
                             PropertyFactory.textColor("#E6ECF5"),
                             PropertyFactory.textHaloColor("#06070A"),
                             PropertyFactory.textHaloWidth(1.6f),
-                            PropertyFactory.textOffset(arrayOf(0f, 1.7f)),
+                            PropertyFactory.textOffset(arrayOf(0f, 0.55f)),
                             PropertyFactory.textAnchor(Property.TEXT_ANCHOR_TOP),
                             PropertyFactory.textOptional(false)
                         ),
@@ -1478,19 +1876,19 @@ private fun BoxScope.PreviewInteractiveMapCanvas(
                 }
             )
 
-        val routePts = previewRoute?.routePoints ?: emptyList()
+        val routePts = if (sel != null) previewRoute?.routePoints.orEmpty() else emptyList()
         style.getSourceAs<GeoJsonSource>(PREVIEW_ROUTE_SOURCE_ID)
             ?.setGeoJson(LiveMapNavigationEngine.buildRouteGeoJson(routePts))
     }
 
-    // Smooth camera focus when selecting a result or toggling Fit Route / Pin Zoom
-    LaunchedEffect(mapLibreRef, styleReady, cameraFocusToken, fitRouteMode) {
+    // Smooth camera focus: fit route bounds, focus selected pin, or zoom out to show all candidate pins
+    LaunchedEffect(mapLibreRef, styleReady, cameraFocusToken, fitRouteMode, results) {
         val map = mapLibreRef ?: return@LaunchedEffect
         if (!styleReady) return@LaunchedEffect
 
         val sel = selectedPlace
         val route = previewRoute
-        if (fitRouteMode && route != null && route.routePoints.size >= 2) {
+        if (fitRouteMode && sel != null && route != null && route.routePoints.size >= 2) {
             val boundsBuilder = LatLngBounds.Builder()
             boundsBuilder.include(LatLng(originLat, originLng))
             route.routePoints.forEach { pt -> boundsBuilder.include(LatLng(pt.lat, pt.lng)) }
@@ -1510,6 +1908,32 @@ private fun BoxScope.PreviewInteractiveMapCanvas(
                 ),
                 420
             )
+        } else if (results.isNotEmpty()) {
+            val boundsBuilder = LatLngBounds.Builder()
+            results.forEach { place -> boundsBuilder.include(LatLng(place.lat, place.lng)) }
+            val includeOrigin = results.size == 1 || results.any { place ->
+                abs(place.lat - originLat) < 0.45 && abs(place.lng - originLng) < 0.45
+            }
+            if (includeOrigin) {
+                boundsBuilder.include(LatLng(originLat, originLng))
+            }
+            val bounds = runCatching { boundsBuilder.build() }.getOrNull()
+            if (bounds != null && (bounds.latitudeSpan > 0.0005 || bounds.longitudeSpan > 0.0005)) {
+                map.animateCamera(CameraUpdateFactory.newLatLngBounds(bounds, 72, 72, 72, 116), 460)
+            } else {
+                val target = bounds?.center ?: LatLng(results.first().lat, results.first().lng)
+                map.animateCamera(
+                    CameraUpdateFactory.newCameraPosition(
+                        CameraPosition.Builder()
+                            .target(target)
+                            .zoom(14.8)
+                            .tilt(0.0)
+                            .bearing(0.0)
+                            .build()
+                    ),
+                    420
+                )
+            }
         } else {
             map.animateCamera(
                 CameraUpdateFactory.newCameraPosition(
@@ -1567,7 +1991,7 @@ private fun BoxScope.PreviewInteractiveMapCanvas(
         }
         MapOverlayControlButton(onClick = onToggleFitMode) {
             TargetCenterVectorIcon(
-                tint = if (fitRouteMode) ObsidianColors.ChampagneAccent else ObsidianColors.PureSilver,
+                tint = if (fitRouteMode) ROUTE_BLUE else ObsidianColors.PureSilver,
                 modifier = Modifier.size(13.dp)
             )
         }

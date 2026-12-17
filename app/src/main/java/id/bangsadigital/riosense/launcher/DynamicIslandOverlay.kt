@@ -44,6 +44,15 @@ object RioSenseVisibility {
     }
 }
 
+/** Temporarily hides the Global Dock while full-screen modals (Find Destination, Spotlight) or the IME keyboard are open inside RioSense. */
+object RioSenseDockOverlayGuard {
+    private val _isSuppressed = MutableStateFlow(false)
+    val isSuppressed: StateFlow<Boolean> = _isSuppressed.asStateFlow()
+    fun setSuppressed(suppressed: Boolean) {
+        _isSuppressed.value = suppressed
+    }
+}
+
 /**
  * Global "Dynamic Island" (vehicle alerts + music) drawn above other apps (Maps, Spotify, ...).
  * Hosted by [GlobalDockOverlayService]; reuses the same [DynamicIsland] composable as the in-app one.
