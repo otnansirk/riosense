@@ -1039,6 +1039,12 @@ private fun DockIslandSettingsPane(
                             }
                         }
                     }
+                    Text(
+                        text = s.dockAlwaysAutoCollapseHint,
+                        color = ObsidianColors.MutedSilver,
+                        fontSize = 10.sp,
+                        modifier = Modifier.padding(bottom = 10.dp)
+                    )
                 } else {
                     Text(
                         text = s.dockSwipeAnyEdgeHint,

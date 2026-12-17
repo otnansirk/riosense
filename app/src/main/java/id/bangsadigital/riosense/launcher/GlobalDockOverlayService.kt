@@ -116,6 +116,7 @@ class GlobalDockOverlayService : Service() {
     private var currentSettings = LauncherSettings()
     private var permanentDockView: View? = null
     private var transientDockView: View? = null
+    private var collapsedHandleView: View? = null
     private var activeDragGhostView: ImageView? = null
     private val edgeStripViews = mutableMapOf<DockPosition, View>()
 
@@ -199,6 +200,19 @@ class GlobalDockOverlayService : Service() {
                 }
             }
         }
+        visibilityJob = serviceScope.launch {
+            RioSenseVisibility.isVisible.drop(1).collect {
+                if (builtForSettings != null &&
+                    currentSettings.dockEnabled &&
+                    currentSettings.dockDisplayMode == DockDisplayMode.ALWAYS_VISIBLE &&
+                    !ExternalProjectionGuard.suppressOverlays.value &&
+                    !ScreenBlackoutController.isScreenOff.value
+                ) {
+                    rebuildOverlays()
+                    dynamicIsland?.attach(islandTopOffsetPx())
+                }
+            }
+        }
         // Redraw the dock icons when the user switches icon style or icon pack
         IconStyler.init(this)
         iconStyleJob = serviceScope.launch {
@@ -216,6 +230,7 @@ class GlobalDockOverlayService : Service() {
     private var projectionGuardJob: kotlinx.coroutines.Job? = null
     private var foregroundGuardJob: kotlinx.coroutines.Job? = null
     private var blackoutJob: kotlinx.coroutines.Job? = null
+    private var visibilityJob: kotlinx.coroutines.Job? = null
 
     private fun syncFloatingMicOverlay() {
         val shouldShow = !ExternalProjectionGuard.suppressOverlays.value &&
@@ -231,13 +246,18 @@ class GlobalDockOverlayService : Service() {
 
     private fun scaledDensity(): Float = resources.displayMetrics.density * computeHeadUnitUiScale(this)
 
-    /** Keeps the island clear of an always-visible dock pinned to the top edge. */
+    /** Keeps the island clear of a top dock (full clearance when expanded, compact clearance when collapsed). */
     private fun islandTopOffsetPx(): Int {
         val density = scaledDensity()
         val dockOnTop = currentSettings.dockEnabled &&
             currentSettings.dockDisplayMode == DockDisplayMode.ALWAYS_VISIBLE &&
             currentSettings.dockPosition == DockPosition.TOP
-        return ((if (dockOnTop) 92 else 8) * density).roundToInt()
+        val offsetDp = when {
+            !dockOnTop -> 8
+            RioSenseVisibility.isVisible.value || transientDockView != null -> 92
+            else -> 22
+        }
+        return (offsetDp * density).roundToInt()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -275,7 +295,10 @@ class GlobalDockOverlayService : Service() {
             )
             // RioSense syncs on every resume (e.g. after tapping the dock's Home / All Apps). Rebuilding the
             // windows each time made the dock flicker, so only rebuild when something actually changed.
-            val unchanged = newSettings == builtForSettings && hasLiveDockWindows()
+            val rioVisible = RioSenseVisibility.isVisible.value
+            val unchanged = newSettings == builtForSettings &&
+                (newSettings.dockDisplayMode != DockDisplayMode.ALWAYS_VISIBLE || builtForRioSenseVisible == rioVisible) &&
+                hasLiveDockWindows()
             currentSettings = newSettings
             if (!unchanged) rebuildOverlays()
         }
@@ -315,6 +338,8 @@ class GlobalDockOverlayService : Service() {
         foregroundGuardJob = null
         blackoutJob?.cancel()
         blackoutJob = null
+        visibilityJob?.cancel()
+        visibilityJob = null
         screenBlackoutOverlay?.detach()
         screenBlackoutOverlay = null
         floatingMicOverlay?.detach()
@@ -368,6 +393,13 @@ class GlobalDockOverlayService : Service() {
         }
     }
 
+    private fun detachCollapsedEdgeHandle() {
+        collapsedHandleView?.let { v ->
+            runCatching { windowManager.removeViewImmediate(v) }
+        }
+        collapsedHandleView = null
+    }
+
     private fun clearAllOverlays() {
         activeDragGhostView?.let { g ->
             runCatching { windowManager.removeViewImmediate(g) }
@@ -384,6 +416,8 @@ class GlobalDockOverlayService : Service() {
         }
         transientDockView = null
 
+        detachCollapsedEdgeHandle()
+
         edgeStripViews.values.forEach { v ->
             runCatching { windowManager.removeViewImmediate(v) }
         }
@@ -392,11 +426,18 @@ class GlobalDockOverlayService : Service() {
 
     /** Settings the current dock windows were built for (null = not built yet). */
     private var builtForSettings: LauncherSettings? = null
+    private var builtForRioSenseVisible: Boolean? = null
 
     /** True when the dock windows for [currentSettings] are on screen (or none are needed). */
     private fun hasLiveDockWindows(): Boolean = when {
         !currentSettings.dockEnabled -> true
-        currentSettings.dockDisplayMode == DockDisplayMode.ALWAYS_VISIBLE -> permanentDockView != null
+        currentSettings.dockDisplayMode == DockDisplayMode.ALWAYS_VISIBLE -> {
+            if (RioSenseVisibility.isVisible.value) {
+                permanentDockView != null
+            } else {
+                collapsedHandleView != null || transientDockView != null
+            }
+        }
         else -> edgeStripViews.isNotEmpty()
     }
 
@@ -404,6 +445,7 @@ class GlobalDockOverlayService : Service() {
         mainHandler.removeCallbacks(autoHideRunnable)
         clearAllOverlays()
         builtForSettings = currentSettings
+        builtForRioSenseVisible = RioSenseVisibility.isVisible.value
 
         if (ExternalProjectionGuard.suppressOverlays.value ||
             ScreenBlackoutController.isScreenOff.value ||
@@ -413,11 +455,15 @@ class GlobalDockOverlayService : Service() {
 
         when (currentSettings.dockDisplayMode) {
             DockDisplayMode.ALWAYS_VISIBLE -> {
-                val view = buildDockPillView(currentSettings.dockPosition, autoHideOnAction = false)
-                val params = createDockLayoutParams(currentSettings.dockPosition, watchOutsideTouch = false)
-                runCatching {
-                    windowManager.addView(view, params)
-                    permanentDockView = view
+                if (RioSenseVisibility.isVisible.value) {
+                    val view = buildDockPillView(currentSettings.dockPosition, autoHideOnAction = false)
+                    val params = createDockLayoutParams(currentSettings.dockPosition, watchOutsideTouch = false)
+                    runCatching {
+                        windowManager.addView(view, params)
+                        permanentDockView = view
+                    }
+                } else {
+                    attachCollapsedEdgeHandle(currentSettings.dockPosition)
                 }
             }
             DockDisplayMode.AUTO_HIDE_SWIPE -> {
@@ -425,6 +471,139 @@ class GlobalDockOverlayService : Service() {
                     attachEdgeSwipeTrigger(edge)
                 }
             }
+        }
+    }
+
+    private fun attachCollapsedEdgeHandle(edge: DockPosition) {
+        detachCollapsedEdgeHandle()
+        val isHorizontal = edge == DockPosition.BOTTOM || edge == DockPosition.TOP
+        val density = scaledDensity()
+
+        val container = FrameLayout(this).apply {
+            setBackgroundColor(Color.TRANSPARENT)
+        }
+
+        val capsule = FrameLayout(this).apply {
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = 6f * density
+                setColor(0xCC0E1016.toInt())
+                setStroke(dp(1), 0x444A5160)
+            }
+        }
+        val capsuleLp = FrameLayout.LayoutParams(
+            dp(if (isHorizontal) 54 else 11),
+            dp(if (isHorizontal) 11 else 54)
+        ).apply {
+            gravity = when (edge) {
+                DockPosition.BOTTOM -> Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+                DockPosition.TOP -> Gravity.TOP or Gravity.CENTER_HORIZONTAL
+                DockPosition.LEFT -> Gravity.START or Gravity.CENTER_VERTICAL
+                DockPosition.RIGHT -> Gravity.END or Gravity.CENTER_VERTICAL
+            }
+            when (edge) {
+                DockPosition.BOTTOM -> bottomMargin = dp(3)
+                DockPosition.TOP -> topMargin = dp(3)
+                DockPosition.LEFT -> marginStart = dp(3)
+                DockPosition.RIGHT -> marginEnd = dp(3)
+            }
+        }
+
+        val gripBar = View(this).apply {
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = 1.5f * density
+                setColor(0xCCB8C0CC.toInt())
+            }
+        }
+        val gripLp = FrameLayout.LayoutParams(
+            dp(if (isHorizontal) 28 else 3),
+            dp(if (isHorizontal) 3 else 28),
+            Gravity.CENTER
+        )
+        capsule.addView(gripBar, gripLp)
+        container.addView(capsule, capsuleLp)
+
+        var downX = 0f
+        var downY = 0f
+        var triggered = false
+        val swipeThresholdPx = dp(16).toFloat()
+
+        fun expandFromHandle() {
+            triggered = true
+            capsule.alpha = 1f
+            container.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+            showTransientDock(edge)
+        }
+
+        container.setOnTouchListener { _, event ->
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    downX = event.rawX
+                    downY = event.rawY
+                    triggered = false
+                    capsule.alpha = 0.7f
+                    true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    if (!triggered) {
+                        val dx = event.rawX - downX
+                        val dy = event.rawY - downY
+                        val swipedIn = when (edge) {
+                            DockPosition.BOTTOM -> dy <= -swipeThresholdPx
+                            DockPosition.TOP -> dy >= swipeThresholdPx
+                            DockPosition.LEFT -> dx >= swipeThresholdPx
+                            DockPosition.RIGHT -> dx <= -swipeThresholdPx
+                        }
+                        if (swipedIn) {
+                            expandFromHandle()
+                        }
+                    }
+                    true
+                }
+                MotionEvent.ACTION_UP -> {
+                    capsule.alpha = 1f
+                    if (!triggered) {
+                        val totalMove = abs(event.rawX - downX) + abs(event.rawY - downY)
+                        if (totalMove < dp(16)) {
+                            expandFromHandle()
+                        }
+                    }
+                    true
+                }
+                MotionEvent.ACTION_CANCEL -> {
+                    capsule.alpha = 1f
+                    false
+                }
+                else -> false
+            }
+        }
+
+        val params = WindowManager.LayoutParams(
+            dp(if (isHorizontal) 76 else 22),
+            dp(if (isHorizontal) 22 else 76),
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = when (edge) {
+                DockPosition.BOTTOM -> Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+                DockPosition.TOP -> Gravity.TOP or Gravity.CENTER_HORIZONTAL
+                DockPosition.LEFT -> Gravity.START or Gravity.CENTER_VERTICAL
+                DockPosition.RIGHT -> Gravity.END or Gravity.CENTER_VERTICAL
+            }
+        }
+
+        runCatching {
+            windowManager.addView(container, params)
+            collapsedHandleView = container
+            container.alpha = 0f
+            container.animate()
+                .alpha(1f)
+                .setDuration(140L)
+                .start()
         }
     }
 
@@ -509,6 +688,7 @@ class GlobalDockOverlayService : Service() {
 
     private fun showTransientDock(edge: DockPosition) {
         mainHandler.removeCallbacks(autoHideRunnable)
+        detachCollapsedEdgeHandle()
         transientDockView?.let { old ->
             runCatching { windowManager.removeViewImmediate(old) }
         }
@@ -539,6 +719,9 @@ class GlobalDockOverlayService : Service() {
         runCatching {
             windowManager.addView(dockView, params)
             transientDockView = dockView
+            if (edge == DockPosition.TOP) {
+                dynamicIsland?.attach(islandTopOffsetPx())
+            }
             dockView.animate()
                 .alpha(1f)
                 .translationX(0f)
@@ -556,6 +739,18 @@ class GlobalDockOverlayService : Service() {
             runCatching { windowManager.removeViewImmediate(v) }
         }
         transientDockView = null
+        val shouldRestoreHandle = currentSettings.dockEnabled &&
+            currentSettings.dockDisplayMode == DockDisplayMode.ALWAYS_VISIBLE &&
+            !RioSenseVisibility.isVisible.value &&
+            !ExternalProjectionGuard.suppressOverlays.value &&
+            !ScreenBlackoutController.isScreenOff.value &&
+            Settings.canDrawOverlays(this)
+        if (shouldRestoreHandle && collapsedHandleView == null) {
+            attachCollapsedEdgeHandle(currentSettings.dockPosition)
+        }
+        if (currentSettings.dockPosition == DockPosition.TOP) {
+            dynamicIsland?.attach(islandTopOffsetPx())
+        }
     }
 
     private fun armAutoHideTimer() {
