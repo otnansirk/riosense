@@ -2149,41 +2149,26 @@ private fun AppleStyleSettingIcon(category: SettingsCategory) {
 
             when (category) {
                 SettingsCategory.GENERAL -> {
-                    drawCircle(
-                        color = iconTint,
-                        radius = w * 0.24f,
-                        center = Offset(cx, cy),
-                        style = Stroke(width = stroke)
+                    drawMechanicalGearIcon(
+                        tint = iconTint,
+                        strokePx = 1.25.dp.toPx()
                     )
-                    for (i in 0 until 8) {
-                        val a = (i * 45f) * (PI / 180f)
-                        val r0 = w * 0.30f
-                        val r1 = w * 0.43f
-                        drawLine(
-                            color = iconTint,
-                            start = Offset(cx + (r0 * cos(a)).toFloat(), cy + (r0 * sin(a)).toFloat()),
-                            end = Offset(cx + (r1 * cos(a)).toFloat(), cy + (r1 * sin(a)).toFloat()),
-                            strokeWidth = stroke * 1.15f,
-                            cap = StrokeCap.Round
-                        )
-                    }
                 }
                 SettingsCategory.DISPLAY -> {
                     drawCircle(
                         color = iconTint,
-                        radius = w * 0.21f,
-                        center = Offset(cx, cy),
-                        style = Stroke(width = stroke)
+                        radius = w * 0.19f,
+                        center = Offset(cx, cy)
                     )
                     for (i in 0 until 8) {
                         val a = (i * 45f) * (PI / 180f)
-                        val r0 = w * 0.32f
-                        val r1 = w * 0.44f
+                        val r0 = w * 0.33f
+                        val r1 = w * 0.45f
                         drawLine(
                             color = iconTint,
                             start = Offset(cx + (r0 * cos(a)).toFloat(), cy + (r0 * sin(a)).toFloat()),
                             end = Offset(cx + (r1 * cos(a)).toFloat(), cy + (r1 * sin(a)).toFloat()),
-                            strokeWidth = stroke * 0.9f,
+                            strokeWidth = stroke * 0.95f,
                             cap = StrokeCap.Round
                         )
                     }

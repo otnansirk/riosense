@@ -1,11 +1,19 @@
 package id.bangsadigital.riosense.ui.components
 
+import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Canvas as AndroidCanvas
 import android.graphics.Color as AndroidColor
+import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Path as AndroidPath
+import android.graphics.RadialGradient
+import android.graphics.Rect
 import android.graphics.RectF
+import android.graphics.Shader
+import android.view.GestureDetector
+import android.view.MotionEvent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -86,7 +94,10 @@ import org.maplibre.android.style.layers.PropertyFactory
 import org.maplibre.android.style.layers.SymbolLayer
 import org.maplibre.android.style.sources.GeoJsonSource
 import org.maplibre.android.style.sources.VectorSource
+import org.maplibre.geojson.Feature
 import org.maplibre.geojson.FeatureCollection
+import org.maplibre.geojson.Point
+import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
 
@@ -103,6 +114,11 @@ private const val ROUTE_LINE_LAYER_ID = "riosense-route-line-layer"
 private const val ROUTE_DEST_SOURCE_ID = "riosense-route-dest-source"
 private const val ROUTE_DEST_LAYER_ID = "riosense-route-dest-layer"
 private const val ROUTE_DEST_ICON_ID = "riosense-route-dest-icon"
+private const val CAR_PIN_SOURCE_ID = "riosense-car-pin-source"
+private const val CAR_PIN_ARROW_LAYER_ID = "riosense-car-pin-arrow-layer"
+private const val CAR_PIN_BADGE_LAYER_ID = "riosense-car-pin-badge-layer"
+private const val CAR_PIN_ARROW_ICON_ID = "riosense-car-pin-arrow-icon"
+private const val CAR_PIN_BADGE_ICON_ID = "riosense-car-pin-badge-icon"
 
 private fun createPoiPinBitmap(category: MapPoiCategory): Bitmap {
     val size = 56
@@ -252,6 +268,231 @@ internal fun createDestPinBitmap(): Bitmap {
         close()
     }
     canvas.drawPath(flag, glyphPaint)
+    return bmp
+}
+
+private fun createCarBadgePinBitmap(context: Context): Bitmap {
+    val w = 104
+    val h = 132
+    val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+    val canvas = AndroidCanvas(bmp)
+    val cx = 52f
+    val cy = 48f
+    val r = 40f
+    val tipY = 122f
+
+    val angleRad = Math.toRadians(34.0)
+    val cosA = cos(angleRad).toFloat()
+    val sinA = sin(angleRad).toFloat()
+    val rx = cx + r * cosA
+    val ry = cy + r * sinA
+    val lx = cx - r * cosA
+    val ly = ry
+    val t = 22f
+
+    val teardrop = AndroidPath().apply {
+        arcTo(RectF(cx - r, cy - r, cx + r, cy + r), 34f, -248f, true)
+        cubicTo(lx + t * sinA, ly + t * cosA, cx - 9f, tipY - 14f, cx, tipY)
+        cubicTo(cx + 9f, tipY - 14f, rx - t * sinA, ry + t * cosA, rx, ry)
+        close()
+    }
+
+    // Soft elliptical ground contact shadow under the bottom tip
+    val groundShadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = AndroidColor.argb(155, 0, 0, 0)
+        style = Paint.Style.FILL
+    }
+    canvas.drawOval(RectF(cx - 17f, tipY - 3f, cx + 17f, tipY + 6.5f), groundShadowPaint)
+
+    // Subtle outer drop halo around the inverted teardrop silhouette
+    val haloPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = AndroidColor.argb(120, 0, 0, 0)
+        style = Paint.Style.STROKE
+        strokeWidth = 6f
+        strokeJoin = Paint.Join.ROUND
+    }
+    canvas.drawPath(teardrop, haloPaint)
+
+    // Deep Obsidian fill
+    val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = AndroidColor.argb(246, 15, 19, 27)
+        style = Paint.Style.FILL
+    }
+    canvas.drawPath(teardrop, bgPaint)
+
+    val decoded = runCatching {
+        context.assets.open("car_sequences/turntable_360/turntable_072.png").use { stream ->
+            val opts = BitmapFactory.Options().apply {
+                inSampleSize = 4
+                inPreferredConfig = Bitmap.Config.ARGB_8888
+            }
+            BitmapFactory.decodeStream(stream, null, opts)
+        }
+    }.getOrNull()
+
+    if (decoded != null) {
+        val bw = decoded.width
+        val bh = decoded.height
+        val pixels = IntArray(bw * bh)
+        decoded.getPixels(pixels, 0, bw, 0, 0, bw, bh)
+        var minX = bw
+        var minY = bh
+        var maxX = -1
+        var maxY = -1
+        for (py in 0 until bh) {
+            val rowOffset = py * bw
+            for (px in 0 until bw) {
+                val alpha = (pixels[rowOffset + px] ushr 24) and 0xFF
+                if (alpha > 18) {
+                    if (px < minX) minX = px
+                    if (px > maxX) maxX = px
+                    if (py < minY) minY = py
+                    if (py > maxY) maxY = py
+                }
+            }
+        }
+        val srcRect = if (maxX >= minX && maxY >= minY) {
+            Rect(minX, minY, maxX + 1, maxY + 1)
+        } else {
+            Rect(0, 0, bw, bh)
+        }
+
+        val clipPath = AndroidPath().apply {
+            addCircle(cx, cy, 35.5f, AndroidPath.Direction.CW)
+        }
+        canvas.save()
+        canvas.clipPath(clipPath)
+        val trimAspect = srcRect.width().toFloat() / srcRect.height().coerceAtLeast(1).toFloat()
+        val maxW = 66f
+        val maxH = 58f
+        val drawW: Float
+        val drawH: Float
+        if (maxW / maxH > trimAspect) {
+            drawH = maxH
+            drawW = drawH * trimAspect
+        } else {
+            drawW = maxW
+            drawH = drawW / trimAspect
+        }
+        val destRect = RectF(
+            cx - drawW * 0.5f,
+            cy - drawH * 0.5f + 1f,
+            cx + drawW * 0.5f,
+            cy + drawH * 0.5f + 1f
+        )
+        val bmpPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+        canvas.drawBitmap(decoded, srcRect, destRect, bmpPaint)
+        canvas.restore()
+        decoded.recycle()
+    }
+
+    // Crisp brushed-steel inverted-teardrop rim
+    val rimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = AndroidColor.parseColor("#A8B5C9")
+        style = Paint.Style.STROKE
+        strokeWidth = 3.0f
+        strokeJoin = Paint.Join.ROUND
+        strokeCap = Paint.Cap.ROUND
+    }
+    canvas.drawPath(teardrop, rimPaint)
+    return bmp
+}
+
+private fun createCarHeadingArrowBitmap(): Bitmap {
+    val size = 240
+    val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+    val canvas = AndroidCanvas(bmp)
+    val cx = 120f
+    val cy = 132f
+
+    // Strong luminous sky-blue glow projected ahead on the road plane
+    val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        shader = RadialGradient(
+            cx,
+            cy - 26f,
+            110f,
+            intArrayOf(
+                AndroidColor.argb(165, 56, 189, 248),
+                AndroidColor.argb(72, 56, 189, 248),
+                AndroidColor.TRANSPARENT
+            ),
+            floatArrayOf(0.0f, 0.50f, 1.0f),
+            Shader.TileMode.CLAMP
+        )
+    }
+    canvas.drawCircle(cx, cy - 26f, 110f, glowPaint)
+
+    // Bold GPS ground anchor beacon where the teardrop tip touches down
+    val ringFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = AndroidColor.argb(125, 56, 189, 248)
+        style = Paint.Style.FILL
+    }
+    canvas.drawCircle(cx, cy, 30f, ringFillPaint)
+    val ringStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = AndroidColor.parseColor("#7DD3FC")
+        style = Paint.Style.STROKE
+        strokeWidth = 4.5f
+    }
+    canvas.drawCircle(cx, cy, 30f, ringStrokePaint)
+
+    // Large, bold directional arrow pointing North (0°) ahead of center
+    val arrowPath = AndroidPath().apply {
+        moveTo(cx, 8f)
+        lineTo(cx + 64f, 118f)
+        lineTo(cx, 90f)
+        lineTo(cx - 64f, 118f)
+        close()
+    }
+
+    val outerGlowStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = AndroidColor.argb(125, 56, 189, 248)
+        style = Paint.Style.STROKE
+        strokeWidth = 20f
+        strokeJoin = Paint.Join.ROUND
+    }
+    canvas.drawPath(arrowPath, outerGlowStrokePaint)
+
+    val casingPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = AndroidColor.parseColor("#06070A")
+        style = Paint.Style.STROKE
+        strokeWidth = 6.5f
+        strokeJoin = Paint.Join.ROUND
+    }
+    canvas.drawPath(arrowPath, casingPaint)
+
+    val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+        shader = LinearGradient(
+            cx,
+            8f,
+            cx,
+            118f,
+            intArrayOf(
+                AndroidColor.parseColor("#F0F9FF"),
+                AndroidColor.parseColor("#38BDF8"),
+                AndroidColor.parseColor("#0284C7")
+            ),
+            floatArrayOf(0.0f, 0.45f, 1.0f),
+            Shader.TileMode.CLAMP
+        )
+    }
+    canvas.drawPath(arrowPath, fillPaint)
+
+    val innerBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = AndroidColor.parseColor("#BAE6FD")
+        style = Paint.Style.STROKE
+        strokeWidth = 3.6f
+        strokeJoin = Paint.Join.ROUND
+    }
+    canvas.drawPath(arrowPath, innerBorderPaint)
+
+    val spinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = AndroidColor.parseColor("#F0F9FF")
+        style = Paint.Style.STROKE
+        strokeWidth = 4.5f
+        strokeCap = Paint.Cap.ROUND
+    }
+    canvas.drawLine(cx, 20f, cx, 78f, spinePaint)
     return bmp
 }
 
@@ -525,10 +766,20 @@ fun LiveRoadMapBackdrop(
     isPageVisible: Boolean,
     isIdLang: Boolean,
     enabledPoiCategories: Set<MapPoiCategory>,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    isExpanded: Boolean = false,
+    expandProgress: Float = 0f,
+    isUserExploring: Boolean = false,
+    onUserExploringChange: (Boolean) -> Unit = {},
+    zoomCommand: Pair<Long, Double>? = null,
+    recenterTrigger: Long = 0L,
+    onRequestCollapse: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
+    val latestIsExpanded by rememberUpdatedState(isExpanded)
+    val latestOnUserExploringChange by rememberUpdatedState(onUserExploringChange)
+    val latestOnRequestCollapse by rememberUpdatedState(onRequestCollapse)
 
     remember(context) {
         runCatching { MapLibre.getInstance(context.applicationContext) }
@@ -669,6 +920,24 @@ fun LiveRoadMapBackdrop(
 
     // Load dark Tesla-Obsidian style once MapLibreMap instance is ready
     LaunchedEffect(mapView) {
+        val doubleTapDetector = GestureDetector(
+            context,
+            object : GestureDetector.SimpleOnGestureListener() {
+                override fun onDoubleTap(e: MotionEvent): Boolean {
+                    if (latestIsExpanded) {
+                        latestOnRequestCollapse()
+                        return true
+                    }
+                    return false
+                }
+            }
+        )
+        mapView.setOnTouchListener { _, event ->
+            if (latestIsExpanded) {
+                doubleTapDetector.onTouchEvent(event)
+            }
+            false
+        }
         mapView.getMapAsync { map ->
             mapLibreRef = map
             map.uiSettings.apply {
@@ -677,6 +946,11 @@ fun LiveRoadMapBackdrop(
                 isLogoEnabled = false
                 isAttributionEnabled = false
                 isQuickZoomGesturesEnabled = false
+            }
+            map.addOnCameraMoveStartedListener { reason ->
+                if (latestIsExpanded && reason == MapLibreMap.OnCameraMoveStartedListener.REASON_API_GESTURE) {
+                    latestOnUserExploringChange(true)
+                }
             }
             map.setStyle(Style.Builder().fromJson(LIVE_MAP_OBSIDIAN_STYLE_JSON)) { style ->
                 MapPoiCategory.entries.forEach { category ->
@@ -778,13 +1052,76 @@ fun LiveRoadMapBackdrop(
                     )
                     style.addLayerAbove(destLayer, POI_LAYER_ID)
                 }
+                style.addImage(CAR_PIN_ARROW_ICON_ID, createCarHeadingArrowBitmap())
+                style.addImage(CAR_PIN_BADGE_ICON_ID, createCarBadgePinBitmap(context))
+                if (style.getSource(CAR_PIN_SOURCE_ID) == null) {
+                    style.addSource(GeoJsonSource(CAR_PIN_SOURCE_ID))
+                }
+                if (style.getLayer(CAR_PIN_ARROW_LAYER_ID) == null) {
+                    style.addLayerAbove(
+                        SymbolLayer(CAR_PIN_ARROW_LAYER_ID, CAR_PIN_SOURCE_ID).withProperties(
+                            PropertyFactory.iconImage(CAR_PIN_ARROW_ICON_ID),
+                            PropertyFactory.iconSize(1.52f),
+                            PropertyFactory.iconRotate(Expression.get("bearing")),
+                            PropertyFactory.iconRotationAlignment(Property.ICON_ROTATION_ALIGNMENT_MAP),
+                            PropertyFactory.iconPitchAlignment(Property.ICON_PITCH_ALIGNMENT_MAP),
+                            PropertyFactory.iconAllowOverlap(true),
+                            PropertyFactory.iconIgnorePlacement(true)
+                        ),
+                        ROUTE_DEST_LAYER_ID
+                    )
+                }
+                if (style.getLayer(CAR_PIN_BADGE_LAYER_ID) == null) {
+                    style.addLayerAbove(
+                        SymbolLayer(CAR_PIN_BADGE_LAYER_ID, CAR_PIN_SOURCE_ID).withProperties(
+                            PropertyFactory.iconImage(CAR_PIN_BADGE_ICON_ID),
+                            PropertyFactory.iconSize(0.76f),
+                            PropertyFactory.iconAnchor(Property.ICON_ANCHOR_BOTTOM),
+                            PropertyFactory.iconRotationAlignment(Property.ICON_ROTATION_ALIGNMENT_VIEWPORT),
+                            PropertyFactory.iconPitchAlignment(Property.ICON_PITCH_ALIGNMENT_VIEWPORT),
+                            PropertyFactory.iconAllowOverlap(true),
+                            PropertyFactory.iconIgnorePlacement(true)
+                        ),
+                        CAR_PIN_ARROW_LAYER_ID
+                    )
+                }
                 styleReady = true
             }
         }
     }
 
+    LaunchedEffect(mapLibreRef, isExpanded) {
+        val map = mapLibreRef ?: return@LaunchedEffect
+        map.uiSettings.apply {
+            isScrollGesturesEnabled = isExpanded
+            isZoomGesturesEnabled = isExpanded
+            isRotateGesturesEnabled = isExpanded
+            isTiltGesturesEnabled = isExpanded
+            isDoubleTapGesturesEnabled = false
+            isQuickZoomGesturesEnabled = isExpanded
+        }
+    }
+
+    LaunchedEffect(zoomCommand?.first, mapLibreRef, styleReady) {
+        val cmd = zoomCommand ?: return@LaunchedEffect
+        val map = mapLibreRef ?: return@LaunchedEffect
+        if (!styleReady) return@LaunchedEffect
+        latestOnUserExploringChange(true)
+        val currentZoom = map.cameraPosition.zoom
+        val targetZoom = (currentZoom + cmd.second).coerceIn(3.5, 20.5)
+        map.easeCamera(CameraUpdateFactory.zoomTo(targetZoom), 240)
+    }
+
+    LaunchedEffect(recenterTrigger) {
+        if (recenterTrigger > 0L) {
+            latestOnUserExploringChange(false)
+        }
+    }
+
     // Speed-adaptive tilted 3D driving camera positioned so the car wheels sit over the GPS point
     val hasLiveMapBottomHud = navState.active || navState.isLoading
+    var prevCameraExpanded by remember { mutableStateOf(isExpanded) }
+    var prevCameraExploring by remember { mutableStateOf(isUserExploring) }
     LaunchedEffect(
         mapLibreRef,
         styleReady,
@@ -796,17 +1133,37 @@ fun LiveRoadMapBackdrop(
         speedKmh,
         isSimulatorMode,
         usingSimRoute,
-        hasLiveMapBottomHud
+        hasLiveMapBottomHud,
+        isExpanded,
+        isUserExploring,
+        recenterTrigger
     ) {
         val map = mapLibreRef ?: return@LaunchedEffect
         if (!styleReady || !isPageVisible || viewportSize.height <= 0) return@LaunchedEffect
-
-        val zoom = when {
-            speedKmh <= 15 -> 19.0
-            speedKmh <= 55 -> 18.3
-            else -> 17.5
+        if (isExpanded && isUserExploring) {
+            prevCameraExpanded = isExpanded
+            prevCameraExploring = true
+            return@LaunchedEffect
         }
-        val tilt = if (speedKmh <= 3) 54.0 else 57.0
+
+        val transitioningMode = prevCameraExpanded != isExpanded || (prevCameraExploring && !isUserExploring)
+        prevCameraExpanded = isExpanded
+        prevCameraExploring = isUserExploring
+
+        val zoom = if (isExpanded) {
+            when {
+                speedKmh <= 15 -> 18.2
+                speedKmh <= 55 -> 17.5
+                else -> 16.8
+            }
+        } else {
+            when {
+                speedKmh <= 15 -> 19.0
+                speedKmh <= 55 -> 18.3
+                else -> 17.5
+            }
+        }
+        val tilt = if (isExpanded) 52.0 else if (speedKmh <= 3) 54.0 else 57.0
         val topPaddingPx = (viewportSize.height * if (hasLiveMapBottomHud) 0.27 else 0.30).coerceAtLeast(0.0)
 
         val camPos = CameraPosition.Builder()
@@ -823,11 +1180,34 @@ fun LiveRoadMapBackdrop(
             hasSnappedInitialCamera = true
         } else {
             val durationMs = when {
+                transitioningMode -> 420
                 usingSimRoute -> 180
                 isSimulatorMode -> 220
                 else -> 850
             }
             map.easeCamera(update, durationMs)
+        }
+    }
+
+    LaunchedEffect(
+        mapLibreRef,
+        styleReady,
+        isExpanded,
+        isUserExploring,
+        effectiveLat,
+        effectiveLng,
+        effectiveBearing
+    ) {
+        val style = mapLibreRef?.style ?: return@LaunchedEffect
+        if (!styleReady) return@LaunchedEffect
+        val src = style.getSourceAs<GeoJsonSource>(CAR_PIN_SOURCE_ID) ?: return@LaunchedEffect
+        if (isExpanded && isUserExploring) {
+            val feat = Feature.fromGeometry(Point.fromLngLat(effectiveLng, effectiveLat)).apply {
+                addNumberProperty("bearing", effectiveBearing.toDouble())
+            }
+            src.setGeoJson(FeatureCollection.fromFeatures(arrayOf(feat)))
+        } else {
+            src.setGeoJson(FeatureCollection.fromFeatures(emptyArray()))
         }
     }
 
@@ -931,55 +1311,79 @@ fun LiveRoadMapBackdrop(
             modifier = Modifier.fillMaxSize()
         )
 
-        // Focused center-stage vignettes: outer screen edges fade completely to solid obsidian black (#050608)
-        // so the live 3D road map stays framed strictly around the car and road ahead.
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val w = size.width
-            val h = size.height
+        // Focused center-stage vignettes with animated mist-sweep when expanding to full map
+        if (expandProgress < 0.995f) {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val w = size.width
+                val h = size.height
+                val p = expandProgress.coerceIn(0f, 1f)
+                val curtainAlpha = (1f - p * 1.12f).coerceIn(0f, 1f)
+                val edgeScale = (1f - 0.82f * p).coerceAtLeast(0.05f)
+                val black = Color(0xFF050608)
 
-            // Top fade to solid black behind TopObsidianBar & upper horizon
-            drawRect(
-                brush = Brush.verticalGradient(
-                    0.00f to Color(0xFF050608),
-                    0.14f to Color(0xFF050608),
-                    0.25f to Color(0xFF050608).copy(alpha = 0.68f),
-                    0.38f to Color.Transparent
-                ),
-                size = size
-            )
+                // Top fade sweeping up toward top edge
+                drawRect(
+                    brush = Brush.verticalGradient(
+                        0.00f to black.copy(alpha = curtainAlpha),
+                        (0.14f * edgeScale) to black.copy(alpha = curtainAlpha),
+                        (0.25f * edgeScale) to black.copy(alpha = 0.68f * curtainAlpha),
+                        (0.38f * edgeScale) to Color.Transparent
+                    ),
+                    size = size
+                )
 
-            // Left edge fade to solid black behind speedometer/door panel
-            drawRect(
-                brush = Brush.horizontalGradient(
-                    0.00f to Color(0xFF050608),
-                    0.22f to Color(0xFF050608),
-                    0.30f to Color(0xFF050608).copy(alpha = 0.60f),
-                    0.39f to Color.Transparent
-                ),
-                size = size
-            )
+                // Left edge fade sweeping toward left edge
+                drawRect(
+                    brush = Brush.horizontalGradient(
+                        0.00f to black.copy(alpha = curtainAlpha),
+                        (0.22f * edgeScale) to black.copy(alpha = curtainAlpha),
+                        (0.30f * edgeScale) to black.copy(alpha = 0.60f * curtainAlpha),
+                        (0.39f * edgeScale) to Color.Transparent
+                    ),
+                    size = size
+                )
 
-            // Right edge fade to solid black behind engine telemetry panel
-            drawRect(
-                brush = Brush.horizontalGradient(
-                    0.61f to Color.Transparent,
-                    0.70f to Color(0xFF050608).copy(alpha = 0.60f),
-                    0.78f to Color(0xFF050608),
-                    1.00f to Color(0xFF050608)
-                ),
-                size = size
-            )
+                // Right edge fade sweeping toward right edge
+                drawRect(
+                    brush = Brush.horizontalGradient(
+                        (1f - 0.39f * edgeScale) to Color.Transparent,
+                        (1f - 0.30f * edgeScale) to black.copy(alpha = 0.60f * curtainAlpha),
+                        (1f - 0.22f * edgeScale) to black.copy(alpha = curtainAlpha),
+                        1.00f to black.copy(alpha = curtainAlpha)
+                    ),
+                    size = size
+                )
 
-            // Bottom fade to solid black below the car / into dock area
-            drawRect(
-                brush = Brush.verticalGradient(
-                    0.78f to Color.Transparent,
-                    0.88f to Color(0xFF050608).copy(alpha = 0.78f),
-                    0.95f to Color(0xFF050608),
-                    1.00f to Color(0xFF050608)
-                ),
-                size = size
-            )
+                // Bottom fade sweeping toward bottom edge
+                drawRect(
+                    brush = Brush.verticalGradient(
+                        (1f - 0.22f * edgeScale) to Color.Transparent,
+                        (1f - 0.12f * edgeScale) to black.copy(alpha = 0.78f * curtainAlpha),
+                        (1f - 0.05f * edgeScale) to black.copy(alpha = curtainAlpha),
+                        1.00f to black.copy(alpha = curtainAlpha)
+                    ),
+                    size = size
+                )
+
+                // Soft atmospheric mist wave sweeping outward across the stage
+                if (p in 0.03f..0.95f) {
+                    val mistAlpha = (sin(p * PI).toFloat() * 0.26f).coerceIn(0f, 0.26f)
+                    val mistRadius = maxOf(w, h) * (0.28f + 0.85f * p)
+                    val center = Offset(w * 0.5f, h * 0.5f)
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            0.0f to Color.Transparent,
+                            0.58f to Color(0xFF181E2B).copy(alpha = mistAlpha),
+                            0.82f to Color(0xFF0B0E15).copy(alpha = mistAlpha * 0.7f),
+                            1.0f to Color.Transparent,
+                            center = center,
+                            radius = mistRadius
+                        ),
+                        radius = mistRadius,
+                        center = center
+                    )
+                }
+            }
         }
 
         if (usingSimRoute && !navState.active) {
@@ -1023,7 +1427,7 @@ fun LiveRoadMapBackdrop(
         }
 
         // Left / Right "Ahead" floating POI pills flanking the car at rear stoplamp level
-        if (enabledPoiCategories.isNotEmpty()) {
+        if (enabledPoiCategories.isNotEmpty() && !isUserExploring) {
             var lastLeft by remember { mutableStateOf<AheadPoiAlert?>(null) }
             var lastRight by remember { mutableStateOf<AheadPoiAlert?>(null) }
             if (aheadSlots.left != null) lastLeft = aheadSlots.left

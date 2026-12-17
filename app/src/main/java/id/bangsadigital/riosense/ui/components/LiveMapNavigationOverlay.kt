@@ -225,7 +225,14 @@ fun BoxScope.LiveMapNavigationHudOverlay(
     modifier: Modifier = Modifier,
     navIsIdLang: Boolean = isIdLang,
     hasLocationPermission: Boolean = true,
-    onRequestLocationPermission: () -> Unit = {}
+    onRequestLocationPermission: () -> Unit = {},
+    speedKmh: Int = 0,
+    isExpanded: Boolean = false,
+    isUserExploring: Boolean = false,
+    onToggleExpandMap: () -> Unit = {},
+    onZoomIn: () -> Unit = {},
+    onZoomOut: () -> Unit = {},
+    onRecenter: () -> Unit = {}
 ) {
     if (!hasLocationPermission && !isSimulatorMode && !navState.isLoading && !navState.active) {
         Row(
@@ -405,6 +412,20 @@ fun BoxScope.LiveMapNavigationHudOverlay(
                     }
                 }
 
+                HudIconActionBox(onClick = onToggleExpandMap, boxSize = 28.dp) {
+                    if (isExpanded) {
+                        CollapseMapVectorIcon(
+                            tint = ObsidianColors.PureSilver,
+                            modifier = Modifier.size(12.dp)
+                        )
+                    } else {
+                        ExpandMapVectorIcon(
+                            tint = ObsidianColors.PureSilver,
+                            modifier = Modifier.size(12.dp)
+                        )
+                    }
+                }
+
                 HudIconActionBox(onClick = onOpenExternalMaps, boxSize = 28.dp) {
                     ExternalMapsVectorIcon(
                         tint = ObsidianColors.ChampagneAccent,
@@ -425,27 +446,183 @@ fun BoxScope.LiveMapNavigationHudOverlay(
             Row(
                 modifier = modifier
                     .align(Alignment.BottomCenter)
-                    .padding(bottom = 10.dp)
+                    .padding(bottom = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(ObsidianColors.ObsidianPanel.copy(alpha = 0.88f))
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = onOpenSearch
+                        )
+                        .padding(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(7.dp)
+                ) {
+                    MagnifierVectorIcon(
+                        tint = ObsidianColors.ChampagneAccent,
+                        modifier = Modifier.size(13.dp)
+                    )
+                    Text(
+                        text = if (isIdLang) "Cari tujuan" else "Search destination",
+                        color = ObsidianColors.PureSilver,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                }
+
+                if (!isExpanded) {
+                    Box(
+                        modifier = Modifier
+                            .size(29.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(ObsidianColors.ObsidianPanel.copy(alpha = 0.88f))
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                                onClick = onToggleExpandMap
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        ExpandMapVectorIcon(
+                            tint = ObsidianColors.PureSilver,
+                            modifier = Modifier.size(13.dp)
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    AnimatedVisibility(
+        visible = isExpanded,
+        modifier = Modifier.fillMaxSize(),
+        enter = fadeIn(tween(durationMillis = 240, delayMillis = 120)),
+        exit = fadeOut(tween(durationMillis = 160))
+    ) {
+        Box(modifier = Modifier.fillMaxSize()) {
+            // Top-right Collapse / Exit Full Map pill
+            Row(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(top = 12.dp, end = 14.dp)
                     .clip(RoundedCornerShape(10.dp))
-                    .background(ObsidianColors.ObsidianPanel.copy(alpha = 0.88f))
+                    .background(ObsidianColors.ObsidianPanel.copy(alpha = 0.90f))
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
-                        onClick = onOpenSearch
+                        onClick = onToggleExpandMap
                     )
-                    .padding(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 6.dp),
+                    .padding(horizontal = 11.dp, vertical = 7.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(7.dp)
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                MagnifierVectorIcon(
-                    tint = ObsidianColors.ChampagneAccent,
+                CollapseMapVectorIcon(
+                    tint = ObsidianColors.PureSilver,
                     modifier = Modifier.size(13.dp)
                 )
                 Text(
-                    text = if (isIdLang) "Cari tujuan" else "Search destination",
+                    text = if (isIdLang) "Kembali" else "Exit",
                     color = ObsidianColors.PureSilver,
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Medium
+                )
+            }
+
+            // Right-center stacked + / - / Recenter controls for one-handed Head Unit operation
+            Column(
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .padding(end = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalAlignment = Alignment.End
+            ) {
+                MapOverlayControlButton(onClick = onZoomIn, buttonSize = 36.dp) {
+                    PlusVectorIcon(
+                        tint = ObsidianColors.PureSilver,
+                        modifier = Modifier.size(13.dp)
+                    )
+                }
+                MapOverlayControlButton(onClick = onZoomOut, buttonSize = 36.dp) {
+                    MinusVectorIcon(
+                        tint = ObsidianColors.PureSilver,
+                        modifier = Modifier.size(13.dp)
+                    )
+                }
+                val routeBlue = Color(0xFF38BDF8)
+                val showRecenterText = navState.active && isUserExploring
+                val recenterBg = if (isUserExploring) routeBlue else Color(0xE610273B)
+                val recenterContentColor = if (isUserExploring) ObsidianColors.DeepObsidian else routeBlue
+                Box(
+                    modifier = Modifier
+                        .then(
+                            if (showRecenterText) {
+                                Modifier.height(36.dp)
+                            } else {
+                                Modifier.size(36.dp)
+                            }
+                        )
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(recenterBg)
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = onRecenter
+                        )
+                        .then(
+                            if (showRecenterText) {
+                                Modifier.padding(horizontal = 12.dp)
+                            } else {
+                                Modifier
+                            }
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (showRecenterText) {
+                        Text(
+                            text = "Re-Center",
+                            color = recenterContentColor,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1
+                        )
+                    } else {
+                        GpsTargetVectorIcon(
+                            tint = recenterContentColor,
+                            modifier = Modifier.size(14.dp)
+                        )
+                    }
+                }
+            }
+
+            // Bottom-left minimalist km/h Speed Pill
+            Row(
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .padding(start = 14.dp, bottom = 10.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(ObsidianColors.ObsidianPanel.copy(alpha = 0.90f))
+                    .padding(horizontal = 13.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.Bottom,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Text(
+                    text = speedKmh.toString(),
+                    color = ObsidianColors.PureSilver,
+                    fontSize = 22.sp,
+                    lineHeight = 24.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Text(
+                    text = "km/h",
+                    color = ObsidianColors.MutedSilver,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Medium,
+                    modifier = Modifier.padding(bottom = 2.dp)
                 )
             }
         }
@@ -1400,12 +1577,13 @@ private fun BoxScope.PreviewInteractiveMapCanvas(
 @Composable
 private fun MapOverlayControlButton(
     onClick: () -> Unit,
+    buttonSize: Dp = 32.dp,
     content: @Composable () -> Unit
 ) {
     Box(
         modifier = Modifier
-            .size(32.dp)
-            .clip(RoundedCornerShape(9.dp))
+            .size(buttonSize)
+            .clip(RoundedCornerShape(10.dp))
             .background(ObsidianColors.ObsidianPanel.copy(alpha = 0.90f))
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center
@@ -1739,5 +1917,63 @@ private fun GpsTargetVectorIcon(
         drawLine(tint, Offset(cx, h * 0.78f), Offset(cx, h * 0.94f), stroke, StrokeCap.Round)
         drawLine(tint, Offset(w * 0.06f, cy), Offset(w * 0.22f, cy), stroke, StrokeCap.Round)
         drawLine(tint, Offset(w * 0.78f, cy), Offset(w * 0.94f, cy), stroke, StrokeCap.Round)
+    }
+}
+
+@Composable
+private fun ExpandMapVectorIcon(
+    tint: Color,
+    modifier: Modifier = Modifier
+) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val stroke = 1.45.dp.toPx()
+        val style = Stroke(width = stroke, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        // Top-right corner arrow pointing outward
+        drawLine(tint, Offset(w * 0.56f, h * 0.44f), Offset(w * 0.86f, h * 0.14f), stroke, StrokeCap.Round)
+        val tr = Path().apply {
+            moveTo(w * 0.58f, h * 0.14f)
+            lineTo(w * 0.86f, h * 0.14f)
+            lineTo(w * 0.86f, h * 0.42f)
+        }
+        drawPath(tr, tint, style = style)
+        // Bottom-left corner arrow pointing outward
+        drawLine(tint, Offset(w * 0.44f, h * 0.56f), Offset(w * 0.14f, h * 0.86f), stroke, StrokeCap.Round)
+        val bl = Path().apply {
+            moveTo(w * 0.14f, h * 0.58f)
+            lineTo(w * 0.14f, h * 0.86f)
+            lineTo(w * 0.42f, h * 0.86f)
+        }
+        drawPath(bl, tint, style = style)
+    }
+}
+
+@Composable
+private fun CollapseMapVectorIcon(
+    tint: Color,
+    modifier: Modifier = Modifier
+) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val stroke = 1.45.dp.toPx()
+        val style = Stroke(width = stroke, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        // Top-right inward corner arrow
+        drawLine(tint, Offset(w * 0.88f, h * 0.12f), Offset(w * 0.56f, h * 0.44f), stroke, StrokeCap.Round)
+        val tr = Path().apply {
+            moveTo(w * 0.56f, h * 0.18f)
+            lineTo(w * 0.56f, h * 0.44f)
+            lineTo(w * 0.82f, h * 0.44f)
+        }
+        drawPath(tr, tint, style = style)
+        // Bottom-left inward corner arrow
+        drawLine(tint, Offset(w * 0.12f, h * 0.88f), Offset(w * 0.44f, h * 0.56f), stroke, StrokeCap.Round)
+        val bl = Path().apply {
+            moveTo(w * 0.18f, h * 0.56f)
+            lineTo(w * 0.44f, h * 0.56f)
+            lineTo(w * 0.44f, h * 0.82f)
+        }
+        drawPath(bl, tint, style = style)
     }
 }

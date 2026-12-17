@@ -18,6 +18,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.unit.dp
@@ -25,6 +26,52 @@ import id.bangsadigital.riosense.ui.theme.ObsidianColors
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
+
+internal fun DrawScope.drawMechanicalGearIcon(
+    tint: Color,
+    strokePx: Float
+) {
+    val minDim = size.minDimension
+    val cx = size.width * 0.5f
+    val cy = size.height * 0.5f
+    val rRoot = minDim * 0.31f
+    val rTip = minDim * 0.45f
+    val rHole = minDim * 0.15f
+    val step = (2.0 * PI) / 8.0
+
+    val gearPath = Path()
+    for (i in 0 until 8) {
+        val base = i * step
+        val a0 = base - 0.24 * step
+        val a1 = base - 0.14 * step
+        val a2 = base + 0.14 * step
+        val a3 = base + 0.24 * step
+
+        val x0 = cx + (cos(a0) * rRoot).toFloat()
+        val y0 = cy + (sin(a0) * rRoot).toFloat()
+        if (i == 0) {
+            gearPath.moveTo(x0, y0)
+        } else {
+            gearPath.lineTo(x0, y0)
+        }
+        gearPath.lineTo(cx + (cos(a1) * rTip).toFloat(), cy + (sin(a1) * rTip).toFloat())
+        gearPath.lineTo(cx + (cos(a2) * rTip).toFloat(), cy + (sin(a2) * rTip).toFloat())
+        gearPath.lineTo(cx + (cos(a3) * rRoot).toFloat(), cy + (sin(a3) * rRoot).toFloat())
+    }
+    gearPath.close()
+
+    drawPath(
+        path = gearPath,
+        color = tint,
+        style = Stroke(width = strokePx, cap = StrokeCap.Round, join = StrokeJoin.Round)
+    )
+    drawCircle(
+        color = tint,
+        radius = rHole,
+        center = Offset(cx, cy),
+        style = Stroke(width = strokePx)
+    )
+}
 
 /**
  * Canonical minimalist 8-tooth Obsidian gear vector icon used across TopBar, Quick-Jump,
@@ -36,31 +83,9 @@ fun SettingsGearVectorIcon(
     modifier: Modifier = Modifier
 ) {
     Canvas(modifier = modifier) {
-        val minDim = size.minDimension
-        val cx = size.width * 0.5f
-        val cy = size.height * 0.5f
-        val stroke = 1.45.dp.toPx()
-        val rRing = minDim * 0.29f
-        val rToothIn = minDim * 0.32f
-        val rToothOut = minDim * 0.46f
-
-        for (i in 0 until 8) {
-            val angle = i * (PI / 4.0)
-            val cosA = cos(angle).toFloat()
-            val sinA = sin(angle).toFloat()
-            drawLine(
-                color = tint,
-                start = Offset(cx + cosA * rToothIn, cy + sinA * rToothIn),
-                end = Offset(cx + cosA * rToothOut, cy + sinA * rToothOut),
-                strokeWidth = 1.65.dp.toPx(),
-                cap = StrokeCap.Round
-            )
-        }
-        drawCircle(
-            color = tint,
-            radius = rRing,
-            center = Offset(cx, cy),
-            style = Stroke(width = stroke)
+        drawMechanicalGearIcon(
+            tint = tint,
+            strokePx = 1.35.dp.toPx()
         )
     }
 }

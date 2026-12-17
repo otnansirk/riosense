@@ -144,6 +144,8 @@ fun KiaRioInteractiveStage(
     onToggleDoor: (String) -> Unit,
     onDragStateChanged: (Boolean) -> Unit = {},
     onRoadMotionDirectionChange: (RoadMotionDirection?) -> Unit = {},
+    hideLiveMapCar: Boolean = false,
+    liveMapHudAlpha: Float = 1f,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -200,6 +202,11 @@ fun KiaRioInteractiveStage(
         targetValue = if (hasLiveMapBottomHud) 0.30f else 0.36f,
         animationSpec = tween(durationMillis = 260),
         label = "liveMapCarBiasY"
+    )
+    val liveMapCarAlpha by animateFloatAsState(
+        targetValue = if (hideLiveMapCar) 0f else 1f,
+        animationSpec = tween(durationMillis = 220),
+        label = "liveMapCarAlpha"
     )
     val selectedViewMode = CarViewSessionState.selectedViewMode
     val hasManualCustomAngle = CarViewSessionState.hasManualCustomAngle
@@ -918,7 +925,7 @@ fun KiaRioInteractiveStage(
             // CASE 4.5: Bird-view rear silhouette exclusively for Live Map Mode (grounded + night-lit + sway)
             isLiveMapMode -> {
                 val birdBmp = liveMapBirdViewFrame
-                if (birdBmp != null) {
+                if (birdBmp != null && liveMapCarAlpha > 0.01f) {
                     GroundedLiveMapBirdCar(
                         birdBmp = birdBmp,
                         nightColorFilter = liveMapNightColorFilter,
@@ -929,6 +936,12 @@ fun KiaRioInteractiveStage(
                             .fillMaxHeight(0.33f)
                             .aspectRatio(643f / 680f)
                             .align(BiasAlignment(0f, liveMapCarBiasY))
+                            .graphicsLayer {
+                                alpha = liveMapCarAlpha
+                                val s = 0.88f + 0.12f * liveMapCarAlpha
+                                scaleX = s
+                                scaleY = s
+                            }
                     )
                 }
             }
@@ -1002,12 +1015,13 @@ fun KiaRioInteractiveStage(
             )
         }
 
-        if (telemetry.tpmsSignalAvailable) {
+        if (telemetry.tpmsSignalAvailable && (!isLiveMapMode || liveMapHudAlpha > 0.01f)) {
             // Readouts hug the car body: front pair a bit below the top, rear pair kept above the
             // showroom horizon line (which sits ~80% down this stage), instead of the stage corners.
             Column(
                 modifier = Modifier
                     .fillMaxSize()
+                    .graphicsLayer { alpha = if (isLiveMapMode) liveMapHudAlpha else 1f }
                     .padding(top = stageMaxHeight * TPMS_TOP_INSET_FRAC, bottom = stageMaxHeight * TPMS_BOTTOM_INSET_FRAC),
                 verticalArrangement = Arrangement.SpaceBetween
             ) {

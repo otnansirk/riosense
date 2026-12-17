@@ -30,6 +30,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -94,6 +95,7 @@ import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -249,6 +251,11 @@ fun RioSenseDashboardScreen(
     var backgroundPickerTarget by remember { mutableStateOf(BackgroundTarget.APPS) }
     var showSpotlightSearch by remember { mutableStateOf(false) }
     var showLiveMapSearch by remember { mutableStateOf(false) }
+    var isLiveMapExpanded by remember { mutableStateOf(false) }
+    var isLiveMapExploring by remember { mutableStateOf(false) }
+    var liveMapZoomCommand by remember { mutableStateOf<Pair<Long, Double>?>(null) }
+    var liveMapRecenterTrigger by remember { mutableLongStateOf(0L) }
+    var topBarMeasuredHeightPx by remember { mutableIntStateOf(0) }
     var prefilledLiveMapSearch by remember { mutableStateOf<VoiceDashboardNavigation.OpenLiveMapSearch?>(null) }
     var showVolumePopover by remember { mutableStateOf(false) }
     var showMediaPermissionGuide by remember { mutableStateOf(false) }
@@ -576,6 +583,31 @@ fun RioSenseDashboardScreen(
             pageCount = { totalPages }
         )
 
+        LaunchedEffect(
+            telemetry.homeStageBackdropMode,
+            pagerState.currentPage,
+            showLiveMapSearch,
+            showControlsDrawer,
+            showSimulatorDrawer,
+            showSpotlightSearch
+        ) {
+            if (telemetry.homeStageBackdropMode != HomeStageBackdropMode.LIVE_MAP ||
+                pagerState.currentPage != homePageIndex ||
+                showLiveMapSearch ||
+                showControlsDrawer ||
+                showSimulatorDrawer ||
+                showSpotlightSearch
+            ) {
+                isLiveMapExpanded = false
+                isLiveMapExploring = false
+            }
+        }
+        LaunchedEffect(isLiveMapExpanded) {
+            if (!isLiveMapExpanded) {
+                isLiveMapExploring = false
+            }
+        }
+
         fun finishTour() {
             navigateToTourStep(null)
             repository.markAppTourCompleted()
@@ -734,6 +766,8 @@ fun RioSenseDashboardScreen(
                     dismissQuickActionMenu()
                     showSpotlightSearch = false
                     showLiveMapSearch = false
+                    isLiveMapExpanded = false
+                    isLiveMapExploring = false
                     prefilledLiveMapSearch = null
                     showBackgroundPicker = false
                     showVolumePopover = false
@@ -753,6 +787,8 @@ fun RioSenseDashboardScreen(
                     showVolumePopover = false
                     showSimulatorDrawer = false
                     showControlsDrawer = false
+                    isLiveMapExpanded = false
+                    isLiveMapExploring = false
                     prefilledLiveMapSearch = voiceNavigation
                     showLiveMapSearch = true
                     if (pagerState.currentPage != homePageIndex) {
@@ -764,7 +800,7 @@ fun RioSenseDashboardScreen(
         }
 
         BackHandler(
-            enabled = activeTourStep != null || showWidgetPicker || isWidgetEditMode || openFolderId != null || quickActionApp != null || showSpotlightSearch || showLiveMapSearch || showBackgroundPicker || showSimulatorDrawer || showControlsDrawer || pagerState.currentPage != homePageIndex
+            enabled = activeTourStep != null || showWidgetPicker || isWidgetEditMode || openFolderId != null || quickActionApp != null || showSpotlightSearch || showLiveMapSearch || isLiveMapExpanded || showBackgroundPicker || showSimulatorDrawer || showControlsDrawer || pagerState.currentPage != homePageIndex
         ) {
             when {
                 activeTourStep != null -> {
@@ -794,6 +830,10 @@ fun RioSenseDashboardScreen(
                 showLiveMapSearch -> {
                     showLiveMapSearch = false
                     prefilledLiveMapSearch = null
+                }
+                isLiveMapExpanded -> {
+                    isLiveMapExpanded = false
+                    isLiveMapExploring = false
                 }
                 showBackgroundPicker -> showBackgroundPicker = false
                 showSimulatorDrawer -> showSimulatorDrawer = false
@@ -1871,7 +1911,7 @@ fun RioSenseDashboardScreen(
             ) {
             HorizontalPager(
                 state = pagerState,
-                userScrollEnabled = activeTourStep == null && !isCarDragging && !isAppDragging && !isWidgetDragging && !widgetDragController.isResizing && openFolderId == null && quickActionApp == null && !showWidgetPicker && !showControlsDrawer && !showSimulatorDrawer && !showBackgroundPicker && !showSpotlightSearch && !showLiveMapSearch,
+                userScrollEnabled = activeTourStep == null && !isCarDragging && !isAppDragging && !isWidgetDragging && !widgetDragController.isResizing && openFolderId == null && quickActionApp == null && !showWidgetPicker && !showControlsDrawer && !showSimulatorDrawer && !showBackgroundPicker && !showSpotlightSearch && !showLiveMapSearch && !isLiveMapExpanded,
                 modifier = Modifier.fillMaxSize()
             ) { page ->
             when {
@@ -1923,6 +1963,14 @@ fun RioSenseDashboardScreen(
                 }
 
                 page == homePageIndex -> {
+                    val liveMapExpandProgress by animateFloatAsState(
+                        targetValue = if (isLiveMapExpanded && telemetry.homeStageBackdropMode == HomeStageBackdropMode.LIVE_MAP) 1f else 0f,
+                        animationSpec = tween(durationMillis = 480, easing = FastOutSlowInEasing),
+                        label = "liveMapExpandProgress"
+                    )
+                    val hudSweepAlpha = (1f - liveMapExpandProgress * 1.45f).coerceIn(0f, 1f)
+                    val showHomeChrome = telemetry.homeStageBackdropMode != HomeStageBackdropMode.LIVE_MAP || hudSweepAlpha > 0.01f
+
                     Box(modifier = Modifier.fillMaxSize()) {
                         if (telemetry.homeStageBackdropMode == HomeStageBackdropMode.LIVE_MAP) {
                             LiveRoadMapBackdrop(
@@ -1935,8 +1983,29 @@ fun RioSenseDashboardScreen(
                                 isPageVisible = pagerState.currentPage == homePageIndex && !showLiveMapSearch,
                                 isIdLang = LocalAppLanguage.current == AppLanguage.ID,
                                 enabledPoiCategories = telemetry.liveMapPoiCategories,
+                                isExpanded = isLiveMapExpanded,
+                                expandProgress = liveMapExpandProgress,
+                                isUserExploring = isLiveMapExploring,
+                                onUserExploringChange = { isLiveMapExploring = it },
+                                zoomCommand = liveMapZoomCommand,
+                                recenterTrigger = liveMapRecenterTrigger,
+                                onRequestCollapse = {
+                                    isLiveMapExpanded = false
+                                    isLiveMapExploring = false
+                                },
                                 modifier = Modifier.fillMaxSize()
                             )
+                            if (!isLiveMapExpanded) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .pointerInput(Unit) {
+                                            detectTapGestures(
+                                                onDoubleTap = { isLiveMapExpanded = true }
+                                            )
+                                        }
+                                )
+                            }
                         } else {
                             RoadMotionBackdrop(
                                 direction = homeRoadDirection,
@@ -1953,48 +2022,72 @@ fun RioSenseDashboardScreen(
                                 modifier = Modifier.fillMaxSize(),
                                 verticalArrangement = Arrangement.SpaceBetween
                             ) {
-                                // 1. BORDERLESS OEM TOP BAR
+                                // 1. BORDERLESS OEM TOP BAR (sweeps upward when Live Map is expanded)
                                 val isTripRecordingActive = telemetry.tripRecordingEnabled && hasPreciseLocationPermission
-                                TopObsidianBar(
-                                    telemetry = telemetry,
-                                    isTripRecordingActive = isTripRecordingActive,
-                                    showSimulatorEntry = SHOW_SIMULATOR_TOOLS,
-                                    hasServiceReminder = dueServiceItems.isNotEmpty() || AppUpdateManager.hasUpdate(appUpdateState),
-                                    isVoiceListening = voiceUiState.isListening,
-                                    activeTripKm = if (isTripRecordingActive) activeTrip?.distanceKm else null,
-                                    onSelectPaint = { repository.setPaintColor(it) },
-                                    onToggleVoiceListening = onToggleVoiceListening,
-                                    onToggleTripRecording = {
-                                        if (!hasPreciseLocationPermission) {
-                                            pendingEnableTripAfterLocation = true
-                                            onRequestPreciseLocationPermission()
-                                        } else {
-                                            repository.setTripRecordingEnabled(!telemetry.tripRecordingEnabled)
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .then(
+                                            if (topBarMeasuredHeightPx > 0) {
+                                                Modifier.height(with(density) { topBarMeasuredHeightPx.toDp() })
+                                            } else {
+                                                Modifier
+                                            }
+                                        )
+                                ) {
+                                    if (showHomeChrome) {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .onSizeChanged { if (it.height > 0) topBarMeasuredHeightPx = it.height }
+                                                .graphicsLayer {
+                                                    alpha = hudSweepAlpha
+                                                    translationY = -liveMapExpandProgress * 56.dp.toPx()
+                                                }
+                                        ) {
+                                            TopObsidianBar(
+                                                telemetry = telemetry,
+                                                isTripRecordingActive = isTripRecordingActive,
+                                                showSimulatorEntry = SHOW_SIMULATOR_TOOLS,
+                                                hasServiceReminder = dueServiceItems.isNotEmpty() || AppUpdateManager.hasUpdate(appUpdateState),
+                                                isVoiceListening = voiceUiState.isListening,
+                                                activeTripKm = if (isTripRecordingActive) activeTrip?.distanceKm else null,
+                                                onSelectPaint = { repository.setPaintColor(it) },
+                                                onToggleVoiceListening = onToggleVoiceListening,
+                                                onToggleTripRecording = {
+                                                    if (!hasPreciseLocationPermission) {
+                                                        pendingEnableTripAfterLocation = true
+                                                        onRequestPreciseLocationPermission()
+                                                    } else {
+                                                        repository.setTripRecordingEnabled(!telemetry.tripRecordingEnabled)
+                                                    }
+                                                },
+                                                onToggleMute = {
+                                                    showSimulatorDrawer = false
+                                                    showControlsDrawer = false
+                                                    val opening = !showVolumePopover
+                                                    showVolumePopover = opening
+                                                    if (opening) {
+                                                        volumePopoverTouchMs = SystemClock.elapsedRealtime()
+                                                    }
+                                                },
+                                                onOpenSimulator = {
+                                                    showVolumePopover = false
+                                                    showControlsDrawer = false
+                                                    showSimulatorDrawer = !showSimulatorDrawer
+                                                },
+                                                onOpenControls = {
+                                                    showVolumePopover = false
+                                                    showSimulatorDrawer = false
+                                                    controlsInitialTab = null
+                                                    showControlsDrawer = !showControlsDrawer
+                                                },
+                                                onScreenOff = { ScreenBlackoutController.turnOff() },
+                                                onMinimize = { repository.setMinimized(true) }
+                                            )
                                         }
-                                    },
-                                    onToggleMute = {
-                                        showSimulatorDrawer = false
-                                        showControlsDrawer = false
-                                        val opening = !showVolumePopover
-                                        showVolumePopover = opening
-                                        if (opening) {
-                                            volumePopoverTouchMs = SystemClock.elapsedRealtime()
-                                        }
-                                    },
-                                    onOpenSimulator = {
-                                        showVolumePopover = false
-                                        showControlsDrawer = false
-                                        showSimulatorDrawer = !showSimulatorDrawer
-                                    },
-                                    onOpenControls = {
-                                        showVolumePopover = false
-                                        showSimulatorDrawer = false
-                                        controlsInitialTab = null
-                                        showControlsDrawer = !showControlsDrawer
-                                    },
-                                    onScreenOff = { ScreenBlackoutController.turnOff() },
-                                    onMinimize = { repository.setMinimized(true) }
-                                )
+                                    }
+                                }
 
                                 Spacer(modifier = Modifier.height(6.dp))
 
@@ -2005,11 +2098,23 @@ fun RioSenseDashboardScreen(
                                         .weight(1f),
                                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
-                                    LeftSpeedAndSecurityPanel(
-                                        telemetry = telemetry,
-                                        onToggleLock = { repository.toggleCentralLock() },
-                                        modifier = Modifier.weight(0.25f)
-                                    )
+                                    Box(modifier = Modifier.weight(0.25f).fillMaxHeight()) {
+                                        if (showHomeChrome) {
+                                            LeftSpeedAndSecurityPanel(
+                                                telemetry = telemetry,
+                                                onToggleLock = { repository.toggleCentralLock() },
+                                                modifier = Modifier
+                                                    .fillMaxSize()
+                                                    .graphicsLayer {
+                                                        alpha = hudSweepAlpha
+                                                        translationX = -liveMapExpandProgress * 120.dp.toPx()
+                                                        val s = 1f - 0.05f * liveMapExpandProgress
+                                                        scaleX = s
+                                                        scaleY = s
+                                                    }
+                                            )
+                                        }
+                                    }
 
                                     KiaRioInteractiveStage(
                                         telemetry = telemetry,
@@ -2018,15 +2123,29 @@ fun RioSenseDashboardScreen(
                                         },
                                         onDragStateChanged = { isCarDragging = it },
                                         onRoadMotionDirectionChange = { homeRoadDirection = it },
+                                        hideLiveMapCar = isLiveMapExpanded && isLiveMapExploring,
+                                        liveMapHudAlpha = hudSweepAlpha,
                                         modifier = Modifier
                                             .weight(0.50f)
                                             .fillMaxHeight()
                                     )
 
-                                    RightEngineTelemetryPanel(
-                                        telemetry = telemetry,
-                                        modifier = Modifier.weight(0.25f)
-                                    )
+                                    Box(modifier = Modifier.weight(0.25f).fillMaxHeight()) {
+                                        if (showHomeChrome) {
+                                            RightEngineTelemetryPanel(
+                                                telemetry = telemetry,
+                                                modifier = Modifier
+                                                    .fillMaxSize()
+                                                    .graphicsLayer {
+                                                        alpha = hudSweepAlpha
+                                                        translationX = liveMapExpandProgress * 120.dp.toPx()
+                                                        val s = 1f - 0.05f * liveMapExpandProgress
+                                                        scaleX = s
+                                                        scaleY = s
+                                                    }
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -2039,6 +2158,20 @@ fun RioSenseDashboardScreen(
                                 isSimPlaying = simMapDrive.isPlaying,
                                 hasLocationPermission = hasLocationPermission,
                                 onRequestLocationPermission = onRequestPreciseLocationPermission,
+                                speedKmh = telemetry.displaySpeedKmh,
+                                isExpanded = isLiveMapExpanded,
+                                isUserExploring = isLiveMapExploring,
+                                onToggleExpandMap = {
+                                    val next = !isLiveMapExpanded
+                                    isLiveMapExpanded = next
+                                    if (!next) isLiveMapExploring = false
+                                },
+                                onZoomIn = { liveMapZoomCommand = SystemClock.uptimeMillis() to 1.0 },
+                                onZoomOut = { liveMapZoomCommand = SystemClock.uptimeMillis() to -1.0 },
+                                onRecenter = {
+                                    isLiveMapExploring = false
+                                    liveMapRecenterTrigger = SystemClock.uptimeMillis()
+                                },
                                 onOpenSearch = {
                                     prefilledLiveMapSearch = null
                                     showLiveMapSearch = true
