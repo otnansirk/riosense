@@ -23,6 +23,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
 import org.xmlpull.v1.XmlPullParser
 import java.io.File
 import java.io.FileOutputStream
@@ -53,16 +54,19 @@ sealed interface UpdateState {
 }
 
 /**
- * In-app GitHub Releases OTA updater backed by the public Atom feed (`releases.atom`).
- * Requires zero authentication tokens or GitHub API rate-limit quota, streams APK downloads
- * directly to app cache, and installs seamlessly via [FileProvider].
+ * In-app GitHub Releases OTA updater backed primarily by the GitHub Releases API
+ * (`releases?per_page=10`), ensuring an update is only surfaced once the release is published
+ * and `RioSense-release.apk` is fully attached (never on bare git tags while CI is still building).
+ * Falls back to `releases.atom` paired with a HEAD asset verification if API rate limits hit.
  */
 object AppUpdateManager {
 
     private const val OWNER = "otnansirk"
     private const val REPO = "riosense"
+    private const val RELEASES_API_URL = "https://api.github.com/repos/$OWNER/$REPO/releases?per_page=10"
     private const val FEED_URL = "https://github.com/$OWNER/$REPO/releases.atom"
     private const val APK_ASSET_NAME = "RioSense-release.apk"
+    private const val MIN_VALID_APK_BYTES = 5_000_000L
     private const val AUTO_CHECK_INTERVAL_MS = 6 * 60 * 60_000L
     private const val PREFS = "riosense_persistent_state"
     private const val KEY_LAST_CHECK_MS = "app_update_last_check_ms"
@@ -107,9 +111,15 @@ object AppUpdateManager {
                 _state.value = UpdateState.Checking
             }
             try {
-                val xmlText = fetchAtomFeed()
-                val entries = parseAtomEntries(xmlText)
-                val best = entries
+                val best = runCatching { fetchPublishedReleasesFromApi() }
+                    .getOrElse {
+                        val xmlText = fetchAtomFeed()
+                        parseAtomEntries(xmlText)
+                            .filterNot { it.tag.contains("debug", ignoreCase = true) }
+                            .filter { compareSemVer(it.tag, BuildConfig.VERSION_NAME) > 0 }
+                            .sortedWith { a, b -> compareSemVer(b.tag, a.tag) }
+                            .filter { verifyDownloadAssetReady(it.downloadUrl) }
+                    }
                     .filterNot { it.tag.contains("debug", ignoreCase = true) }
                     .maxWithOrNull { a, b -> compareSemVer(a.tag, b.tag) }
 
@@ -259,6 +269,99 @@ object AppUpdateManager {
         return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
     }
 
+    private fun fetchPublishedReleasesFromApi(): List<AvailableRelease> {
+        val conn = openUrlFollowingRedirects(
+            url = RELEASES_API_URL,
+            connectTimeoutMs = 10_000,
+            readTimeoutMs = 15_000,
+            extraHeaders = mapOf(
+                "Accept" to "application/vnd.github+json",
+                "X-GitHub-Api-Version" to "2022-11-28"
+            )
+        )
+        val jsonText = try {
+            if (conn.responseCode !in 200..299) {
+                throw IllegalStateException("GitHub API HTTP ${conn.responseCode}")
+            }
+            conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+        } finally {
+            runCatching { conn.disconnect() }
+        }
+
+        val arr = JSONArray(jsonText)
+        val releases = ArrayList<AvailableRelease>(arr.length())
+        for (i in 0 until arr.length()) {
+            val obj = arr.optJSONObject(i) ?: continue
+            if (obj.optBoolean("draft", false)) continue
+            val tag = obj.optString("tag_name").trim()
+            if (tag.isBlank() || tag.contains("debug", ignoreCase = true)) continue
+
+            val assets = obj.optJSONArray("assets") ?: continue
+            var apkDownloadUrl: String? = null
+            for (a in 0 until assets.length()) {
+                val asset = assets.optJSONObject(a) ?: continue
+                if (asset.optString("name") == APK_ASSET_NAME &&
+                    asset.optLong("size", 0L) >= MIN_VALID_APK_BYTES
+                ) {
+                    val url = asset.optString("browser_download_url").trim()
+                    if (url.isNotBlank()) {
+                        apkDownloadUrl = url
+                        break
+                    }
+                }
+            }
+            if (apkDownloadUrl == null) continue
+
+            val title = obj.optString("name").trim().ifBlank { tag }
+            val body = obj.optString("body")
+                .replace(Regex("\\n{3,}"), "\n\n")
+                .trim()
+                .take(420)
+            val pageUrl = obj.optString("html_url").trim()
+                .ifBlank { "https://github.com/$OWNER/$REPO/releases/tag/$tag" }
+
+            releases.add(
+                AvailableRelease(
+                    tag = tag,
+                    title = title,
+                    releaseNotes = body,
+                    downloadUrl = apkDownloadUrl,
+                    releasePageUrl = pageUrl
+                )
+            )
+        }
+        return releases
+    }
+
+    private fun verifyDownloadAssetReady(downloadUrl: String): Boolean {
+        var conn: HttpURLConnection? = null
+        return try {
+            conn = (URL(downloadUrl).openConnection() as HttpURLConnection).apply {
+                requestMethod = "HEAD"
+                instanceFollowRedirects = false
+                connectTimeout = 8_000
+                readTimeout = 8_000
+                setRequestProperty("User-Agent", "RioSense-Updater/${BuildConfig.VERSION_NAME}")
+            }
+            when (conn.responseCode) {
+                in 200..299 -> true
+                HttpURLConnection.HTTP_MOVED_PERM,
+                HttpURLConnection.HTTP_MOVED_TEMP,
+                HttpURLConnection.HTTP_SEE_OTHER,
+                307,
+                308 -> {
+                    val loc = conn.getHeaderField("Location").orEmpty()
+                    loc.isNotBlank() && !loc.contains("/login") && !loc.contains("404")
+                }
+                else -> false
+            }
+        } catch (_: Throwable) {
+            false
+        } finally {
+            runCatching { conn?.disconnect() }
+        }
+    }
+
     private fun fetchAtomFeed(): String {
         val conn = openUrlFollowingRedirects(FEED_URL, connectTimeoutMs = 10_000, readTimeoutMs = 15_000)
         try {
@@ -274,7 +377,8 @@ object AppUpdateManager {
     private fun openUrlFollowingRedirects(
         url: String,
         connectTimeoutMs: Int,
-        readTimeoutMs: Int
+        readTimeoutMs: Int,
+        extraHeaders: Map<String, String> = emptyMap()
     ): HttpURLConnection {
         var current = url
         repeat(6) {
@@ -283,6 +387,7 @@ object AppUpdateManager {
                 connectTimeout = connectTimeoutMs
                 readTimeout = readTimeoutMs
                 setRequestProperty("User-Agent", "RioSense-Updater/${BuildConfig.VERSION_NAME}")
+                extraHeaders.forEach { (key, value) -> setRequestProperty(key, value) }
             }
             val code = conn.responseCode
             if (code == HttpURLConnection.HTTP_MOVED_PERM ||
