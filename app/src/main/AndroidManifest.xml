@@ -86,11 +86,9 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.RioSense">
 
-        <!-- COMMERCIAL RELEASE TODO: remove directBootAware="true" before broad multi-HU retail release so factory HU init never races -->
         <activity
             android:name=".MainActivity"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode|mcc|mnc|fontScale"
-            android:directBootAware="true"
             android:exported="true"
             android:launchMode="singleTask"
             android:resizeableActivity="true"
@@ -104,16 +102,13 @@
             </intent-filter>
         </activity>
 
-        <!-- Receiver Auto-Up saat Mesin / Head Unit Orca Menyala (Boot & QuickBoot Sleep Wakeup) -->
-        <!-- COMMERCIAL RELEASE TODO: remove directBootAware="true" & android:priority="999" and avoid force-launching over factory HU launcher -->
+        <!-- Receiver to restore the Global Dock overlay after Head Unit boot / update -->
         <receiver
             android:name=".receiver.BootUpReceiver"
-            android:directBootAware="true"
             android:enabled="true"
             android:exported="true">
-            <intent-filter android:priority="999">
+            <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
-                <action android:name="android.intent.action.LOCKED_BOOT_COMPLETED" />
                 <action android:name="android.intent.action.QUICKBOOT_POWERON" />
                 <action android:name="com.htc.intent.action.QUICKBOOT_POWERON" />
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />

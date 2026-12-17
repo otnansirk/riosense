@@ -5,30 +5,22 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.os.UserManager
-import id.bangsadigital.riosense.MainActivity
 import id.bangsadigital.riosense.data.RioSensePreferences
 import id.bangsadigital.riosense.launcher.GlobalDockOverlayService
 
 /**
- * BroadcastReceiver that automatically launches RioSense on boot (Auto-Up)
- * when the Android Head Unit powers on with ACC/Ignition.
+ * BroadcastReceiver that syncs RioSense's Global Dock overlay after the Android Head Unit
+ * finishes booting or updating, without racing factory launcher/MCU initialization.
  */
 class BootUpReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val action = intent.action ?: return
         if (
             action == Intent.ACTION_BOOT_COMPLETED ||
-            action == Intent.ACTION_LOCKED_BOOT_COMPLETED ||
             action == "android.intent.action.QUICKBOOT_POWERON" ||
             action == "com.htc.intent.action.QUICKBOOT_POWERON" ||
             action == Intent.ACTION_MY_PACKAGE_REPLACED
         ) {
-            runCatching {
-                val launchIntent = Intent(context, MainActivity::class.java).apply {
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-                }
-                context.startActivity(launchIntent)
-            }
             if (isUserUnlocked(context)) {
                 runCatching {
                     val settings = RioSensePreferences(context).loadLauncherSettings()
