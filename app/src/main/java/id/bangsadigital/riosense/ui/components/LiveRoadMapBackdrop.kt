@@ -1061,7 +1061,7 @@ fun LiveRoadMapBackdrop(
                     style.addLayerAbove(
                         SymbolLayer(CAR_PIN_ARROW_LAYER_ID, CAR_PIN_SOURCE_ID).withProperties(
                             PropertyFactory.iconImage(CAR_PIN_ARROW_ICON_ID),
-                            PropertyFactory.iconSize(1.52f),
+                            PropertyFactory.iconSize(1.14f),
                             PropertyFactory.iconRotate(Expression.get("bearing")),
                             PropertyFactory.iconRotationAlignment(Property.ICON_ROTATION_ALIGNMENT_MAP),
                             PropertyFactory.iconPitchAlignment(Property.ICON_PITCH_ALIGNMENT_MAP),
