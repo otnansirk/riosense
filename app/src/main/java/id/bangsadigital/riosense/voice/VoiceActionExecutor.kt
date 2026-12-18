@@ -139,10 +139,21 @@ class VoiceActionExecutor(
                         val stepSummary = firstStep?.let {
                             if (isId) it.instructionId else it.instructionEn
                         }
+                        val spokenDist = spokenDistance(nav.remainingDistanceMeters, isId)
+                        val spokenEta = spokenDuration(nav.remainingDurationSec, isId)
                         VoiceFeedbackCard(
                             title = if (isId) "Navigasi Live Map" else "Live Map Navigation",
                             subtitle = "${nav.destinationName} · $distStr ($etaStr)",
-                            detailLines = listOfNotNull(stepSummary)
+                            detailLines = listOfNotNull(stepSummary),
+                            // Screen abbreviations ("5,2 km (12 mnt)") read badly aloud: say it as a sentence
+                            spokenText = listOfNotNull(
+                                if (isId) {
+                                    "Menuju ${nav.destinationName}, $spokenDist, sekitar $spokenEta"
+                                } else {
+                                    "Heading to ${nav.destinationName}, $spokenDist, about $spokenEta"
+                                },
+                                stepSummary
+                            ).joinToString(". ")
                         )
                     } else {
                         VoiceFeedbackCard(
@@ -1237,6 +1248,31 @@ class VoiceActionExecutor(
             },
             isError = true
         )
+
+    /** Distance as spoken words: "800 meter", "5,2 kilometer" / "800 meters", "5.2 kilometers". */
+    private fun spokenDistance(meters: Int, isId: Boolean): String {
+        val m = meters.coerceAtLeast(0)
+        if (m < 1000) return if (isId) "$m meter" else "$m meters"
+        val km = m / 1000.0
+        val loc = if (isId) java.util.Locale("id", "ID") else java.util.Locale.US
+        val num = if (km >= 10.0) String.format(loc, "%.0f", km) else String.format(loc, "%.1f", km)
+        return if (isId) "$num kilometer" else "$num kilometers"
+    }
+
+    /** Duration as spoken words: "1 jam 20 menit" / "1 hour 20 minutes". */
+    private fun spokenDuration(seconds: Int, isId: Boolean): String {
+        val totalMin = (seconds / 60).coerceAtLeast(1)
+        val h = totalMin / 60
+        val m = totalMin % 60
+        return if (isId) {
+            listOfNotNull(if (h > 0) "$h jam" else null, if (m > 0) "$m menit" else null).joinToString(" ")
+        } else {
+            listOfNotNull(
+                if (h > 0) "$h ${if (h == 1) "hour" else "hours"}" else null,
+                if (m > 0) "$m ${if (m == 1) "minute" else "minutes"}" else null
+            ).joinToString(" ")
+        }
+    }
 }
 
 /** Human position of a tire code: FL -> "depan kiri" / "Front left". */

@@ -236,7 +236,10 @@ class MainActivity : ComponentActivity() {
         const val EXTRA_LAUNCHER_PAGE = "extra_launcher_page"
         const val EXTRA_START_VOICE = "extra_start_voice"
         /** Card headings that are category labels only and never worth saying aloud. */
-        private val SILENT_CARD_TITLES = setOf("Media", "RioSense")
+        private val SILENT_CARD_TITLES = setOf(
+            "Media", "RioSense",
+            "Navigasi Live Map", "Live Map Navigation", "Pilih Tujuan", "Choose Destination"
+        )
         private const val MIN_ACC_SLEEP_MS = 15_000L
         private const val MIN_AWAKE_BEFORE_SCREEN_OFF_MS = 5_000L
         private val HU_ACC_ON_ACTIONS = setOf(
