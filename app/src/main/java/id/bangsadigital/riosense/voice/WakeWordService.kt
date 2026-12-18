@@ -70,10 +70,14 @@ internal object VoiceDebugLog {
     }
 }
 
+/**
+ * KWS stage tuning. Deliberately permissive: the English-phoneme KWS under-scores Indonesian accents, and every
+ * hit is re-checked by the Indonesian STT verifier, so a missed call costs more than an extra verification.
+ */
 enum class WakeWordSensitivity(val keywordsScore: Float, val keywordsThreshold: Float) {
-    STRICT(keywordsScore = 1.6f, keywordsThreshold = 0.24f),
-    BALANCED(keywordsScore = 2.0f, keywordsThreshold = 0.16f),
-    SENSITIVE(keywordsScore = 2.35f, keywordsThreshold = 0.11f)
+    STRICT(keywordsScore = 2.0f, keywordsThreshold = 0.12f),
+    BALANCED(keywordsScore = 2.5f, keywordsThreshold = 0.08f),
+    SENSITIVE(keywordsScore = 3.0f, keywordsThreshold = 0.05f)
 }
 
 /**
@@ -90,7 +94,10 @@ object WakeWordSignals {
     private val _sensitivity = MutableStateFlow(WakeWordSensitivity.BALANCED)
     val sensitivity: StateFlow<WakeWordSensitivity> = _sensitivity.asStateFlow()
 
-    /** Emits each time a Rio/Kia wake phrase is spotted by the neural KWS model. */
+    /** The single fixed wake phrase (see [WakeWordVerifier] for the transcripts it accepts). */
+    const val PHRASE_LABEL = "Halo Rio"
+
+    /** Emits each time the wake phrase is spotted by the KWS and confirmed by the STT verifier. */
     private val _detected = MutableSharedFlow<Long>(extraBufferCapacity = 1)
     val detected: SharedFlow<Long> = _detected.asStateFlowCompat()
 
@@ -169,7 +176,9 @@ object WakeWordSignals {
  * Always-listening offline neural wake-word service powered by Sherpa-ONNX Zipformer KWS (~3.3M INT8).
  *
  * - Runs completely offline without Google App or voice enrollment recordings.
- * - Uses phoneme/subword decoding so casual cabin conversation and music do not false-trigger.
+ * - Only "Halo Rio" is spotted (`assets/kws/keywords.txt`); hits must coincide with Silero VAD speech and are then
+ *   confirmed by the Indonesian Zipformer2 STT ([WakeWordVerifier]) so look-alike chatter/music is rejected.
+ * - Hardware AGC is disabled; software gain only boosts while VAD hears speech (no amplified AC/engine hiss).
  * - Automatically yields the microphone during phone calls, Android Auto/CarPlay projection,
  *   third-party voice capture, or RioSense's own STT/TTS turns.
  */
@@ -186,6 +195,11 @@ class WakeWordService : Service() {
         private const val KWS_JOINER = "kws/joiner-epoch-13-avg-2-chunk-16-left-64.int8.onnx"
         private const val KWS_TOKENS = "kws/tokens.txt"
         private const val KWS_KEYWORDS = "kws/keywords.txt"
+
+        /** Audio kept for the STT verifier: covers "Halo Rio" plus the KWS trailing-blank latency. */
+        private const val VERIFY_WINDOW_SAMPLES = 40_000 // 2.5 s
+        /** A KWS hit counts only if VAD heard speech this recently. */
+        private const val VAD_RECENT_MS = 1_500L
 
         @Volatile
         var isRunning = false
@@ -204,6 +218,7 @@ class WakeWordService : Service() {
 
     private data class RecorderSession(
         val recorder: AudioRecord,
+        val source: Int,
         val aec: AcousticEchoCanceler?,
         val ns: NoiseSuppressor?,
         val agc: AutomaticGainControl?
@@ -257,7 +272,7 @@ class WakeWordService : Service() {
         })
             .setSmallIcon(R.drawable.ic_launcher_monochrome)
             .setContentTitle("Panggil suara aktif")
-            .setContentText("Mendengarkan \"Hai / Halo / Oke Rio & Kia\" secara offline")
+            .setContentText("Mendengarkan \"${WakeWordSignals.PHRASE_LABEL}\" secara offline")
             .setContentIntent(pi)
             .setOngoing(true)
             .build()
@@ -380,6 +395,31 @@ class WakeWordService : Service() {
         val shorts = ShortArray(CHUNK_SAMPLES)
         val floats = FloatArray(CHUNK_SAMPLES)
 
+        val speechGate = WakeSpeechGate(this)
+        val verifier = WakeWordVerifier(this)
+        val lowRam = WakeWordSignals.isLowRamHeadUnit(this)
+        var sttPinned = false
+        val activePhrase = WakeWordSignals.PHRASE_LABEL
+
+        // Pre-gain audio history handed to the STT verifier on a KWS hit.
+        val verifyRing = FloatArray(VERIFY_WINDOW_SAMPLES)
+        var verifyRingPos = 0
+        var verifyRingFilled = 0
+
+        fun snapshotVerifyAudio(): FloatArray {
+            val n = verifyRingFilled
+            val out = FloatArray(n)
+            val start = (verifyRingPos - n + verifyRing.size) % verifyRing.size
+            for (i in 0 until n) out[i] = verifyRing[(start + i) % verifyRing.size]
+            return out
+        }
+
+        fun sampleSetup(session: RecorderSession): String =
+            "source=${session.source} aec=${session.aec?.enabled == true} ns=${session.ns?.enabled == true} " +
+                "agc=${session.agc?.enabled == true} phrase=\"$activePhrase\" sens=${activeSensitivity.name} " +
+                "score=${activeSensitivity.keywordsScore} thr=${activeSensitivity.keywordsThreshold} " +
+                "vad=${speechGate.available} sttVerify=${if (lowRam) "onDemand" else "preloaded"}"
+
         fun loadOrReloadSpotter(): Boolean {
             WakeWordSignals.setLiveStatus("loading")
             runCatching { stream?.release() }
@@ -404,13 +444,25 @@ class WakeWordService : Service() {
             }
 
             spotter = loaded
-            stream = loaded.createStream()
-            log("KWS loaded sens=${sens.name} score=${sens.keywordsScore} thr=${sens.keywordsThreshold}")
+            stream = loaded.createStream("")
+            log(
+                "KWS loaded phrase=\"$activePhrase\" " +
+                    "sens=${sens.name} score=${sens.keywordsScore} thr=${sens.keywordsThreshold} vad=${speechGate.available}"
+            )
             return true
         }
 
         try {
             if (!loadOrReloadSpotter()) return
+            if (!lowRam) {
+                // Keep the Indonesian STT resident so verification adds ~0.3 s instead of a cold load.
+                ZipformerIdModel.pin()
+                sttPinned = true
+                Thread({ ZipformerIdModel.ensureLoaded(this) }, "riosense-wake-stt-preload").apply {
+                    isDaemon = true
+                    start()
+                }
+            }
 
             while (running) {
                 if (loadedConfigVersion != WakeWordSignals.configVersion) {
@@ -421,11 +473,12 @@ class WakeWordService : Service() {
                 val ownSession = recorderSession?.recorder?.audioSessionId ?: -1
                 val reason = pauseReason(audioManager, ownSession)
                 if (reason != lastReason) {
-                    log(if (reason == null) "listening KWS (Rio & Kia)" else "paused: $reason")
+                    log(if (reason == null) "listening KWS \"$activePhrase\"" else "paused: $reason")
                     lastReason = reason
                 }
                 if (reason != null) {
                     WakeWordSignals.setLiveStatus("paused:$reason")
+                    if (recorderSession != null) MicSampleRecorder.onMicReleased(this, "paused: $reason")
                     releaseRecorder(recorderSession)
                     recorderSession = null
                     val s = spotter
@@ -453,6 +506,8 @@ class WakeWordService : Service() {
                     hpPrevY = 0f
                     agcGain = 1.0f
                     recentPeak = 0
+                    speechGate.reset()
+                    verifyRingFilled = 0
                 }
 
                 WakeWordSignals.setLiveStatus("listening")
@@ -469,6 +524,9 @@ class WakeWordService : Service() {
                     continue
                 }
                 readErrors = 0
+
+                val sampleSession = recorderSession
+                MicSampleRecorder.onAudio(this, shorts, read) { sampleSetup(sampleSession) }
 
                 var peak = 0
                 var sumSq = 0.0
@@ -499,11 +557,20 @@ class WakeWordService : Service() {
                     silentChunks = 0
                 }
 
+                speechGate.accept(floats, read)
+                for (i in 0 until read) {
+                    verifyRing[verifyRingPos] = floats[i]
+                    verifyRingPos = (verifyRingPos + 1) % verifyRing.size
+                }
+                verifyRingFilled = minOf(verifyRingFilled + read, verifyRing.size)
+
                 val rms = kotlin.math.sqrt(sumSq / read.coerceAtLeast(1)).toFloat()
-                val targetGain = if (rms < 0.006f) {
+                // Boost only while someone is talking so quiet cabin noise is never amplified into "speech".
+                val speaking = if (speechGate.available) speechGate.speechWithin(400L) else rms >= 0.02f
+                val targetGain = if (!speaking || rms < 0.006f) {
                     1.0f
                 } else {
-                    (0.14f / rms).coerceIn(0.85f, 3.2f)
+                    (0.14f / rms).coerceIn(0.85f, 2.5f)
                 }
                 val smooth = if (targetGain < agcGain) 0.45f else 0.18f
                 agcGain += (targetGain - agcGain) * smooth
@@ -535,34 +602,56 @@ class WakeWordService : Service() {
                     val detectedKeyword = result.keyword.trim()
                     if (detectedKeyword.isNotEmpty()) {
                         activeSpotter.reset(activeStream)
+                        val tokens = result.tokens.joinToString(" ")
                         val minVoicePeak = when (activeSensitivity) {
                             WakeWordSensitivity.STRICT -> 1800
                             WakeWordSensitivity.BALANCED -> 1400
                             WakeWordSensitivity.SENSITIVE -> 1000
                         }
                         if (recentPeak < minVoicePeak) {
-                            log(
-                                "SUPPRESSED quiet KWS keyword=\"$detectedKeyword\" " +
-                                    "tokens=\"${result.tokens.joinToString(" ")}\" " +
-                                    "sens=${activeSensitivity.name} peak=$peak recentPeak=$recentPeak"
-                            )
+                            log("SUPPRESSED quiet keyword=\"$detectedKeyword\" tokens=\"$tokens\" recentPeak=$recentPeak")
+                            MicSampleRecorder.event("KWS $detectedKeyword [$tokens] -> rejected: too quiet (peak=$recentPeak)")
                             break
                         }
-                        val hitMs = SystemClock.elapsedRealtime()
-                        if (hitMs >= cooldownUntilMs) {
-                            log(
-                                "DETECTED KWS keyword=\"$detectedKeyword\" " +
-                                    "tokens=\"${result.tokens.joinToString(" ")}\" " +
-                                    "sens=${activeSensitivity.name} peak=$peak recentPeak=$recentPeak"
-                            )
-                            cooldownUntilMs = hitMs + 2_500L
-                            recentPeak = 0
-                            WakeWordSignals.pausedByRioSense = true
-                            WakeWordSignals.setLiveStatus("paused:rioSenseVoice")
-                            releaseRecorder(recorderSession)
-                            recorderSession = null
-                            WakeWordSignals.emitDetected()
+                        if (speechGate.available && !speechGate.speechWithin(VAD_RECENT_MS)) {
+                            log("SUPPRESSED noSpeech(VAD) keyword=\"$detectedKeyword\" tokens=\"$tokens\" peak=$peak")
+                            MicSampleRecorder.event("KWS $detectedKeyword [$tokens] -> rejected: no speech (VAD)")
+                            break
                         }
+                        if (SystemClock.elapsedRealtime() < cooldownUntilMs) break
+
+                        val audio = snapshotVerifyAudio()
+                        if (lowRam) ZipformerIdModel.pin()
+                        val verdict = try {
+                            verifier.verify(audio)
+                        } finally {
+                            if (lowRam) ZipformerIdModel.unpin()
+                        }
+                        val verdictInfo = "stt=\"${verdict.text}\" ${verdict.note} ${verdict.elapsedMs}ms"
+                        if (!verdict.accepted) {
+                            log("REJECTED keyword=\"$detectedKeyword\" tokens=\"$tokens\" $verdictInfo")
+                            MicSampleRecorder.event("KWS $detectedKeyword [$tokens] -> rejected by STT: $verdictInfo")
+                            cooldownUntilMs = SystemClock.elapsedRealtime() + 600L
+                            break
+                        }
+
+                        val hitMs = SystemClock.elapsedRealtime()
+                        cooldownUntilMs = hitMs + 2_500L
+                        recentPeak = 0
+                        if (MicSampleRecorder.isCapturing) {
+                            log("DETECTED (sample capture, not opening assistant) keyword=\"$detectedKeyword\" $verdictInfo")
+                            MicSampleRecorder.event("KWS $detectedKeyword [$tokens] -> ACCEPTED: $verdictInfo")
+                            break
+                        }
+                        log(
+                            "DETECTED KWS keyword=\"$detectedKeyword\" tokens=\"$tokens\" " +
+                                "sens=${activeSensitivity.name} peak=$peak $verdictInfo"
+                        )
+                        WakeWordSignals.pausedByRioSense = true
+                        WakeWordSignals.setLiveStatus("paused:rioSenseVoice")
+                        releaseRecorder(recorderSession)
+                        recorderSession = null
+                        WakeWordSignals.emitDetected()
                         break
                     }
                 }
@@ -572,7 +661,8 @@ class WakeWordService : Service() {
                     lastHeartbeatMs = nowMs
                     log(
                         "KWS heartbeat peak=$windowPeak chunks=$windowChunks decodes=$windowDecodes " +
-                            "gain=${"%.2f".format(agcGain)} sens=${activeSensitivity.name}"
+                            "gain=${"%.2f".format(agcGain)} sens=${activeSensitivity.name} " +
+                            "speechAgoMs=${if (speechGate.lastSpeechMs == 0L) -1 else nowMs - speechGate.lastSpeechMs}"
                     )
                     windowPeak = 0
                     windowChunks = 0
@@ -583,9 +673,12 @@ class WakeWordService : Service() {
             // service stopping
         } finally {
             WakeWordSignals.setLiveStatus("")
+            MicSampleRecorder.onMicReleased(this, "wake word stopped")
             releaseRecorder(recorderSession)
             runCatching { stream?.release() }
             runCatching { spotter?.release() }
+            speechGate.release()
+            if (sttPinned) ZipformerIdModel.unpin()
         }
     }
 
@@ -646,14 +739,15 @@ class WakeWordService : Service() {
         val ns = runCatching {
             if (NoiseSuppressor.isAvailable()) NoiseSuppressor.create(sessionId)?.apply { enabled = true } else null
         }.getOrNull()
+        // Explicitly OFF: HAL AGC pumps up cabin noise in quiet moments and distorts speech for the KWS.
         val agc = runCatching {
-            if (AutomaticGainControl.isAvailable()) AutomaticGainControl.create(sessionId)?.apply { enabled = true } else null
+            if (AutomaticGainControl.isAvailable()) AutomaticGainControl.create(sessionId)?.apply { enabled = false } else null
         }.getOrNull()
         log(
             "mic opened source=$chosenSource fallback=$preferVoiceRecFallback session=$sessionId " +
                 "aec=${aec?.enabled == true} ns=${ns?.enabled == true} agc=${agc?.enabled == true}"
         )
         activeRec.startRecording()
-        RecorderSession(activeRec, aec, ns, agc)
+        RecorderSession(activeRec, chosenSource, aec, ns, agc)
     }.getOrNull()
 }

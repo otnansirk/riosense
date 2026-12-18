@@ -39,10 +39,6 @@ class SherpaOfflineSttEngine(context: Context) {
 
     companion object {
         private const val TAG = "RioSenseOfflineStt"
-        private const val STT_ENCODER = "stt/zipformer-id-encoder.int8.onnx"
-        private const val STT_DECODER = "stt/zipformer-id-decoder.onnx"
-        private const val STT_JOINER = "stt/zipformer-id-joiner.onnx"
-        private const val STT_TOKENS = "stt/zipformer-id-tokens.txt"
 
         private const val SAMPLE_RATE = 16_000
         private const val FRAME_SAMPLES = 800 // 50 ms
@@ -51,7 +47,6 @@ class SherpaOfflineSttEngine(context: Context) {
         private const val NO_SPEECH_MAX_FRAMES = 110 // 5.5 s timeout if nothing spoken
         private const val EMPTY_ENDPOINT_MIN_FRAMES = 85 // 4.25 s before early endpoint on empty text
         private const val TAIL_PAD_SAMPLES = 4_800 // 300 ms silence tail flush
-        private const val IDLE_UNLOAD_MS = 180_000L
 
         private val ID_LOCALE = Locale("id", "ID")
         private val WHITESPACE_REGEX = Regex("\\s+")
@@ -65,17 +60,11 @@ class SherpaOfflineSttEngine(context: Context) {
 
     private val appContext = context.applicationContext
     private val mainHandler = Handler(Looper.getMainLooper())
-    private val modelLock = Any()
     private val sessionSeq = AtomicLong(0L)
 
-    @Volatile private var recognizer: OnlineRecognizer? = null
     @Volatile private var stopRequested = false
     @Volatile private var cancelled = false
     @Volatile private var activeSessionId = 0L
-
-    private val idleUnloadRunnable = Runnable {
-        thread(name = "riosense-stt-unload", isDaemon = true) { unload() }
-    }
 
     val isActive: Boolean
         get() = activeSessionId != 0L && !cancelled
@@ -95,7 +84,8 @@ class SherpaOfflineSttEngine(context: Context) {
         activeSessionId = mySession
         stopRequested = false
         cancelled = false
-        mainHandler.removeCallbacks(idleUnloadRunnable)
+        // Keeps the shared Zipformer2-ID model resident for this session; released in the thread's finally.
+        ZipformerIdModel.pin()
 
         fun isCurrent(): Boolean = !cancelled && activeSessionId == mySession
 
@@ -104,8 +94,10 @@ class SherpaOfflineSttEngine(context: Context) {
             var stream: OnlineStream? = null
             try {
                 // Preload Zipformer2-ID in background while opening mic immediately so opening words aren't lost
-                if (recognizer == null) {
-                    thread(name = "riosense-stt-preload-$mySession", isDaemon = true) { ensureLoaded() }
+                if (ZipformerIdModel.recognizer == null) {
+                    thread(name = "riosense-stt-preload-$mySession", isDaemon = true) {
+                        ZipformerIdModel.ensureLoaded(appContext)
+                    }
                 }
 
                 recorderSession = openRecorder()
@@ -135,7 +127,7 @@ class SherpaOfflineSttEngine(context: Context) {
 
                 val shorts = ShortArray(FRAME_SAMPLES)
                 val pendingFrames = ArrayDeque<FloatArray>(MAX_PENDING_FRAMES + 1)
-                var activeRec: OnlineRecognizer? = recognizer
+                var activeRec: OnlineRecognizer? = ZipformerIdModel.recognizer
 
                 var hpPrevX = 0f
                 var hpPrevY = 0f
@@ -178,7 +170,7 @@ class SherpaOfflineSttEngine(context: Context) {
                         onAudioLevel((rms * 10f).coerceIn(0f, 1f))
                     }
 
-                    val recNow = activeRec ?: recognizer?.also { activeRec = it }
+                    val recNow = activeRec ?: ZipformerIdModel.recognizer?.also { activeRec = it }
                     if (recNow == null) {
                         if (pendingFrames.size >= MAX_PENDING_FRAMES) pendingFrames.removeFirst()
                         pendingFrames.addLast(frame)
@@ -218,10 +210,10 @@ class SherpaOfflineSttEngine(context: Context) {
                 if (!isCurrent()) return@thread
 
                 if (activeRec == null) {
-                    if (recognizer == null) {
+                    if (ZipformerIdModel.recognizer == null) {
                         mainHandler.post { if (isCurrent()) onLoading() }
                     }
-                    activeRec = ensureLoaded()
+                    activeRec = ZipformerIdModel.ensureLoaded(appContext)
                     if (!isCurrent()) return@thread
                     if (activeRec == null) {
                         activeSessionId = 0L
@@ -268,14 +260,12 @@ class SherpaOfflineSttEngine(context: Context) {
                 )
 
                 activeSessionId = 0L
-                scheduleIdleUnload()
                 mainHandler.post {
                     if (cleaned.isNotBlank()) onResult(cleaned) else onNoSpeech()
                 }
             } catch (err: Throwable) {
                 if (BuildConfig.DEBUG) android.util.Log.e(TAG, "Offline STT failure", err)
                 if (activeSessionId == mySession) activeSessionId = 0L
-                scheduleIdleUnload()
                 if (!cancelled) {
                     mainHandler.post {
                         val msg = if (language == AppLanguage.ID) {
@@ -289,6 +279,7 @@ class SherpaOfflineSttEngine(context: Context) {
             } finally {
                 runCatching { stream?.release() }
                 releaseRecorder(recorderSession)
+                ZipformerIdModel.unpin()
             }
         }
     }
@@ -305,11 +296,10 @@ class SherpaOfflineSttEngine(context: Context) {
         activeSessionId = 0L
     }
 
-    /** Releases active capture and unloads the Zipformer2 ONNX runtime from memory. */
+    /** Releases active capture; the shared Zipformer2 model unloads once no one else (e.g. wake word) pins it. */
     fun destroy() {
         cancel()
-        mainHandler.removeCallbacks(idleUnloadRunnable)
-        thread(name = "riosense-stt-destroy", isDaemon = true) { unload() }
+        ZipformerIdModel.scheduleUnloadIfIdle(delayMs = 0L)
     }
 
     private fun formatTranscript(raw: String): String {
@@ -322,58 +312,6 @@ class SherpaOfflineSttEngine(context: Context) {
         return lower.replaceFirstChar { ch ->
             if (ch.isLowerCase()) ch.titlecase(ID_LOCALE) else ch.toString()
         }
-    }
-
-    private fun ensureLoaded(): OnlineRecognizer? = synchronized(modelLock) {
-        recognizer?.let { return@synchronized it }
-
-        return@synchronized runCatching {
-            val config = OnlineRecognizerConfig(
-                featConfig = FeatureConfig(
-                    sampleRate = SAMPLE_RATE,
-                    featureDim = 80
-                ),
-                modelConfig = OnlineModelConfig(
-                    transducer = OnlineTransducerModelConfig(
-                        encoder = STT_ENCODER,
-                        decoder = STT_DECODER,
-                        joiner = STT_JOINER
-                    ),
-                    tokens = STT_TOKENS,
-                    numThreads = 2,
-                    debug = BuildConfig.DEBUG,
-                    provider = "cpu",
-                    modelType = "zipformer2"
-                ),
-                endpointConfig = EndpointConfig(
-                    rule1 = EndpointRule(false, 4.5f, 0.0f),
-                    rule2 = EndpointRule(true, 1.0f, 0.0f),
-                    rule3 = EndpointRule(false, 0.0f, 9.0f)
-                ),
-                enableEndpoint = true,
-                decodingMethod = "greedy_search"
-            )
-            OnlineRecognizer(assetManager = appContext.assets, config = config).also {
-                recognizer = it
-                VoiceDebugLog.log(appContext, TAG, "Zipformer2-ID loaded (streaming)")
-            }
-        }.onFailure { err ->
-            android.util.Log.e(TAG, "Failed to initialize Zipformer2-ID", err)
-            VoiceDebugLog.log(appContext, TAG, "Zipformer2-ID init failed: ${err.message}")
-        }.getOrNull()
-    }
-
-    private fun scheduleIdleUnload() {
-        mainHandler.removeCallbacks(idleUnloadRunnable)
-        mainHandler.postDelayed(idleUnloadRunnable, IDLE_UNLOAD_MS)
-    }
-
-    private fun unload() = synchronized(modelLock) {
-        if (activeSessionId != 0L) return@synchronized
-        val current = recognizer ?: return@synchronized
-        runCatching { current.release() }
-        recognizer = null
-        VoiceDebugLog.log(appContext, TAG, "Zipformer2-ID unloaded on idle")
     }
 
     private fun openRecorder(): RecorderSession? = runCatching {
@@ -441,5 +379,113 @@ class SherpaOfflineSttEngine(context: Context) {
             runCatching { it.recorder.stop() }
             runCatching { it.recorder.release() }
         }
+    }
+}
+
+/**
+ * Process-wide holder for the Zipformer2-ID recognizer, shared by [SherpaOfflineSttEngine] (voice commands)
+ * and [WakeWordService] (second-stage wake word verification) so the ~70 MB model is loaded at most once.
+ *
+ * Users [pin] before use and [unpin] after; the model unloads [IDLE_UNLOAD_MS] after the last unpin.
+ */
+internal object ZipformerIdModel {
+    private const val TAG = "RioSenseOfflineStt"
+    private const val STT_ENCODER = "stt/zipformer-id-encoder.int8.onnx"
+    private const val STT_DECODER = "stt/zipformer-id-decoder.onnx"
+    private const val STT_JOINER = "stt/zipformer-id-joiner.onnx"
+    private const val STT_TOKENS = "stt/zipformer-id-tokens.txt"
+    private const val SAMPLE_RATE = 16_000
+    private const val IDLE_UNLOAD_MS = 180_000L
+
+    /** Serializes the slow model load; never taken on the main thread. */
+    private val loadLock = Any()
+    /** Guards [pins] and the publish/release of [recognizer]; held only briefly. */
+    private val stateLock = Any()
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var pins = 0
+    private var appContext: Context? = null
+
+    @Volatile
+    var recognizer: OnlineRecognizer? = null
+        private set
+
+    private val unloadRunnable = Runnable {
+        thread(name = "riosense-stt-unload", isDaemon = true) { unloadIfIdle() }
+    }
+
+    fun pin() {
+        synchronized(stateLock) { pins++ }
+        mainHandler.removeCallbacks(unloadRunnable)
+    }
+
+    fun unpin() {
+        val idle = synchronized(stateLock) {
+            pins = (pins - 1).coerceAtLeast(0)
+            pins == 0
+        }
+        if (idle) scheduleUnloadIfIdle(IDLE_UNLOAD_MS)
+    }
+
+    fun scheduleUnloadIfIdle(delayMs: Long) {
+        mainHandler.removeCallbacks(unloadRunnable)
+        mainHandler.postDelayed(unloadRunnable, delayMs)
+    }
+
+    /** Blocking load (call off the main thread). Returns null if the model cannot be initialized. */
+    fun ensureLoaded(context: Context): OnlineRecognizer? {
+        recognizer?.let { return it }
+        val loaded = synchronized(loadLock) {
+            recognizer?.let { return@synchronized it }
+            val ctx = context.applicationContext
+            appContext = ctx
+            runCatching {
+                val config = OnlineRecognizerConfig(
+                    featConfig = FeatureConfig(
+                        sampleRate = SAMPLE_RATE,
+                        featureDim = 80
+                    ),
+                    modelConfig = OnlineModelConfig(
+                        transducer = OnlineTransducerModelConfig(
+                            encoder = STT_ENCODER,
+                            decoder = STT_DECODER,
+                            joiner = STT_JOINER
+                        ),
+                        tokens = STT_TOKENS,
+                        numThreads = 2,
+                        debug = BuildConfig.DEBUG,
+                        provider = "cpu",
+                        modelType = "zipformer2"
+                    ),
+                    endpointConfig = EndpointConfig(
+                        rule1 = EndpointRule(false, 4.5f, 0.0f),
+                        rule2 = EndpointRule(true, 1.0f, 0.0f),
+                        rule3 = EndpointRule(false, 0.0f, 9.0f)
+                    ),
+                    enableEndpoint = true,
+                    decodingMethod = "greedy_search"
+                )
+                OnlineRecognizer(assetManager = ctx.assets, config = config).also { created ->
+                    synchronized(stateLock) { recognizer = created }
+                    VoiceDebugLog.log(ctx, TAG, "Zipformer2-ID loaded (streaming)")
+                }
+            }.onFailure { err ->
+                android.util.Log.e(TAG, "Failed to initialize Zipformer2-ID", err)
+                VoiceDebugLog.log(ctx, TAG, "Zipformer2-ID init failed: ${err.message}")
+            }.getOrNull()
+        }
+        // Loaded for a user who has already unpinned (e.g. cancelled during cold load): still unload later.
+        if (loaded != null && synchronized(stateLock) { pins == 0 }) scheduleUnloadIfIdle(IDLE_UNLOAD_MS)
+        return loaded
+    }
+
+    private fun unloadIfIdle() = synchronized(loadLock) {
+        val released = synchronized(stateLock) {
+            if (pins > 0) return@synchronized false
+            val current = recognizer ?: return@synchronized false
+            recognizer = null
+            runCatching { current.release() }
+            true
+        }
+        if (released) appContext?.let { VoiceDebugLog.log(it, TAG, "Zipformer2-ID unloaded on idle") }
     }
 }

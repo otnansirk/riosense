@@ -101,6 +101,8 @@ import id.bangsadigital.riosense.ui.i18n.AppLanguage
 import id.bangsadigital.riosense.ui.i18n.appStrings
 import id.bangsadigital.riosense.ui.theme.ObsidianColors
 import id.bangsadigital.riosense.usb.UsbHardwarePolicy
+import id.bangsadigital.riosense.voice.MicSampleRecorder
+import id.bangsadigital.riosense.voice.MicSampleState
 import id.bangsadigital.riosense.voice.WakeWordSensitivity
 import id.bangsadigital.riosense.voice.WakeWordSignals
 import kotlinx.coroutines.Dispatchers
@@ -1120,7 +1122,8 @@ private fun VoiceAudioSettingsPane(
             WakeWordSensitivity.BALANCED -> "Normal"
             WakeWordSensitivity.SENSITIVE -> if (isIdLang) "Peka" else "Sensitive"
         }
-        if (isIdLang) "Aktif · $sensLabel" else "On · $sensLabel"
+        val phrase = WakeWordSignals.PHRASE_LABEL
+        if (isIdLang) "Aktif · $phrase · $sensLabel" else "On · $phrase · $sensLabel"
     } else {
         if (isIdLang) "Nonaktif" else "Off"
     }
@@ -1239,6 +1242,7 @@ private fun WakeWordSubPage(
     val wakeWordOn by WakeWordSignals.enabled.collectAsState()
     val wakeSensitivity by WakeWordSignals.sensitivity.collectAsState()
     val liveStatus by WakeWordSignals.liveStatus.collectAsState()
+    val phrase = WakeWordSignals.PHRASE_LABEL
 
     SettingsInsetCard {
         SettingsRowShell(label = if (isIdLang) "Aktifkan panggil suara" else "Enable wake word") {
@@ -1280,11 +1284,7 @@ private fun WakeWordSubPage(
         val statusColor: Color
         when {
             liveStatus == "listening" -> {
-                statusText = if (isIdLang) {
-                    "Aktif mendengarkan (Hai / Halo / Oke Rio & Kia)"
-                } else {
-                    "Listening for Hai / Halo / Oke Rio & Kia"
-                }
+                statusText = if (isIdLang) "Aktif mendengarkan \"$phrase\"" else "Listening for \"$phrase\""
                 statusColor = ObsidianColors.EmeraldNominal
             }
             liveStatus == "loading" -> {
@@ -1341,9 +1341,9 @@ private fun WakeWordSubPage(
             }
             Text(
                 text = if (isIdLang) {
-                    "Panggil: Hai Rio, Halo Rio, Oke Rio, Hai Kia, Halo Kia, atau Oke Kia."
+                    "Panggil dengan \"$phrase\"."
                 } else {
-                    "Say: Hai Rio, Halo Rio, Oke Rio, Hai Kia, Halo Kia, or Oke Kia."
+                    "Say \"$phrase\"."
                 },
                 color = ObsidianColors.MutedSilver,
                 fontSize = 10.5.sp,
@@ -1772,6 +1772,8 @@ private fun SystemDiagnosticsPane(
         }
     }
 
+    MicSampleSection(isIdLang = isIdLang)
+
     SettingsSectionGroup(title = if (isIdLang) "KESEHATAN PERANGKAT" else "DEVICE HEALTH") {
         SettingsInsetCard {
             DiagnosticsRow(
@@ -1838,6 +1840,107 @@ private fun SystemDiagnosticsPane(
                 )
             }
         }
+    }
+}
+
+/**
+ * Records 30 s of what the wake word engine hears (plus a log of each detection decision) so head-unit
+ * wake word behaviour can be analysed and tuned offline. Needs the wake word on, since it taps its mic.
+ */
+@Composable
+private fun MicSampleSection(isIdLang: Boolean) {
+    val context = LocalContext.current
+    val wakeWordOn by WakeWordSignals.enabled.collectAsState()
+    val sampleState by MicSampleRecorder.state.collectAsState()
+    val phrase = WakeWordSignals.PHRASE_LABEL
+
+    SettingsSectionGroup(title = if (isIdLang) "DIAGNOSTIK SUARA" else "VOICE DIAGNOSTICS") {
+        SettingsInsetCard {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 10.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = if (isIdLang) "Rekam sampel mic (${MicSampleRecorder.DURATION_SEC} dtk)" else "Record mic sample (${MicSampleRecorder.DURATION_SEC} s)",
+                        color = ObsidianColors.PureSilver,
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                    val status = when (val st = sampleState) {
+                        MicSampleState.Idle -> null
+                        MicSampleState.Waiting -> if (isIdLang) "Menunggu mikrofon…" else "Waiting for microphone…"
+                        is MicSampleState.Recording -> if (isIdLang) {
+                            "Merekam… ${st.elapsedSec}/${st.totalSec} dtk"
+                        } else {
+                            "Recording… ${st.elapsedSec}/${st.totalSec} s"
+                        }
+                        is MicSampleState.Done -> if (st.savedToDownloads) {
+                            if (isIdLang) "Tersimpan di Download/RioSense · ${st.wav.name}" else "Saved to Download/RioSense · ${st.wav.name}"
+                        } else {
+                            if (isIdLang) "Selesai · ${st.wav.name}" else "Done · ${st.wav.name}"
+                        }
+                        is MicSampleState.Failed -> if (isIdLang) "Gagal: ${st.message}" else "Failed: ${st.message}"
+                    }
+                    if (status != null) {
+                        Text(
+                            text = status,
+                            color = when (sampleState) {
+                                is MicSampleState.Failed -> ObsidianColors.CrimsonAlert
+                                is MicSampleState.Recording -> ObsidianColors.AmberCaution
+                                is MicSampleState.Done -> ObsidianColors.EmeraldNominal
+                                else -> ObsidianColors.MutedSilver
+                            },
+                            fontSize = 10.sp
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.width(8.dp))
+                when (val st = sampleState) {
+                    MicSampleState.Waiting, is MicSampleState.Recording -> ObsidianTextAction(
+                        text = if (isIdLang) "Batal" else "Cancel",
+                        color = ObsidianColors.CrimsonAlert,
+                        onClick = { MicSampleRecorder.cancel() }
+                    )
+                    is MicSampleState.Done -> Row(verticalAlignment = Alignment.CenterVertically) {
+                        ObsidianTextAction(
+                            text = if (isIdLang) "Bagikan" else "Share",
+                            onClick = {
+                                runCatching { context.startActivity(MicSampleRecorder.shareIntent(context, st)) }
+                            }
+                        )
+                        Spacer(modifier = Modifier.width(12.dp))
+                        ObsidianTextAction(
+                            text = if (isIdLang) "Ulang" else "Again",
+                            color = ObsidianColors.MutedSilver,
+                            enabled = wakeWordOn,
+                            onClick = { MicSampleRecorder.requestStart() }
+                        )
+                    }
+                    else -> ObsidianTextAction(
+                        text = if (isIdLang) "Rekam" else "Record",
+                        enabled = wakeWordOn,
+                        color = if (wakeWordOn) ObsidianColors.EmeraldNominal else ObsidianColors.DimSilver,
+                        onClick = { MicSampleRecorder.requestStart() }
+                    )
+                }
+            }
+        }
+        Text(
+            text = if (!wakeWordOn) {
+                if (isIdLang) "Aktifkan Panggil Suara dulu (Pengaturan Suara) untuk merekam sampel." else "Turn on the wake word first (Voice settings) to record a sample."
+            } else if (isIdLang) {
+                "Nyalakan mesin & AC, putar musik seperti biasa, lalu panggil \"$phrase\" 4–5 kali dan ngobrol biasa. Asisten tidak akan terbuka selama merekam."
+            } else {
+                "Run the engine & AC, play music as usual, then say \"$phrase\" 4–5 times and chat normally. The assistant won't open while recording."
+            },
+            color = ObsidianColors.MutedSilver,
+            fontSize = 10.5.sp,
+            modifier = Modifier.padding(start = 4.dp, end = 4.dp, top = 2.dp)
+        )
     }
 }
 
