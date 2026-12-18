@@ -143,6 +143,7 @@ object WakeWordSignals {
                 sp.getString(KEY_SENSITIVITY, WakeWordSensitivity.BALANCED.name) ?: WakeWordSensitivity.BALANCED.name
             )
         }.getOrDefault(WakeWordSensitivity.BALANCED)
+        MicCalibration.init(context)
     }
 
     fun setSensitivity(context: Context, sensitivity: WakeWordSensitivity) {
@@ -399,7 +400,8 @@ class WakeWordService : Service() {
         var readErrors = 0
         var lastReason: String? = "init"
         var silentChunks = 0
-        var preferVoiceRecFallback = false
+        // Source that just produced only silence; pushed to the back of the order on the next open.
+        var demotedSource = -1
         var triedSourceFallback = false
         var cooldownUntilMs = 0L
         var lastHeartbeatMs = SystemClock.elapsedRealtime()
@@ -549,6 +551,39 @@ class WakeWordService : Service() {
                     lastReason = "reload"
                 }
 
+                if (MicCalibration.consumeRequest()) {
+                    if (recorderSession != null) MicSampleRecorder.onMicReleased(this, "mic calibration")
+                    releaseRecorder(recorderSession)
+                    recorderSession = null
+                    WakeWordSignals.setLiveStatus("calibrating")
+                    log("CALIBRATION start")
+                    val activeSpotter = spotter
+                    if (activeSpotter != null) {
+                        var calSession: RecorderSession? = null
+                        MicCalibrator(
+                            context = this,
+                            spotter = activeSpotter,
+                            verifier = verifier,
+                            openSource = { src ->
+                                releaseRecorder(calSession)
+                                calSession = openRecorder(listOf(src))
+                                calSession?.recorder
+                            },
+                            closeSource = {
+                                releaseRecorder(calSession)
+                                calSession = null
+                            },
+                            log = { log(it) }
+                        ).run()
+                    } else {
+                        MicCalibration.publish(MicCalibrationState.Failed(MicCalibrationState.Reason.MIC_UNAVAILABLE))
+                    }
+                    demotedSource = -1
+                    triedSourceFallback = false
+                    lastReason = "calibrated"
+                    continue
+                }
+
                 val ownSession = recorderSession?.recorder?.audioSessionId ?: -1
                 val reason = pauseReason(audioManager, ownSession)
                 if (reason != lastReason) {
@@ -568,7 +603,7 @@ class WakeWordService : Service() {
                 }
 
                 if (recorderSession == null) {
-                    val opened = openRecorder(preferVoiceRecFallback = preferVoiceRecFallback)
+                    val opened = openRecorder(sourceOrder(demotedSource))
                     if (opened == null) {
                         log("mic open failed")
                         WakeWordSignals.setLiveStatus("micError")
@@ -626,8 +661,9 @@ class WakeWordService : Service() {
                     if (++silentChunks >= 30) {
                         silentChunks = 0
                         triedSourceFallback = true
-                        preferVoiceRecFallback = !preferVoiceRecFallback
-                        log("live silent input detected, toggling voiceRec fallback=$preferVoiceRecFallback")
+                        demotedSource = recorderSession.source
+                        if (demotedSource == MicCalibration.preferredSource.value) MicCalibration.markStale()
+                        log("live silent input on source=$demotedSource, trying the next source")
                         releaseRecorder(recorderSession)
                         recorderSession = null
                         continue
@@ -776,25 +812,23 @@ class WakeWordService : Service() {
         }
     }
 
-    private fun openRecorder(preferVoiceRecFallback: Boolean): RecorderSession? = runCatching {
+    /** Calibrated source first, then the built-in order; [demoted] (went silent) is tried last. */
+    private fun sourceOrder(demoted: Int): List<Int> {
+        val order = buildList {
+            MicCalibration.preferredSource.value.takeIf { it >= 0 }?.let { add(it) }
+            // MIC first for full sensitivity on HU / MediaTek HALs; never VOICE_COMMUNICATION (HU call mode)
+            add(MediaRecorder.AudioSource.MIC)
+            add(MediaRecorder.AudioSource.VOICE_RECOGNITION)
+            add(MediaRecorder.AudioSource.DEFAULT)
+        }.distinct()
+        return if (demoted in order) order.filter { it != demoted } + demoted else order
+    }
+
+    private fun openRecorder(sources: List<Int>): RecorderSession? = runCatching {
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             return@runCatching null
         }
         val minBuf = AudioRecord.getMinBufferSize(SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
-        // Prefer MIC first for full sensitivity on HU / MediaTek HALs; never use VOICE_COMMUNICATION
-        val sources = if (preferVoiceRecFallback) {
-            listOf(
-                MediaRecorder.AudioSource.VOICE_RECOGNITION,
-                MediaRecorder.AudioSource.MIC,
-                MediaRecorder.AudioSource.DEFAULT
-            )
-        } else {
-            listOf(
-                MediaRecorder.AudioSource.MIC,
-                MediaRecorder.AudioSource.VOICE_RECOGNITION,
-                MediaRecorder.AudioSource.DEFAULT
-            )
-        }
         var rec: AudioRecord? = null
         var chosenSource = -1
         for (source in sources) {
@@ -829,7 +863,7 @@ class WakeWordService : Service() {
             if (AutomaticGainControl.isAvailable()) AutomaticGainControl.create(sessionId)?.apply { enabled = false } else null
         }.getOrNull()
         log(
-            "mic opened source=$chosenSource fallback=$preferVoiceRecFallback session=$sessionId " +
+            "mic opened source=$chosenSource order=$sources session=$sessionId " +
                 "aec=${aec?.enabled == true} ns=${ns?.enabled == true} agc=${agc?.enabled == true}"
         )
         activeRec.startRecording()

@@ -101,6 +101,8 @@ import id.bangsadigital.riosense.ui.i18n.AppLanguage
 import id.bangsadigital.riosense.ui.i18n.appStrings
 import id.bangsadigital.riosense.ui.theme.ObsidianColors
 import id.bangsadigital.riosense.usb.UsbHardwarePolicy
+import id.bangsadigital.riosense.voice.MicCalibration
+import id.bangsadigital.riosense.voice.MicCalibrationState
 import id.bangsadigital.riosense.voice.MicSampleRecorder
 import id.bangsadigital.riosense.voice.MicSampleState
 import id.bangsadigital.riosense.voice.WakeWordSensitivity
@@ -1350,6 +1352,131 @@ private fun WakeWordSubPage(
                 modifier = Modifier.padding(start = 4.dp, end = 4.dp, top = 6.dp)
             )
         }
+        MicCalibrationSection(isIdLang = isIdLang, phrase = phrase)
+    }
+}
+
+/** Measures every mic source on this head unit and keeps the one that recognizes the wake phrase best. */
+@Composable
+private fun MicCalibrationSection(isIdLang: Boolean, phrase: String) {
+    val context = LocalContext.current
+    val calState by MicCalibration.state.collectAsState()
+    val preferred by MicCalibration.preferredSource.collectAsState()
+    val lastHits by MicCalibration.lastHits.collectAsState()
+    val stale by MicCalibration.stale.collectAsState()
+    val running = calState is MicCalibrationState.Measuring || calState is MicCalibrationState.SayPhrase
+
+    val currentText = if (preferred >= 0) {
+        val hits = if (lastHits.isNotEmpty()) " · $lastHits" else ""
+        "${MicCalibration.sourceLabel(preferred)}$hits"
+    } else {
+        if (isIdLang) "Otomatis" else "Automatic"
+    }
+
+    SettingsSectionGroup(title = if (isIdLang) "MIKROFON" else "MICROPHONE") {
+        SettingsInsetCard {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 10.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = if (isIdLang) "Kalibrasi mic" else "Mic calibration",
+                        color = ObsidianColors.PureSilver,
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                    Text(
+                        text = currentText,
+                        color = if (stale) ObsidianColors.AmberCaution else ObsidianColors.MutedSilver,
+                        fontSize = 10.sp
+                    )
+                }
+                Spacer(modifier = Modifier.width(8.dp))
+                if (running) {
+                    ObsidianTextAction(
+                        text = if (isIdLang) "Batal" else "Cancel",
+                        color = ObsidianColors.CrimsonAlert,
+                        onClick = { MicCalibration.cancel() }
+                    )
+                } else {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (preferred >= 0) {
+                            ObsidianTextAction(
+                                text = if (isIdLang) "Otomatis" else "Auto",
+                                color = ObsidianColors.MutedSilver,
+                                onClick = {
+                                    MicCalibration.resetToAuto(context)
+                                    MicCalibration.dismiss()
+                                }
+                            )
+                            Spacer(modifier = Modifier.width(12.dp))
+                        }
+                        ObsidianTextAction(
+                            text = if (preferred >= 0) {
+                                if (isIdLang) "Ulang" else "Redo"
+                            } else {
+                                if (isIdLang) "Mulai" else "Start"
+                            },
+                            onClick = { MicCalibration.request() }
+                        )
+                    }
+                }
+            }
+        }
+
+        val (guide, guideColor) = when (val st = calState) {
+            MicCalibrationState.Idle -> (
+                if (stale) {
+                    if (isIdLang) "Mic yang dipilih tidak lagi bersuara. Kalibrasi ulang disarankan." else "The chosen mic went silent. Please recalibrate."
+                } else if (isIdLang) {
+                    "Sekitar 30 detik: suara uji diputar lewat speaker, lalu ucapkan \"$phrase\" saat diminta. Mesin boleh menyala."
+                } else {
+                    "About 30 s: a test sound plays through the speakers, then say \"$phrase\" when asked. Engine may be running."
+                }
+                ) to if (stale) ObsidianColors.AmberCaution else ObsidianColors.MutedSilver
+            is MicCalibrationState.Measuring -> (
+                if (st.music) {
+                    if (isIdLang) "Mic ${st.sourceIndex}/${st.sourceCount}: memutar suara uji… jangan bicara" else "Mic ${st.sourceIndex}/${st.sourceCount}: playing test sound… stay quiet"
+                } else {
+                    if (isIdLang) "Mic ${st.sourceIndex}/${st.sourceCount}: mengukur suasana kabin… jangan bicara" else "Mic ${st.sourceIndex}/${st.sourceCount}: measuring cabin noise… stay quiet"
+                }
+                ) to ObsidianColors.AmberCaution
+            is MicCalibrationState.SayPhrase -> (
+                if (isIdLang) {
+                    "Mic ${st.sourceIndex}/${st.sourceCount}: ucapkan \"$phrase\" sekarang (${st.attempt}/${st.attempts})"
+                } else {
+                    "Mic ${st.sourceIndex}/${st.sourceCount}: say \"$phrase\" now (${st.attempt}/${st.attempts})"
+                }
+                ) to ObsidianColors.EmeraldNominal
+            is MicCalibrationState.Done -> (
+                if (isIdLang) {
+                    "Selesai. Memakai ${MicCalibration.sourceLabel(st.source)} (${st.hits}/${st.attempts} dikenali)."
+                } else {
+                    "Done. Using ${MicCalibration.sourceLabel(st.source)} (${st.hits}/${st.attempts} recognized)."
+                }
+                ) to ObsidianColors.EmeraldNominal
+            is MicCalibrationState.Failed -> (
+                when (st.reason) {
+                    MicCalibrationState.Reason.NOT_RECOGNIZED -> if (isIdLang) {
+                        "\"$phrase\" tidak dikenali di mic mana pun. Coba bicara lebih dekat ke mic HU, lalu ulangi."
+                    } else {
+                        "\"$phrase\" wasn't recognized on any mic. Speak closer to the head unit mic and retry."
+                    }
+                    MicCalibrationState.Reason.MIC_UNAVAILABLE -> if (isIdLang) "Mikrofon tidak dapat dibuka." else "Microphone unavailable."
+                    MicCalibrationState.Reason.CANCELLED -> if (isIdLang) "Kalibrasi dibatalkan." else "Calibration cancelled."
+                }
+                ) to ObsidianColors.CrimsonAlert
+        }
+        Text(
+            text = guide,
+            color = guideColor,
+            fontSize = 10.5.sp,
+            modifier = Modifier.padding(start = 4.dp, end = 4.dp, top = 2.dp)
+        )
     }
 }
 

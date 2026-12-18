@@ -426,17 +426,21 @@ class VoiceCommandController(
      */
     fun showExternalListening() {
         cancelDismissTimer()
+        // Duck the music for the rest of the spoken command, like regular listening does
+        requestListenAudioFocus()
         _uiState.update { it.copy(isListening = true, partialTranscript = "", audioLevel = 0f, feedbackCard = null) }
     }
 
     /** Clears [showExternalListening] without a result. Main thread only. */
     fun cancelExternalListening() {
+        abandonListenAudioFocus()
         _uiState.update { it.copy(isListening = false, partialTranscript = "", audioLevel = 0f) }
     }
 
     /** Runs a command transcribed outside this controller (one-shot wake word) through the normal pipeline. */
     fun submitExternalTranscript(transcript: String) {
         cancelDismissTimer()
+        abandonListenAudioFocus()
         _uiState.update { it.copy(isListening = false, partialTranscript = transcript, audioLevel = 0f) }
         onTranscriptReady(transcript, true)
     }
