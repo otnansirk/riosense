@@ -3,6 +3,21 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
+// Version comes from the git tag in CI (`-PversionName=1.0.0-beta.25`); this default is only for local builds.
+// Bump it after each tag so local builds stay ahead of the last release.
+val appVersionName: String = (findProperty("versionName") as String?)
+    ?.removePrefix("v")?.takeIf { it.isNotBlank() }
+    ?: "1.0.0-beta.25"
+
+// Monotonic versionCode derived from the name: M*1_000_000 + m*10_000 + p*100 + (pre-release number, or 99 for stable).
+// So 1.0.0-beta.25 = 1_000_025 and stable 1.0.0 = 1_000_099, which installs over any 1.0.0 beta.
+val appVersionCode: Int = (findProperty("versionCode") as String?)?.toIntOrNull() ?: run {
+    val m = Regex("""^(\d+)\.(\d+)\.(\d+)(?:-[A-Za-z]+\.?(\d+))?""").find(appVersionName)
+        ?: error("versionName '$appVersionName' is not semver (expected e.g. 1.0.0-beta.25)")
+    val (major, minor, patch, pre) = m.destructured
+    major.toInt() * 1_000_000 + minor.toInt() * 10_000 + patch.toInt() * 100 + (pre.toIntOrNull() ?: 99)
+}
+
 android {
     namespace = "id.bangsadigital.riosense"
     compileSdk = 34
@@ -11,8 +26,8 @@ android {
         applicationId = "id.bangsadigital.riosense"
         minSdk = 26
         targetSdk = 34
-        versionCode = 22
-        versionName = "1.0.0-beta.22"
+        versionCode = appVersionCode
+        versionName = appVersionName
         // Head units (and phones used for testing) are ARM. Dropping x86/x86_64 removes ~45 MB of unused
         // native libraries.
         ndk {

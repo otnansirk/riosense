@@ -70,8 +70,16 @@ jobs:
       - name: Build R8 Release APK
         env:
           RIOSENSE_KEYSTORE_PATH: ${{ runner.temp }}/riosense.keystore
+          TAG_INPUT: ${{ inputs.tag }}
         run: |
-          gradle assembleRelease --no-daemon -Dorg.gradle.jvmargs="-Xmx3072m -XX:MaxMetaspaceSize=768m"
+          TAG_NAME="${TAG_INPUT:-${GITHUB_REF_NAME}}"
+          VERSION_NAME="${TAG_NAME#v}"
+          if ! echo "$VERSION_NAME" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z]+\.?[0-9]+)?$'; then
+            echo "::error::Tag '$TAG_NAME' is not a semver version tag (expected e.g. v1.0.0-beta.25)."
+            exit 1
+          fi
+          echo "Building versionName=$VERSION_NAME"
+          gradle assembleRelease --no-daemon -PversionName="$VERSION_NAME" -Dorg.gradle.jvmargs="-Xmx3072m -XX:MaxMetaspaceSize=768m"
           mkdir -p output
           cp app/build/outputs/apk/release/app-release.apk output/RioSense-release.apk
           ls -lh output/RioSense-release.apk
