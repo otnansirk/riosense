@@ -16,6 +16,23 @@ internal class WakeWordVerifier(private val context: Context) {
 
     data class Verdict(val accepted: Boolean, val text: String, val elapsedMs: Long, val note: String)
 
+    /** Full transcript of [audio] with the Indonesian STT, or null if the model is unavailable. */
+    fun transcribe(audio: FloatArray): String? {
+        val recognizer = ZipformerIdModel.recognizer ?: ZipformerIdModel.ensureLoaded(context) ?: return null
+        val stream = recognizer.createStream()
+        return try {
+            stream.acceptWaveform(audio, SAMPLE_RATE)
+            stream.acceptWaveform(FloatArray(TAIL_PAD_SAMPLES), SAMPLE_RATE)
+            stream.inputFinished()
+            while (recognizer.isReady(stream)) recognizer.decode(stream)
+            recognizer.getResult(stream).text.trim()
+        } catch (_: Throwable) {
+            null
+        } finally {
+            runCatching { stream.release() }
+        }
+    }
+
     fun verify(audio: FloatArray): Verdict {
         val t0 = SystemClock.elapsedRealtime()
         val recognizer = ZipformerIdModel.recognizer ?: ZipformerIdModel.ensureLoaded(context)
@@ -41,6 +58,7 @@ internal class WakeWordVerifier(private val context: Context) {
         private const val SAMPLE_RATE = 16_000
         private const val TAIL_PAD_SAMPLES = 4_800 // 300 ms of silence flushes the last word
         private val NON_LETTERS = Regex("[^a-z]+")
+        private val WHITESPACE = Regex("\\s+")
 
         /**
          * "Halo Rio" as the Indonesian STT writes it, after joining up to 4 consecutive words:
@@ -49,16 +67,36 @@ internal class WakeWordVerifier(private val context: Context) {
          */
         private val HALO_RIO = Regex("^h?[ae]l{1,2}o{1,2}w?[rd]h?[iye]{1,2}[yw]?[oue]{1,2}[mnh]?$")
 
-        fun matchesPhrase(text: String): Boolean {
-            val words = text.lowercase().split(NON_LETTERS).filter { it.isNotEmpty() }
+        fun matchesPhrase(text: String): Boolean = findPhrase(text.lowercase().split(NON_LETTERS).filter { it.isNotEmpty() }) != null
+
+        /**
+         * Removes everything up to and including the first "Halo Rio" so "halo rio jam berapa sekarang" becomes
+         * "jam berapa sekarang". Text without the wake phrase is returned unchanged (trimmed).
+         */
+        fun stripWakePhrase(text: String): String {
+            val words = text.trim().split(WHITESPACE).filter { it.isNotEmpty() }
+            val letters = words.map { it.lowercase().replace(NON_LETTERS, "") }
+            val end = findPhrase(letters) ?: return text.trim()
+            return words.drop(end + 1).joinToString(" ").trim().trimStart(',', '.', '!', '?').trim()
+        }
+
+        /** Index of the last word of the first wake phrase occurrence, or null. Empty entries are skipped. */
+        private fun findPhrase(words: List<String>): Int? {
             for (i in words.indices) {
+                if (words[i].isEmpty()) continue
                 val joined = StringBuilder()
-                for (j in i until minOf(i + 4, words.size)) {
-                    joined.append(words[j])
-                    if (HALO_RIO.matches(joined)) return true
+                var used = 0
+                var j = i
+                while (j < words.size && used < 4) {
+                    if (words[j].isNotEmpty()) {
+                        joined.append(words[j])
+                        used++
+                        if (HALO_RIO.matches(joined)) return j
+                    }
+                    j++
                 }
             }
-            return false
+            return null
         }
     }
 }
@@ -96,6 +134,14 @@ internal class WakeSpeechGate(context: Context) {
     var lastSpeechMs = 0L
         private set
 
+    /** Total 32 ms windows judged as speech since creation (callers diff it to count speech after a point). */
+    var speechWindows = 0L
+        private set
+
+    /** Consecutive 32 ms non-speech windows up to now. */
+    var silentRunWindows = 0
+        private set
+
     fun accept(samples: FloatArray, count: Int) {
         val v = vad ?: return
         var i = 0
@@ -107,7 +153,13 @@ internal class WakeSpeechGate(context: Context) {
             if (filled == WINDOW) {
                 filled = 0
                 val prob = runCatching { v.compute(window) }.getOrDefault(0f)
-                if (prob >= SPEECH_PROB) lastSpeechMs = SystemClock.elapsedRealtime()
+                if (prob >= SPEECH_PROB) {
+                    lastSpeechMs = SystemClock.elapsedRealtime()
+                    speechWindows++
+                    silentRunWindows = 0
+                } else {
+                    silentRunWindows++
+                }
             }
         }
     }
@@ -118,6 +170,7 @@ internal class WakeSpeechGate(context: Context) {
     fun reset() {
         filled = 0
         lastSpeechMs = 0L
+        silentRunWindows = 0
         runCatching { vad?.reset() }
     }
 
@@ -125,8 +178,9 @@ internal class WakeSpeechGate(context: Context) {
         runCatching { vad?.release() }
     }
 
-    private companion object {
-        const val WINDOW = 512 // 32 ms at 16 kHz (Silero window)
-        const val SPEECH_PROB = 0.5f
+    companion object {
+        const val WINDOW_MS = 32L
+        private const val WINDOW = 512 // 32 ms at 16 kHz (Silero window)
+        private const val SPEECH_PROB = 0.5f
     }
 }

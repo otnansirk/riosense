@@ -3,7 +3,9 @@ package id.bangsadigital.riosense
 import android.Manifest
 import android.app.PictureInPictureParams
 import id.bangsadigital.riosense.voice.VoiceDebugLog
+import id.bangsadigital.riosense.voice.WakeEvent
 import id.bangsadigital.riosense.voice.WakeWordSignals
+import id.bangsadigital.riosense.voice.WakeWordVerifier
 import id.bangsadigital.riosense.voice.WakeWordService
 import id.bangsadigital.riosense.audio.VoiceLanguageMode
 import id.bangsadigital.riosense.audio.VoiceReplyPolicy
@@ -555,9 +557,26 @@ class MainActivity : ComponentActivity() {
                 wasSpeaking = speaking
             }
         }
-        // "Hey Rio": start a voice command when the wake word is heard
+        // "Halo Rio": run a one-shot command spoken in the same breath, or start listening for one
         lifecycleScope.launch {
-            WakeWordSignals.detected.collect {
+            WakeWordSignals.events.collect { event ->
+                when (event) {
+                    WakeEvent.OneShotListening -> {
+                        voiceReplyEngine.stop()
+                        voiceCommandController.showExternalListening()
+                        return@collect
+                    }
+                    is WakeEvent.Command -> {
+                        voiceCommandController.submitExternalTranscript(event.text)
+                        return@collect
+                    }
+                    WakeEvent.Detected -> {
+                        // A one-shot capture may have shown the listening UI before finding no command.
+                        if (voiceCommandController.uiState.value.isListening) {
+                            voiceCommandController.cancelExternalListening()
+                        }
+                    }
+                }
                 if (!voiceCommandController.uiState.value.isListening) handleMicToggle()
                 // Safety net: if listening never started (e.g. no permission), give the mic back to the wake word
                 launch {
@@ -1068,7 +1087,22 @@ class MainActivity : ComponentActivity() {
         )
     }
 
-    private fun handleVoiceTranscript(transcript: String, usedOfflineStt: Boolean) {
+    private var lastWakeOnlyRelistenMs = 0L
+
+    private fun handleVoiceTranscript(rawTranscript: String, usedOfflineStt: Boolean) {
+        // "Halo Rio" repeated while already listening, or prefixed to the command: it is not part of the command.
+        val transcript = WakeWordVerifier.stripWakePhrase(rawTranscript)
+        if (transcript.isBlank()) {
+            val now = SystemClock.elapsedRealtime()
+            VoiceDebugLog.log(applicationContext, "RioSenseVoice", "heard only wake phrase \"$rawTranscript\"")
+            if (now - lastWakeOnlyRelistenMs > 10_000L) {
+                lastWakeOnlyRelistenMs = now
+                handleMicToggle() // listen again for the actual command (once, to avoid loops)
+            } else {
+                voiceCommandController.cancelExternalListening()
+            }
+            return
+        }
         lifecycleScope.launch {
             semanticNluEngine.markActive(lifecycleScope)
             val parsed = VoiceCommandParser.parseHybrid(transcript, semanticNluEngine)

@@ -420,6 +420,27 @@ class VoiceCommandController(
         )
     }
 
+    /**
+     * Shows the listening UI while [WakeWordService] captures a one-shot "Halo Rio <command>" itself.
+     * Main thread only (state is read back synchronously by the wake event handler).
+     */
+    fun showExternalListening() {
+        cancelDismissTimer()
+        _uiState.update { it.copy(isListening = true, partialTranscript = "", audioLevel = 0f, feedbackCard = null) }
+    }
+
+    /** Clears [showExternalListening] without a result. Main thread only. */
+    fun cancelExternalListening() {
+        _uiState.update { it.copy(isListening = false, partialTranscript = "", audioLevel = 0f) }
+    }
+
+    /** Runs a command transcribed outside this controller (one-shot wake word) through the normal pipeline. */
+    fun submitExternalTranscript(transcript: String) {
+        cancelDismissTimer()
+        _uiState.update { it.copy(isListening = false, partialTranscript = transcript, audioLevel = 0f) }
+        onTranscriptReady(transcript, true)
+    }
+
     fun stopListening() {
         mainHandler.post {
             abandonListenAudioFocus()

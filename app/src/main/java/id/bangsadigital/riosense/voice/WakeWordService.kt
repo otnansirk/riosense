@@ -80,6 +80,15 @@ enum class WakeWordSensitivity(val keywordsScore: Float, val keywordsThreshold: 
     SENSITIVE(keywordsScore = 3.0f, keywordsThreshold = 0.05f)
 }
 
+sealed class WakeEvent {
+    /** "Halo Rio" heard and the driver paused: start normal voice command listening. */
+    object Detected : WakeEvent()
+    /** "Halo Rio" heard and the driver kept talking: the wake word service is capturing the command itself. */
+    object OneShotListening : WakeEvent()
+    /** Command spoken in the same breath as the wake phrase, already transcribed (wake phrase removed). */
+    data class Command(val text: String) : WakeEvent()
+}
+
 /**
  * Wake word configuration & runtime signals shared between Settings UI, MainActivity, and [WakeWordService].
  */
@@ -97,9 +106,13 @@ object WakeWordSignals {
     /** The single fixed wake phrase (see [WakeWordVerifier] for the transcripts it accepts). */
     const val PHRASE_LABEL = "Halo Rio"
 
-    /** Emits each time the wake phrase is spotted by the KWS and confirmed by the STT verifier. */
-    private val _detected = MutableSharedFlow<Long>(extraBufferCapacity = 1)
-    val detected: SharedFlow<Long> = _detected.asStateFlowCompat()
+    /**
+     * Wake word events, in order: [WakeEvent.OneShotListening] then [WakeEvent.Command] when the driver keeps
+     * talking after "Halo Rio" ("halo rio jam berapa sekarang"), or just [WakeEvent.Detected] when they pause
+     * and the normal voice command listening should start.
+     */
+    private val _events = MutableSharedFlow<WakeEvent>(extraBufferCapacity = 4)
+    val events: SharedFlow<WakeEvent> = _events.asSharedFlow()
 
     /** Emits when wake word is enabled without RECORD_AUDIO permission. */
     private val _permissionNeeded = MutableSharedFlow<Long>(extraBufferCapacity = 1)
@@ -158,8 +171,8 @@ object WakeWordSignals {
         }
     }
 
-    internal fun emitDetected() {
-        _detected.tryEmit(System.currentTimeMillis())
+    internal fun emit(event: WakeEvent) {
+        _events.tryEmit(event)
     }
 
     fun isLowRamHeadUnit(context: Context): Boolean = runCatching {
@@ -168,8 +181,6 @@ object WakeWordSignals {
         am.getMemoryInfo(info)
         info.totalMem in 1L..(2_500L * 1024L * 1024L)
     }.getOrDefault(false)
-
-    private fun <T> MutableSharedFlow<T>.asStateFlowCompat(): SharedFlow<T> = asSharedFlow()
 }
 
 /**
@@ -200,6 +211,14 @@ class WakeWordService : Service() {
         private const val VERIFY_WINDOW_SAMPLES = 40_000 // 2.5 s
         /** A KWS hit counts only if VAD heard speech this recently. */
         private const val VAD_RECENT_MS = 1_500L
+
+        // One-shot "Halo Rio <command>": after the wake phrase, wait this long for the driver to keep talking...
+        private const val ONE_SHOT_WAIT_SAMPLES = 11_200 // 0.7 s
+        // ...needing this much new speech to treat it as a command rather than the tail of "Rio"...
+        private const val ONE_SHOT_START_SPEECH_MS = 250L
+        // ...then capture until this much silence, or the hard cap.
+        private const val ONE_SHOT_END_SILENCE_MS = 700L
+        private const val ONE_SHOT_MAX_SAMPLES = 128_000 // 8 s
 
         @Volatile
         var isRunning = false
@@ -412,6 +431,66 @@ class WakeWordService : Service() {
             val start = (verifyRingPos - n + verifyRing.size) % verifyRing.size
             for (i in 0 until n) out[i] = verifyRing[(start + i) % verifyRing.size]
             return out
+        }
+
+        /**
+         * Keeps the mic after an accepted "Halo Rio". If the driver continues talking within 0.7 s, captures until
+         * they stop and returns the transcribed command (wake phrase removed, may be empty). Returns null when they
+         * paused, so the regular voice command listening takes over.
+         */
+        fun captureOneShot(rec: AudioRecord, wakeAudio: FloatArray): String? {
+            val speechAtAccept = speechGate.speechWindows
+            val follow = ArrayList<FloatArray>()
+            var samples = 0
+            var started = false
+            while (running) {
+                val n = rec.read(shorts, 0, shorts.size)
+                if (n <= 0) break
+                val chunk = FloatArray(n)
+                for (i in 0 until n) {
+                    val x = shorts[i] / 32768.0f
+                    val y = 0.9677f * (hpPrevY + x - hpPrevX)
+                    hpPrevX = x
+                    hpPrevY = y
+                    chunk[i] = y
+                }
+                speechGate.accept(chunk, n)
+                follow.add(chunk)
+                samples += n
+                if (!started) {
+                    val newSpeechMs = (speechGate.speechWindows - speechAtAccept) * WakeSpeechGate.WINDOW_MS
+                    if (newSpeechMs >= ONE_SHOT_START_SPEECH_MS) {
+                        started = true
+                        WakeWordSignals.emit(WakeEvent.OneShotListening)
+                    } else if (samples >= ONE_SHOT_WAIT_SAMPLES) {
+                        return null
+                    }
+                } else {
+                    val silentMs = speechGate.silentRunWindows * WakeSpeechGate.WINDOW_MS
+                    if (silentMs >= ONE_SHOT_END_SILENCE_MS || samples >= ONE_SHOT_MAX_SAMPLES) break
+                }
+            }
+            if (!started) return null
+            val all = FloatArray(wakeAudio.size + samples)
+            System.arraycopy(wakeAudio, 0, all, 0, wakeAudio.size)
+            var pos = wakeAudio.size
+            for (c in follow) {
+                System.arraycopy(c, 0, all, pos, c.size)
+                pos += c.size
+            }
+            val t0 = SystemClock.elapsedRealtime()
+            if (lowRam) ZipformerIdModel.pin()
+            val text = try {
+                verifier.transcribe(all)
+            } finally {
+                if (lowRam) ZipformerIdModel.unpin()
+            }
+            val command = WakeWordVerifier.stripWakePhrase(text.orEmpty())
+            log(
+                "ONE-SHOT stt=\"${text.orEmpty()}\" command=\"$command\" " +
+                    "speechMs=${samples * 1000L / SAMPLE_RATE} sttMs=${SystemClock.elapsedRealtime() - t0}"
+            )
+            return command
         }
 
         fun sampleSetup(session: RecorderSession): String =
@@ -647,11 +726,16 @@ class WakeWordService : Service() {
                             "DETECTED KWS keyword=\"$detectedKeyword\" tokens=\"$tokens\" " +
                                 "sens=${activeSensitivity.name} peak=$peak $verdictInfo"
                         )
+                        // "Halo Rio jam berapa sekarang" in one breath: keep the mic and capture the command here,
+                        // since handing over to a fresh recognizer would lose the words spoken in the meantime.
+                        val oneShot = recorderSession?.recorder?.let { captureOneShot(it, audio) }
                         WakeWordSignals.pausedByRioSense = true
                         WakeWordSignals.setLiveStatus("paused:rioSenseVoice")
                         releaseRecorder(recorderSession)
                         recorderSession = null
-                        WakeWordSignals.emitDetected()
+                        WakeWordSignals.emit(
+                            if (oneShot.isNullOrBlank()) WakeEvent.Detected else WakeEvent.Command(oneShot)
+                        )
                         break
                     }
                 }
@@ -720,7 +804,8 @@ class WakeWordService : Service() {
                     SAMPLE_RATE,
                     AudioFormat.CHANNEL_IN_MONO,
                     AudioFormat.ENCODING_PCM_16BIT,
-                    maxOf(minBuf, CHUNK_SAMPLES * 4)
+                    // 1 s of headroom: audio keeps queuing while a hit is verified, so one-shot commands lose nothing
+                    maxOf(minBuf, CHUNK_SAMPLES * 10)
                 )
             }.getOrNull()
             if (candidate != null && candidate.state == AudioRecord.STATE_INITIALIZED) {
