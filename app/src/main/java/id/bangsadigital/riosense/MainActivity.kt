@@ -235,6 +235,8 @@ class MainActivity : ComponentActivity() {
     companion object {
         const val EXTRA_LAUNCHER_PAGE = "extra_launcher_page"
         const val EXTRA_START_VOICE = "extra_start_voice"
+        /** Card headings that are category labels only and never worth saying aloud. */
+        private val SILENT_CARD_TITLES = setOf("Media", "RioSense")
         private const val MIN_ACC_SLEEP_MS = 15_000L
         private const val MIN_AWAKE_BEFORE_SCREEN_OFF_MS = 5_000L
         private val HU_ACC_ON_ACTIONS = setOf(
@@ -1189,11 +1191,18 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    /** What to say for a result card: explicit spokenText if provided, otherwise title + summary + up to 3 data lines. */
+    /**
+     * What to say for a result card: explicit spokenText if provided, otherwise title + summary + up to 3 data
+     * lines. The title is only a heading, so it is skipped when the summary already says it ("Volume" +
+     * "Volume dinaikkan ke 75%") or when it is just a category label ("Media", "RioSense").
+     */
     private fun spokenTextFor(card: VoiceFeedbackCard): String =
         card.spokenText?.takeIf { it.isNotBlank() } ?: buildList {
-            add(card.title)
-            if (card.subtitle.isNotBlank() && !card.subtitle.startsWith("\"")) add(card.subtitle)
+            val subtitle = card.subtitle.takeIf { it.isNotBlank() && !it.startsWith("\"") }
+            val titleRedundant = card.title in SILENT_CARD_TITLES ||
+                (subtitle != null && subtitle.contains(card.title, ignoreCase = true))
+            if (!titleRedundant || subtitle == null) add(card.title)
+            if (subtitle != null) add(subtitle)
             // Keep spoken alerts detailed, while skipping long on-screen help tips on Unknown commands
             if (card.speakDetails) addAll(card.detailLines.take(3))
         }.joinToString(". ")

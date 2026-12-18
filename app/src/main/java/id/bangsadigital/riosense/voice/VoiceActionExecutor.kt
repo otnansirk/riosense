@@ -320,8 +320,8 @@ class VoiceActionExecutor(
                 val label = when (command.action) {
                     MediaAction.NEXT -> if (isId) "Lagu berikutnya" else "Next track"
                     MediaAction.PREVIOUS -> if (isId) "Lagu sebelumnya" else "Previous track"
-                    MediaAction.PLAY -> if (isId) "$what diputar lagi" else "$what resumed"
-                    MediaAction.PAUSE -> if (isId) "$what dijeda" else "$what paused"
+                    MediaAction.PLAY -> if (isId) "$what diputar" else "$what playing"
+                    MediaAction.PAUSE -> if (isId) "$what dimatikan" else "$what stopped"
                 }
                 VoiceFeedbackCard(title = "Media", subtitle = label)
             }
@@ -340,7 +340,7 @@ class VoiceActionExecutor(
                         !res.moved ->
                             if (isId) "Volume media dikunci sistem/MCU Head Unit (${res.afterPct}%)" else "Media volume locked by Head Unit system/MCU (${res.afterPct}%)"
                         else ->
-                            if (isId) "Volume dinaikkan (${res.afterPct}%)" else "Volume raised (${res.afterPct}%)"
+                            if (isId) "Volume dinaikkan ke ${res.afterPct}%" else "Volume raised to ${res.afterPct}%"
                     }
                     command.action == VolumeAction.DOWN -> when {
                         !res.moved && res.beforePct <= 0 ->
@@ -348,12 +348,12 @@ class VoiceActionExecutor(
                         !res.moved ->
                             if (isId) "Volume media dikunci sistem/MCU Head Unit (${res.afterPct}%)" else "Media volume locked by Head Unit system/MCU (${res.afterPct}%)"
                         else ->
-                            if (isId) "Volume diturunkan (${res.afterPct}%)" else "Volume lowered (${res.afterPct}%)"
+                            if (isId) "Volume diturunkan ke ${res.afterPct}%" else "Volume lowered to ${res.afterPct}%"
                     }
                     command.action == VolumeAction.MUTE ->
                         if (isId) "Suara dibisukan" else "Sound muted"
                     else ->
-                        if (isId) "Suara dinyalakan (${res.afterPct}%)" else "Sound on (${res.afterPct}%)"
+                        if (isId) "Suara dinyalakan, volume ${res.afterPct}%" else "Sound on, volume ${res.afterPct}%"
                 }
                 VoiceFeedbackCard(title = "Volume", subtitle = label)
             }
