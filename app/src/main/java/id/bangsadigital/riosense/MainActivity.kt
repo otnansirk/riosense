@@ -546,6 +546,7 @@ class MainActivity : ComponentActivity() {
         VoiceReplyPolicy.init(applicationContext)
         WakeWordSignals.init(applicationContext)
         OfflinePoiDatabase.init(applicationContext)
+        id.bangsadigital.riosense.receiver.StartupAutomation.init(applicationContext)
         voiceActionExecutor = VoiceActionExecutor(applicationContext, vehicleRepository)
         // 0 MB startup RAM: ONNX voice NLU lazy-loads on first microphone tap and auto-unloads when idle/backgrounded
         semanticNluEngine = SemanticNluEngine(applicationContext)

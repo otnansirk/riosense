@@ -688,6 +688,8 @@ private fun DisplaySettingsPane(
     val s = appStrings()
     val context = LocalContext.current
     val splashOn by SplashPolicy.enabled.collectAsState()
+    val startupOpenHome by id.bangsadigital.riosense.receiver.StartupAutomation.openHome.collectAsState()
+    val startupAutoPlay by id.bangsadigital.riosense.receiver.StartupAutomation.autoPlay.collectAsState()
     val iconStyle by IconStyler.style.collectAsState()
 
     val iconStyleLabel = when (iconStyle) {
@@ -808,6 +810,20 @@ private fun DisplaySettingsPane(
                 ObsidianToggle(
                     checked = splashOn,
                     onCheckedChange = { SplashPolicy.setEnabled(context, it) }
+                )
+            }
+            SettingsHairlineDivider()
+            SettingsRowShell(label = if (isIdLang) "Buka RioSense saat HU menyala" else "Open RioSense on startup") {
+                ObsidianToggle(
+                    checked = startupOpenHome,
+                    onCheckedChange = { id.bangsadigital.riosense.receiver.StartupAutomation.setOpenHome(context, it) }
+                )
+            }
+            SettingsHairlineDivider()
+            SettingsRowShell(label = if (isIdLang) "Putar musik otomatis" else "Auto-play music on startup") {
+                ObsidianToggle(
+                    checked = startupAutoPlay,
+                    onCheckedChange = { id.bangsadigital.riosense.receiver.StartupAutomation.setAutoPlay(context, it) }
                 )
             }
         }

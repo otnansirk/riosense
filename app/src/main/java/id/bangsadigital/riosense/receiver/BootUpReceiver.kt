@@ -26,8 +26,26 @@ class BootUpReceiver : BroadcastReceiver() {
                     val settings = RioSensePreferences(context).loadLauncherSettings()
                     GlobalDockOverlayService.sync(context, settings)
                 }
+                // An app update is not a power-on: don't jump to home or start music.
+                if (action != Intent.ACTION_MY_PACKAGE_REPLACED) {
+                    val pending = goAsync()
+                    StartupAutomation.onPowerOn(context, action) { pending.finish() }
+                }
             }
+        } else if (action in ACC_ON_ACTIONS && isUserUnlocked(context)) {
+            // Vendor "ignition on" after the HU slept (no reboot): same as a boot.
+            val pending = goAsync()
+            StartupAutomation.onPowerOn(context, action) { pending.finish() }
         }
+    }
+
+    private companion object {
+        val ACC_ON_ACTIONS = setOf(
+            "com.xyauto.broadcast.ACC_ON",
+            "com.ts.main.ACC_ON",
+            "com.autochips.acc.on",
+            "com.fyt.acc.on"
+        )
     }
 
     private fun isUserUnlocked(context: Context): Boolean {

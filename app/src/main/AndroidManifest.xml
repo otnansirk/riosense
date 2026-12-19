@@ -114,6 +114,11 @@
                 <action android:name="android.intent.action.QUICKBOOT_POWERON" />
                 <action android:name="com.htc.intent.action.QUICKBOOT_POWERON" />
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <!-- Vendor ignition-on broadcasts (HU woke from sleep without rebooting) -->
+                <action android:name="com.xyauto.broadcast.ACC_ON" />
+                <action android:name="com.ts.main.ACC_ON" />
+                <action android:name="com.autochips.acc.on" />
+                <action android:name="com.fyt.acc.on" />
             </intent-filter>
         </receiver>
 
