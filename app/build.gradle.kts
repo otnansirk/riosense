@@ -3,11 +3,11 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
-// Version comes from the git tag in CI (`-PversionName=1.0.0-beta.25`); this default is only for local builds.
+// Version comes from the git tag in CI (`-PversionName=1.0.0-beta.26`); this default is only for local builds.
 // Bump it after each tag so local builds stay ahead of the last release.
 val appVersionName: String = (findProperty("versionName") as String?)
     ?.removePrefix("v")?.takeIf { it.isNotBlank() }
-    ?: "1.0.0-beta.25"
+    ?: "1.0.0-beta.26"
 
 // Monotonic versionCode derived from the name: M*1_000_000 + m*10_000 + p*100 + (pre-release number, or 99 for stable).
 // So 1.0.0-beta.25 = 1_000_025 and stable 1.0.0 = 1_000_099, which installs over any 1.0.0 beta.

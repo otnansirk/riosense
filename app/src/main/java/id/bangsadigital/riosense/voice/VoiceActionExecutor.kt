@@ -1,5 +1,6 @@
 package id.bangsadigital.riosense.voice
 
+import id.bangsadigital.riosense.data.PoiCategoryMatcher
 import android.app.SearchManager
 import android.content.Context
 import android.content.Intent
@@ -97,7 +98,9 @@ class VoiceActionExecutor(
                         minSeparationMeters = 350.0
                     )
                     val qLower = command.query.lowercase()
-                    val wantsNearest = qLower.contains("terdekat") ||
+                    // "arahkan ke SPBU" means the nearest one, same as "SPBU terdekat"
+                    val wantsNearest = PoiCategoryMatcher.detect(command.query) != null ||
+                        qLower.contains("terdekat") ||
                         qLower.contains("paling dekat") ||
                         qLower.contains("nearest") ||
                         qLower.contains("closest")

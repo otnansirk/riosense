@@ -40,7 +40,9 @@ data class NavSearchPlace(
     val distanceMeters: Int?,
     val osmType: String? = null,
     val osmId: Long? = null,
-    val category: String? = null
+    val category: String? = null,
+    /** Known opening hours from the offline POI index (e.g. "24/7", SPBU Siaga), shown before online details. */
+    val knownHours: String? = null
 )
 
 data class NavPlaceDetails(
@@ -156,6 +158,33 @@ object LiveMapNavigationEngine {
         val clean = query.trim()
         if (clean.isEmpty()) return@withContext emptyList()
 
+        // 1) Own offline index first: "SPBU terdekat", "ATM BCA", "masjid terdekat" are category lookups that
+        //    text geocoders (Photon/Nominatim) answer badly, and our data needs no network or quota.
+        val categoryQuery = PoiCategoryMatcher.detect(clean)
+        if (categoryQuery != null && nearLat != null && nearLng != null) {
+            val offline = runCatching {
+                OfflinePoiDatabase.nearest(categoryQuery, nearLat, nearLng, limit = limit.coerceAtLeast(5))
+            }.getOrDefault(emptyList())
+            if (id.bangsadigital.riosense.BuildConfig.DEBUG) {
+                android.util.Log.d(
+                    "RioSensePoi",
+                    "category=${categoryQuery.category} filter=\"${categoryQuery.nameFilter}\" toll=${categoryQuery.tollOnly} " +
+                        "offline=${offline.size} nearest=${offline.firstOrNull()?.let { "${it.name} ${it.distanceMeters}m" }}"
+                )
+            }
+            if (offline.isNotEmpty()) return@withContext offline.map { it.toNavSearchPlace() }
+        }
+        // Named places: the offline index only holds driver-relevant categories (no landmarks, streets or
+        // offices), so it complements the online geocoder instead of replacing it.
+        val offlineNamed = if (categoryQuery == null && nearLat != null && nearLng != null && !looksLikeAddress(clean)) {
+            runCatching { OfflinePoiDatabase.searchByName(clean, nearLat, nearLng, limit = limit) }
+                .getOrDefault(emptyList())
+                .map { it.toNavSearchPlace() }
+        } else {
+            emptyList()
+        }
+
+        // 2) Free online geocoders.
         val photon = runCatching { searchPhoton(clean, nearLat, nearLng, limit) }
             .getOrDefault(emptyList())
         val rawResults = if (photon.isNotEmpty()) {
@@ -165,15 +194,49 @@ object LiveMapNavigationEngine {
                 .getOrDefault(emptyList())
         }
 
-        val deduped = ArrayList<NavSearchPlace>(rawResults.size)
-        for (item in rawResults) {
+        val deduped = ArrayList<NavSearchPlace>(rawResults.size + offlineNamed.size)
+        for (item in offlineNamed + rawResults) {
             val dup = deduped.any { existing ->
                 existing.name.equals(item.name, ignoreCase = true) &&
                     distanceMeters(existing.lat, existing.lng, item.lat, item.lng) < 120.0
             }
             if (!dup) deduped.add(item)
         }
-        deduped.sortedWith(compareBy<NavSearchPlace> { it.distanceMeters ?: Int.MAX_VALUE })
+        // Exact name hits first ("Monas" should not lose to "Warung Monas" 300 m closer), then nearest.
+        val lc = clean.lowercase(Locale.ROOT)
+        deduped.sortedWith(
+            compareBy<NavSearchPlace> { if (it.name.lowercase(Locale.ROOT) == lc) 0 else 1 }
+                .thenBy { it.distanceMeters ?: Int.MAX_VALUE }
+        )
+    }
+
+    private val ADDRESS_HINT = Regex("^(?:jl\\.?|jln\\.?|jalan|gg\\.?|gang|komplek|komp\\.?|perum(?:ahan)?|blok)\\b|\\bno\\.?\\s*\\d", RegexOption.IGNORE_CASE)
+
+    private fun looksLikeAddress(query: String): Boolean = ADDRESS_HINT.containsMatchIn(query.trim())
+
+    private fun OfflinePoi.toNavSearchPlace(): NavSearchPlace {
+        val isId = Locale.getDefault().language.let { it == "in" || it == "id" }
+        val hours = when {
+            open24h -> "24 jam"
+            siaga24h -> if (isId) "24 jam (SPBU Siaga)" else "24 hours (Pertamina Siaga)"
+            else -> openingHours
+        }
+        val subtitle = listOfNotNull(
+            brand?.takeIf { b -> !name.contains(b, ignoreCase = true) },
+            if (isId) category.labelId else category.labelEn,
+            if (onTollRoad) (if (isId) "Jalan tol" else "Toll road") else null,
+            if (open24h || siaga24h) (if (isId) "24 jam" else "24 h") else null,
+            address
+        ).distinct().joinToString(" · ")
+        return NavSearchPlace(
+            name = name,
+            subtitle = subtitle,
+            lat = lat,
+            lng = lng,
+            distanceMeters = distanceMeters,
+            category = if (isId) category.labelId else category.labelEn,
+            knownHours = hours
+        )
     }
 
     suspend fun previewRoute(
@@ -852,7 +915,7 @@ object LiveMapNavigationEngine {
         placeDetailsCache[cacheKey]?.let { return@withContext it }
 
         var fullAddress: String? = place.subtitle.takeIf { it.isNotBlank() }
-        var openingHours: String? = null
+        var openingHours: String? = place.knownHours
         var phone: String? = null
         var website: String? = null
         var wikiTag: String? = null
@@ -874,7 +937,8 @@ object LiveMapNavigationEngine {
             val extra = nominatimObj.optJSONObject("extratags")
             if (extra != null) {
                 val hoursRaw = extra.optString("opening_hours").trim()
-                if (hoursRaw.isNotBlank()) {
+                // Reverse lookups can land on a neighbouring object: keep hours we already know for this place.
+                if (hoursRaw.isNotBlank() && place.knownHours == null) {
                     openingHours = if (hoursRaw.equals("24/7", ignoreCase = true)) {
                         if (isIdLang) "Buka 24 jam" else "Open 24 hours"
                     } else {

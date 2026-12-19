@@ -3,6 +3,7 @@ package id.bangsadigital.riosense
 import android.Manifest
 import android.app.PictureInPictureParams
 import id.bangsadigital.riosense.voice.VoiceDebugLog
+import id.bangsadigital.riosense.data.OfflinePoiDatabase
 import id.bangsadigital.riosense.voice.WakeEvent
 import id.bangsadigital.riosense.voice.WakeWordSignals
 import id.bangsadigital.riosense.voice.WakeWordVerifier
@@ -544,6 +545,7 @@ class MainActivity : ComponentActivity() {
         voiceReplyEngine = VoiceReplyEngine(applicationContext)
         VoiceReplyPolicy.init(applicationContext)
         WakeWordSignals.init(applicationContext)
+        OfflinePoiDatabase.init(applicationContext)
         voiceActionExecutor = VoiceActionExecutor(applicationContext, vehicleRepository)
         // 0 MB startup RAM: ONNX voice NLU lazy-loads on first microphone tap and auto-unloads when idle/backgrounded
         semanticNluEngine = SemanticNluEngine(applicationContext)

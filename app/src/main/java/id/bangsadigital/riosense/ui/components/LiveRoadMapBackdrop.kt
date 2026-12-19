@@ -1481,7 +1481,7 @@ fun LiveRoadMapBackdrop(
         }
 
         Text(
-            text = "© OpenStreetMap",
+            text = "© OpenStreetMap · Overture Maps",
             color = Color.White.copy(alpha = 0.35f),
             fontSize = 9.sp,
             modifier = Modifier

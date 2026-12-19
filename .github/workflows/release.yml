@@ -35,7 +35,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: .git/lfs/objects
-          key: lfs-${{ hashFiles('app/libs/*.aar', 'app/src/main/assets/**/*.onnx') }}
+          key: lfs-${{ hashFiles('app/libs/*.aar', 'app/src/main/assets/**/*.onnx', 'app/src/main/assets/**/*.db') }}
           restore-keys: |
             lfs-
 
